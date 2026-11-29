@@ -458,8 +458,10 @@ impl RenderedTerminalImage {
                 if src_w == 0 || src_h == 0 {
                     return None;
                 }
-                let src_x0 = ((x0 as u64 * src_w as u64) / (*target_px_w as u64)).min((src_w - 1) as u64) as u32;
-                let src_y0 = ((y0 as u64 * src_h as u64) / (*target_px_h as u64)).min((src_h - 1) as u64) as u32;
+                let src_x0 = ((x0 as u64 * src_w as u64) / (*target_px_w as u64))
+                    .min((src_w - 1) as u64) as u32;
+                let src_y0 = ((y0 as u64 * src_h as u64) / (*target_px_h as u64))
+                    .min((src_h - 1) as u64) as u32;
                 let src_crop_w = ((crop_w as u64 * src_w as u64).div_ceil(*target_px_w as u64))
                     .clamp(1, (src_w - src_x0) as u64) as u32;
                 let src_crop_h = ((crop_h as u64 * src_h as u64).div_ceil(*target_px_h as u64))
@@ -565,12 +567,7 @@ pub fn detect_graphics_caps(pref: ImageProtocolPreference) -> TerminalGraphicsCa
 }
 
 /// Computes rounded cell pixel dimensions `(cell_w, cell_h)` from window pixel dimensions and grid size.
-pub fn compute_rounded_cell_px(
-    win_w: u32,
-    win_h: u32,
-    cols: u16,
-    rows: u16,
-) -> Option<(u16, u16)> {
+pub fn compute_rounded_cell_px(win_w: u32, win_h: u32, cols: u16, rows: u16) -> Option<(u16, u16)> {
     if win_w == 0 || win_h == 0 || cols == 0 || rows == 0 {
         return None;
     }
@@ -1647,13 +1644,8 @@ pub fn decode_and_render_for_protocol(
         bail!("Image dimensions are 0x0");
     }
 
-    let (target_px_w, target_px_h, occ_cols, occ_rows) = compute_pixel_fit_for_protocol(
-        width_px,
-        height_px,
-        fit,
-        caps.cell_px,
-        caps.protocol,
-    );
+    let (target_px_w, target_px_h, occ_cols, occ_rows) =
+        compute_pixel_fit_for_protocol(width_px, height_px, fit, caps.cell_px, caps.protocol);
 
     let (payload, scroll_backing) = match caps.protocol {
         TerminalImageProtocol::Kitty => {
@@ -1724,7 +1716,12 @@ pub fn decode_and_render_for_protocol(
                     let resized = if width_px == target_px_w && height_px == target_px_h {
                         rgb
                     } else {
-                        image::imageops::resize(&rgb, target_px_w, target_px_h, FilterType::Lanczos3)
+                        image::imageops::resize(
+                            &rgb,
+                            target_px_w,
+                            target_px_h,
+                            FilterType::Lanczos3,
+                        )
                     };
                     let raw_rgb = resized.into_raw();
                     let mut out = Vec::with_capacity((target_px_w * target_px_h * 4) as usize);
@@ -1929,7 +1926,10 @@ pub(crate) fn compute_pixel_fit_for_protocol(
     let is_tall_scrollable = fit.scrollable
         && height_px > width_px
         && (height_px as u64).saturating_mul(vp_w as u64)
-            > (width_px as u64).saturating_mul(vp_h as u64).saturating_mul(3) / 2;
+            > (width_px as u64)
+                .saturating_mul(vp_h as u64)
+                .saturating_mul(3)
+                / 2;
 
     let base_scale = if is_tall_scrollable {
         (vp_w as f64 / width_px as f64).min(1.0)
@@ -2186,8 +2186,9 @@ fn quantize_rgba_to_256_with_stats(
     let mut hist_b = vec![0u64; HIST_LEN];
 
     for px in flat_rgba.as_chunks::<4>().0.iter().take(pixel_count) {
-        let qkey =
-            (((px[0] as usize) >> 3) << 10) | (((px[1] as usize) >> 3) << 5) | ((px[2] as usize) >> 3);
+        let qkey = (((px[0] as usize) >> 3) << 10)
+            | (((px[1] as usize) >> 3) << 5)
+            | ((px[2] as usize) >> 3);
         hist_count[qkey] += 1;
         hist_r[qkey] += px[0] as u64;
         hist_g[qkey] += px[1] as u64;
@@ -2535,7 +2536,8 @@ fn render_ansi_stdout_with_caps(
             };
             let decode_bytes = svg_rasterized.as_deref().unwrap_or(bytes);
             let guessed = image::guess_format(decode_bytes).ok();
-            let dyn_img = image::load_from_memory(decode_bytes).context("Failed to decode image")?;
+            let dyn_img =
+                image::load_from_memory(decode_bytes).context("Failed to decode image")?;
             let (width_px, height_px) = (dyn_img.width(), dyn_img.height());
             if width_px == 0 || height_px == 0 {
                 bail!("Image dimensions are 0x0");
@@ -2569,7 +2571,8 @@ fn render_ansi_stdout_with_caps(
             };
             let decode_bytes = svg_rasterized.as_deref().unwrap_or(bytes);
             let guessed = image::guess_format(decode_bytes).ok();
-            let dyn_img = image::load_from_memory(decode_bytes).context("Failed to decode image")?;
+            let dyn_img =
+                image::load_from_memory(decode_bytes).context("Failed to decode image")?;
             let (width_px, height_px) = (dyn_img.width(), dyn_img.height());
             if width_px == 0 || height_px == 0 {
                 bail!("Image dimensions are 0x0");
@@ -2686,7 +2689,12 @@ fn encode_png(img: &DynamicImage) -> Result<Vec<u8>> {
     match img {
         DynamicImage::ImageRgb8(rgb) => {
             encoder
-                .write_image(rgb.as_raw(), rgb.width(), rgb.height(), ExtendedColorType::Rgb8)
+                .write_image(
+                    rgb.as_raw(),
+                    rgb.width(),
+                    rgb.height(),
+                    ExtendedColorType::Rgb8,
+                )
                 .context("Failed to encode PNG")?;
         }
         DynamicImage::ImageRgba8(rgba) => {
@@ -2910,13 +2918,9 @@ mod tests {
             cell_px: (8, 16),
             cell_px_exact: true,
         };
-        let rendered = decode_and_render_for_protocol(
-            &solid_png,
-            FitBox::fit_to_box(40, 20),
-            (0, 0, 0),
-            caps,
-        )
-        .unwrap();
+        let rendered =
+            decode_and_render_for_protocol(&solid_png, FitBox::fit_to_box(40, 20), (0, 0, 0), caps)
+                .unwrap();
         assert_eq!(rendered.protocol, TerminalImageProtocol::Sixel);
         assert!(rendered.lines.is_empty());
         let payload = rendered.pixel_payload.as_deref().unwrap();
@@ -2962,13 +2966,9 @@ mod tests {
             cell_px: (8, 16),
             cell_px_exact: true,
         };
-        let kitty_tui = decode_and_render_for_protocol(
-            &png,
-            FitBox::fit_to_box(20, 10),
-            (0, 0, 0),
-            kitty_caps,
-        )
-        .unwrap();
+        let kitty_tui =
+            decode_and_render_for_protocol(&png, FitBox::fit_to_box(20, 10), (0, 0, 0), kitty_caps)
+                .unwrap();
         let kitty_payload = kitty_tui.pixel_payload.as_deref().unwrap();
         assert!(kitty_payload.starts_with(&format!(
             "\x1b_Gf=100,a=T,q=2,i={KITTY_PREVIEW_IMAGE_ID},c={},C=1,m=",
@@ -2988,13 +2988,9 @@ mod tests {
             cell_px: (8, 16),
             cell_px_exact: true,
         };
-        let iterm_tui = decode_and_render_for_protocol(
-            &png,
-            FitBox::fit_to_box(20, 10),
-            (0, 0, 0),
-            iterm_caps,
-        )
-        .unwrap();
+        let iterm_tui =
+            decode_and_render_for_protocol(&png, FitBox::fit_to_box(20, 10), (0, 0, 0), iterm_caps)
+                .unwrap();
         let iterm_payload = iterm_tui.pixel_payload.as_deref().unwrap();
         assert!(iterm_payload.starts_with(&format!(
             "\x1b]1337;File=inline=1;width={};height={};preserveAspectRatio=1;doNotMoveCursor=1:",
@@ -3392,14 +3388,10 @@ mod tests {
             );
         }
 
-        let html_proto_err = decode_and_render_for_protocol(
-            html,
-            FitBox::fit_to_box(20, 10),
-            (0, 0, 0),
-            sixel_caps,
-        )
-        .unwrap_err()
-        .to_string();
+        let html_proto_err =
+            decode_and_render_for_protocol(html, FitBox::fit_to_box(20, 10), (0, 0, 0), sixel_caps)
+                .unwrap_err()
+                .to_string();
         assert!(
             html_proto_err.contains("HTML"),
             "unexpected error: {html_proto_err}"
@@ -3440,7 +3432,8 @@ mod tests {
     #[cfg(feature = "svg-graphics")]
     #[test]
     fn test_standalone_svg_native_halfblock_and_pixel_rendering() {
-        let svg = br##"<svg width="80" height="40"><rect width="80" height="40" fill="#e11d48"/></svg>"##;
+        let svg =
+            br##"<svg width="80" height="40"><rect width="80" height="40" fill="#e11d48"/></svg>"##;
         let hb = decode_and_render_halfblocks(svg, 24, 12, (16, 18, 22)).unwrap();
         assert_eq!(hb.format_label, "SVG");
         assert_eq!(hb.protocol, TerminalImageProtocol::Halfblock);
@@ -3705,7 +3698,9 @@ mod tests {
         let mut sb_env = HashMap::new();
         sb_env.insert("WT_SESSION", "guid-1234");
         sb_env.insert("STACKBITE_ROOM_ID", "room-abc");
-        assert!(is_stackbite_env(&|k| sb_env.get(k).map(|v| (*v).to_string())));
+        assert!(is_stackbite_env(&|k| sb_env
+            .get(k)
+            .map(|v| (*v).to_string())));
         assert_eq!(
             resolve_protocol_from_env_map(ImageProtocolPreference::Auto, &sb_env),
             TerminalImageProtocol::Halfblock
@@ -3773,12 +3768,7 @@ mod tests {
     #[test]
     fn test_pixel_scroll_backing_crops_native_source_without_double_scaling() {
         let src: RgbaImage = ImageBuffer::from_fn(800, 2400, |x, y| {
-            Rgba([
-                ((x * 255) / 800) as u8,
-                ((y * 255) / 2400) as u8,
-                180,
-                255,
-            ])
+            Rgba([((x * 255) / 800) as u8, ((y * 255) / 2400) as u8, 180, 255])
         });
         let png = encode_png(&DynamicImage::ImageRgba8(src)).unwrap();
 
@@ -3787,16 +3777,13 @@ mod tests {
             cell_px: (10, 20),
             cell_px_exact: true,
         };
-        let rendered = decode_and_render_for_protocol(
-            &png,
-            FitBox::modal(40, 20, 100),
-            (0, 0, 0),
-            kitty_caps,
-        )
-        .unwrap();
+        let rendered =
+            decode_and_render_for_protocol(&png, FitBox::modal(40, 20, 100), (0, 0, 0), kitty_caps)
+                .unwrap();
 
         // Virtual canvas width is 40*10 = 400px, but cropped PNG must retain native 800px source width.
-        let (payload, draw_cols, draw_rows) = rendered.viewport_pixel_payload(0, 10, 40, 20).unwrap();
+        let (payload, draw_cols, draw_rows) =
+            rendered.viewport_pixel_payload(0, 10, 40, 20).unwrap();
         assert_eq!(draw_cols, 40);
         assert_eq!(draw_rows, 20);
 
@@ -3870,8 +3857,14 @@ mod tests {
             TerminalImageProtocol::Kitty,
         );
 
-        assert!(c100 > 92, "tall screenshot must not be capped at 92 cols (got {c100})");
-        assert!(w200 > 1920, "200% zoom must exceed legacy 1920px cap (got {w200})");
+        assert!(
+            c100 > 92,
+            "tall screenshot must not be capped at 92 cols (got {c100})"
+        );
+        assert!(
+            w200 > 1920,
+            "200% zoom must exceed legacy 1920px cap (got {w200})"
+        );
         assert!(w100 < w200 && w200 < w300);
         assert!(h100 < h200 && h200 < h300);
         assert!(c100 < c200 && c200 < c300);
@@ -3895,7 +3888,11 @@ mod tests {
                     (235u8, 30u8, 30u8)
                 } else if y >= 92 && x < 40 {
                     // 320-pixel tiny gradient swatch (>256 distinct RGB colors so median-cut runs)
-                    (((x * 6) % 256) as u8, (((y - 92) * 32) % 256) as u8, (((x + y) * 7) % 256) as u8)
+                    (
+                        ((x * 6) % 256) as u8,
+                        (((y - 92) * 32) % 256) as u8,
+                        (((x + y) * 7) % 256) as u8,
+                    )
                 } else {
                     // Flat UI gray panel (~96%+)
                     (238u8, 238u8, 240u8)

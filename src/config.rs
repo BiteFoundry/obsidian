@@ -921,10 +921,16 @@ mod tests {
         let existing_sub = dir.path().join("real_sub");
         fs::create_dir_all(&existing_sub).unwrap();
 
-        let missing_leaf = existing_sub.join("future").join("nested").join("config.toml");
+        let missing_leaf = existing_sub
+            .join("future")
+            .join("nested")
+            .join("config.toml");
         let resolved = canonicalize_existing_ancestor(&missing_leaf);
         let canon_sub = fs::canonicalize(&existing_sub).unwrap();
-        assert_eq!(resolved, canon_sub.join("future").join("nested").join("config.toml"));
+        assert_eq!(
+            resolved,
+            canon_sub.join("future").join("nested").join("config.toml")
+        );
 
         let existing_file = existing_sub.join("here.txt");
         fs::write(&existing_file, "ok").unwrap();
@@ -987,7 +993,11 @@ mod tests {
 
         // 1. mode_0600 == false resolves target and preserves the symlink.
         write_atomic(&link_file, b"updated = 2\n").unwrap();
-        assert!(link_file.symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(link_file
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(fs::read_to_string(&real_file).unwrap(), "updated = 2\n");
 
         // 2. mode_0600 == true refuses symlinks and leaves target untouched.

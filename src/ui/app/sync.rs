@@ -18,7 +18,11 @@ use crate::{
 use super::{state::EditorDiskState, AppState, CanvasMode, UiState};
 
 impl AppState {
-    pub(super) fn inspect_editor_disk_state(&self, note_path: &str, base_hash: [u8; 32]) -> EditorDiskState {
+    pub(super) fn inspect_editor_disk_state(
+        &self,
+        note_path: &str,
+        base_hash: [u8; 32],
+    ) -> EditorDiskState {
         let abs = match safe_vault_path(&self.active_vault.path, note_path) {
             Ok(p) => p,
             Err(e) => return EditorDiskState::ReadError(e.to_string()),
@@ -297,7 +301,6 @@ impl AppState {
         self.clamp_selections(ui);
     }
 
-
     pub fn handle_core_event(&mut self, ev: CoreEvent, ui: &mut UiState) {
         match ev {
             CoreEvent::VaultIndexed { stats } => {
@@ -320,5 +323,4 @@ impl AppState {
             },
         }
     }
-
 }

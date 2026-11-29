@@ -8,16 +8,18 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::{
     config::VaultProfile,
     models::{IndexStats, ParsedNote},
-    vault::fs::{
-        extract_local_markdown_note_link, title_from_rel_path, VaultLinkIndex,
-    },
+    vault::fs::{extract_local_markdown_note_link, title_from_rel_path, VaultLinkIndex},
 };
 
 pub(super) fn decode_utf8_lossy(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-pub(super) fn delete_note_in_tx(tx: &rusqlite::Transaction<'_>, vault_id: &str, rel_path: &str) -> Result<()> {
+pub(super) fn delete_note_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    vault_id: &str,
+    rel_path: &str,
+) -> Result<()> {
     let deleted_rowid: Option<i64> = tx
         .prepare_cached("DELETE FROM notes WHERE vault_id = ?1 AND rel_path = ?2 RETURNING rowid")?
         .query_row(params![vault_id, rel_path], |r| r.get(0))
@@ -130,7 +132,10 @@ pub(super) fn compute_removed_paths<'a>(
 
 /// Re-resolves every link of the vault using a precomputed O(1) lookup index: O(notes + links).
 /// Used for the first index, explicit reindex and bulk changes.
-pub(super) fn resolve_all_links_in_tx(tx: &rusqlite::Transaction<'_>, vault_id: &str) -> Result<()> {
+pub(super) fn resolve_all_links_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    vault_id: &str,
+) -> Result<()> {
     let mut all_paths: Vec<String> = Vec::new();
     let mut aliases_by_path: HashMap<String, Vec<String>> = HashMap::new();
     {
@@ -174,8 +179,7 @@ pub(super) fn resolve_all_links_in_tx(tx: &rusqlite::Transaction<'_>, vault_id: 
     }
 
     let index = VaultLinkIndex::build(&all_paths, &aliases_by_path);
-    let mut upd =
-        tx.prepare_cached("UPDATE links SET target_resolved_path = ?1 WHERE id = ?2")?;
+    let mut upd = tx.prepare_cached("UPDATE links SET target_resolved_path = ?1 WHERE id = ?2")?;
     for (id, source_path, target_raw, link_kind) in link_rows {
         let resolved = if link_kind == "markdown" {
             index.resolve_markdown_link(&target_raw, &source_path)
@@ -496,4 +500,3 @@ pub(super) fn upsert_note_in_tx(
     ])?;
     Ok(())
 }
-

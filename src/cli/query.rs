@@ -305,12 +305,8 @@ pub(super) fn handle_toggle_task(
     storage.sync_vault(&vault)?;
     let rel_path = storage.resolve_note_path(&vault.id, &note)?;
     let abs = safe_vault_path(&vault.path, &rel_path)?;
-    let checked = toggle_task_at_line_verified(
-        &abs,
-        line,
-        expected_text.as_deref(),
-        expected_checked,
-    )?;
+    let checked =
+        toggle_task_at_line_verified(&abs, line, expected_text.as_deref(), expected_checked)?;
     storage.sync_paths(&vault, std::slice::from_ref(&rel_path), &[])?;
     if as_json {
         println!(

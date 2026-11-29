@@ -262,4 +262,3 @@ pub enum DaemonCmd {
     #[command(hide = true)]
     Run,
 }
-

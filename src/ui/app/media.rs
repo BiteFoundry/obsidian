@@ -41,7 +41,6 @@ pub fn inline_preview_cache_key(
     )
 }
 
-
 impl AppState {
     fn inline_image_content_width(ui: &UiState) -> u16 {
         let show_left = ui.show_sidebar && ui.term_width >= 60;
@@ -298,5 +297,4 @@ impl AppState {
         ui.toasts
             .info("No HTML blocks or .html files found in active note or vault");
     }
-
 }

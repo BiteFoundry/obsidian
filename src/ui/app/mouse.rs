@@ -170,12 +170,9 @@ impl AppState {
                 }
                 ui.focus = Focus::Canvas;
                 if let Some(d) = &self.active_note {
-                    if let Some(b_idx) = d
-                        .parsed
-                        .blocks
-                        .iter()
-                        .position(|b| matches!(b, NoteBlock::Task { line_no: ln, .. } if *ln == line_no))
-                    {
+                    if let Some(b_idx) = d.parsed.blocks.iter().position(
+                        |b| matches!(b, NoteBlock::Task { line_no: ln, .. } if *ln == line_no),
+                    ) {
                         ui.canvas_selected_block = b_idx;
                     }
                     let note_path = d.summary.rel_path.clone();

@@ -604,60 +604,61 @@ fn parse_body_events(
         }
     };
 
-    let flush_list_item_if_needed = |item_stack: &mut [ActiveListItem],
-                                     cur_spans: &mut Vec<InlineSpan>,
-                                     containers: &mut [BlockContainer],
-                                     tasks: &mut Vec<TaskEntry>,
-                                     plain_parts: &mut Vec<String>| {
-        let Some(item) = item_stack.last_mut() else {
-            return;
+    let flush_list_item_if_needed =
+        |item_stack: &mut [ActiveListItem],
+         cur_spans: &mut Vec<InlineSpan>,
+         containers: &mut [BlockContainer],
+         tasks: &mut Vec<TaskEntry>,
+         plain_parts: &mut Vec<String>| {
+            let Some(item) = item_stack.last_mut() else {
+                return;
+            };
+            if item.emitted {
+                return;
+            }
+            if cur_spans.is_empty() && item.task_checked.is_none() {
+                return;
+            }
+            item.emitted = true;
+            let mut spans = std::mem::take(cur_spans);
+            apply_cross_span_highlights(&mut spans);
+            let clean_text = spans_to_plain(&spans).trim().to_string();
+            if !clean_text.is_empty() {
+                plain_parts.push(clean_text.clone());
+            }
+            let block = if let Some(checked) = item.task_checked {
+                tasks.push(TaskEntry {
+                    note_path: rel_path.to_string(),
+                    note_title: note_title.to_string(),
+                    line_no: item.line_no,
+                    text: clean_text.clone(),
+                    checked,
+                });
+                NoteBlock::Task {
+                    checked,
+                    indent: item.indent,
+                    text: clean_text,
+                    spans,
+                    line_no: item.line_no,
+                }
+            } else if let Some(number) = item.ordered_number.clone() {
+                NoteBlock::NumberedItem {
+                    number,
+                    indent: item.indent,
+                    spans,
+                    line_no: item.line_no,
+                }
+            } else {
+                NoteBlock::BulletItem {
+                    indent: item.indent,
+                    spans,
+                    line_no: item.line_no,
+                }
+            };
+            if let Some(container) = containers.last_mut() {
+                container.push_block(block);
+            }
         };
-        if item.emitted {
-            return;
-        }
-        if cur_spans.is_empty() && item.task_checked.is_none() {
-            return;
-        }
-        item.emitted = true;
-        let mut spans = std::mem::take(cur_spans);
-        apply_cross_span_highlights(&mut spans);
-        let clean_text = spans_to_plain(&spans).trim().to_string();
-        if !clean_text.is_empty() {
-            plain_parts.push(clean_text.clone());
-        }
-        let block = if let Some(checked) = item.task_checked {
-            tasks.push(TaskEntry {
-                note_path: rel_path.to_string(),
-                note_title: note_title.to_string(),
-                line_no: item.line_no,
-                text: clean_text.clone(),
-                checked,
-            });
-            NoteBlock::Task {
-                checked,
-                indent: item.indent,
-                text: clean_text,
-                spans,
-                line_no: item.line_no,
-            }
-        } else if let Some(number) = item.ordered_number.clone() {
-            NoteBlock::NumberedItem {
-                number,
-                indent: item.indent,
-                spans,
-                line_no: item.line_no,
-            }
-        } else {
-            NoteBlock::BulletItem {
-                indent: item.indent,
-                spans,
-                line_no: item.line_no,
-            }
-        };
-        if let Some(container) = containers.last_mut() {
-            container.push_block(block);
-        }
-    };
 
     for (event, range) in Parser::new_ext(src, opts).into_offset_iter() {
         // Fast paths inside raw code or HTML blocks
@@ -713,13 +714,8 @@ fn parse_body_events(
                                 } else {
                                     (true, "")
                                 };
-                            let spans = parse_inline_spans(
-                                content,
-                                task_ln,
-                                wikilinks,
-                                md_links,
-                                tag_set,
-                            );
+                            let spans =
+                                parse_inline_spans(content, task_ln, wikilinks, md_links, tag_set);
                             let clean_text = spans_to_plain(&spans).trim().to_string();
                             if !clean_text.is_empty() {
                                 plain_parts.push(clean_text.clone());
@@ -859,8 +855,7 @@ fn parse_body_events(
                                 fn_def.spans.push(InlineSpan::LineBreak);
                             }
                         }
-                    } else if item_stack.is_empty()
-                        || item_stack.last().is_some_and(|i| i.emitted)
+                    } else if item_stack.is_empty() || item_stack.last().is_some_and(|i| i.emitted)
                     {
                         cur_spans.clear();
                         para_line_start_idx = 0;
@@ -1093,7 +1088,8 @@ fn parse_body_events(
                             let embed_block = build_standalone_embed_block(embed);
                             if let Some(eb) = embed_block {
                                 // Emit any preceding paragraph lines before this standalone embed line.
-                                let prefix_spans = trim_trailing_space_spans(&cur_spans[..line_start]);
+                                let prefix_spans =
+                                    trim_trailing_space_spans(&cur_spans[..line_start]);
                                 if !prefix_spans.is_empty() {
                                     let mut p_spans = prefix_spans;
                                     apply_cross_span_highlights(&mut p_spans);
@@ -1387,13 +1383,14 @@ fn parse_body_events(
                     img.alt_buf.push(' ');
                 } else if let Some(link) = active_link.as_mut() {
                     link.label_buf.push(' ');
-                } else if let Some(embed) = para_line_embed
-                    .take_if(|_| active_para.is_some() && !para_line_has_other)
+                } else if let Some(embed) =
+                    para_line_embed.take_if(|_| active_para.is_some() && !para_line_has_other)
                 {
                     // Previous line inside this tight paragraph was a standalone embed (`![[...]]` / `![alt](img)`):
                     // flush any preceding text, emit the embed block, and start a fresh paragraph line.
                     if let Some(eb) = build_standalone_embed_block(embed) {
-                        let prefix_spans = trim_trailing_space_spans(&cur_spans[..para_line_start_idx]);
+                        let prefix_spans =
+                            trim_trailing_space_spans(&cur_spans[..para_line_start_idx]);
                         if !prefix_spans.is_empty() {
                             let mut p_spans = prefix_spans;
                             apply_cross_span_highlights(&mut p_spans);
@@ -1717,7 +1714,10 @@ fn push_html_embed_block(
         return;
     }
     // Ignore pure HTML comments (`<!-- ... -->`) so comments never render noisy cards.
-    if trimmed.starts_with("<!--") && trimmed.ends_with("-->") && !trimmed[4..trimmed.len() - 3].contains("-->") {
+    if trimmed.starts_with("<!--")
+        && trimmed.ends_with("-->")
+        && !trimmed[4..trimmed.len() - 3].contains("-->")
+    {
         return;
     }
     let summary_lines = sanitize_html_summary(trimmed);

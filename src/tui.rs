@@ -18,9 +18,8 @@ use anyhow::Result;
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::{
     event::{
-        DisableMouseCapture, EnableMouseCapture, Event as CrosstermEvent,
-        KeyboardEnhancementFlags, MouseEventKind, PopKeyboardEnhancementFlags,
-        PushKeyboardEnhancementFlags,
+        DisableMouseCapture, EnableMouseCapture, Event as CrosstermEvent, KeyboardEnhancementFlags,
+        MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute, queue,
     terminal::{
@@ -857,13 +856,9 @@ fn handle_crossterm_event(
             } else {
                 ui.focus
             };
-            if let Some(act) = event::key_to_action(
-                key,
-                effective_focus,
-                ui.canvas_mode,
-                &ui.keymap,
-                text_input,
-            ) {
+            if let Some(act) =
+                event::key_to_action(key, effective_focus, ui.canvas_mode, &ui.keymap, text_input)
+            {
                 app.dispatch(act, ui);
                 (false, true)
             } else {
@@ -1254,13 +1249,12 @@ mod tests {
         };
         let img_ov =
             Overlay::ImagePreview(ImagePreviewOverlay::from_note(&detail, Some(0)).unwrap());
-        let html_ov = Overlay::HtmlPreview(
-            crate::ui::overlays::html_preview::HtmlPreviewOverlay::new(
+        let html_ov =
+            Overlay::HtmlPreview(crate::ui::overlays::html_preview::HtmlPreviewOverlay::new(
                 "Doc",
                 "doc.html",
                 "<p>hi</p>".to_string(),
-            ),
-        );
+            ));
         let help_ov = Overlay::Help { scroll: 0 };
 
         assert!(pixel_graphics_allowed_for_overlays(
@@ -1325,13 +1319,13 @@ mod tests {
 
     #[test]
     fn resize_refreshes_modal_preview_and_sixel_crop_only_skips_clear() {
-        use std::io::Cursor;
-        use image::{DynamicImage, ImageBuffer, ImageFormat, Rgba, RgbaImage};
-        use tokio::sync::{mpsc, watch};
         use crate::{
             sync::{FocusTarget, SyncCommand, SyncController},
             vault::vault_from_dir,
         };
+        use image::{DynamicImage, ImageBuffer, ImageFormat, Rgba, RgbaImage};
+        use std::io::Cursor;
+        use tokio::sync::{mpsc, watch};
 
         // Part 1: Resize immediately reloads active ImagePreview modal for the new viewport & cell_px
         let tmp = tempfile::tempdir().unwrap();
@@ -1447,8 +1441,8 @@ mod tests {
 
     #[tokio::test]
     async fn terminal_event_reader_try_recv_is_non_blocking_and_wakes_immediately() {
-        use std::time::Instant;
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use std::time::Instant;
 
         let (tx, rx) = mpsc::unbounded_channel();
         let mut reader = TerminalEventReader::from_channel(tx.clone(), rx);

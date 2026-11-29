@@ -186,7 +186,9 @@ pub fn validate_alias_name(name: &str) -> Result<String> {
         bail!("Invalid alias name '{trimmed}': must start with an ASCII letter or '_'.");
     }
     if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        bail!("Invalid alias name '{trimmed}': only ASCII letters, digits, '_', and '-' are allowed.");
+        bail!(
+            "Invalid alias name '{trimmed}': only ASCII letters, digits, '_', and '-' are allowed."
+        );
     }
     if RESERVED_NAMES
         .iter()
@@ -200,7 +202,9 @@ pub fn validate_alias_name(name: &str) -> Result<String> {
 pub fn validate_alias_name_for_shell(name: &str, shell: ShellKind) -> Result<String> {
     let valid = validate_alias_name(name)?;
     if shell == ShellKind::Sh && valid.contains('-') {
-        bail!("Invalid alias name '{valid}' for POSIX sh: '-' is not allowed in sh function names.");
+        bail!(
+            "Invalid alias name '{valid}' for POSIX sh: '-' is not allowed in sh function names."
+        );
     }
     Ok(valid)
 }
@@ -220,9 +224,7 @@ pub fn render_init_script(shell: ShellKind, name: &str, force: bool) -> String {
         }
         ShellKind::Zsh | ShellKind::Bash | ShellKind::Sh => {
             if force {
-                format!(
-                    "unalias {name} 2>/dev/null || true\n{name}() {{ {TARGET_BIN} \"$@\"; }}\n"
-                )
+                format!("unalias {name} 2>/dev/null || true\n{name}() {{ {TARGET_BIN} \"$@\"; }}\n")
             } else {
                 format!(
                     "if ! command -v {name} >/dev/null 2>&1; then\n  {name}() {{ {TARGET_BIN} \"$@\"; }}\nfi\n"
@@ -231,9 +233,7 @@ pub fn render_init_script(shell: ShellKind, name: &str, force: bool) -> String {
         }
         ShellKind::Tcsh | ShellKind::Csh => {
             if force {
-                format!(
-                    "unalias {name} >& /dev/null\nalias {name} '{TARGET_BIN} \\!*'\n"
-                )
+                format!("unalias {name} >& /dev/null\nalias {name} '{TARGET_BIN} \\!*'\n")
             } else {
                 format!(
                     "which {name} >& /dev/null\nif ( $status != 0 ) alias {name} '{TARGET_BIN} \\!*'\n"
@@ -961,7 +961,10 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(fs::read_to_string(&profile).unwrap(), "# existing profile\n");
+        assert_eq!(
+            fs::read_to_string(&profile).unwrap(),
+            "# existing profile\n"
+        );
 
         cmd_alias(
             AliasCommand::Install {
@@ -996,26 +999,59 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(fs::read_to_string(&profile).unwrap(), "# existing profile\n");
+        assert_eq!(
+            fs::read_to_string(&profile).unwrap(),
+            "# existing profile\n"
+        );
     }
 
     #[test]
     fn detect_shell_handles_all_supported_shells_login_prefix_and_rejects_unknown() {
-        assert_eq!(detect_shell_from_env(Some("/bin/tcsh")).unwrap(), ShellKind::Tcsh);
-        assert_eq!(detect_shell_from_env(Some("-tcsh")).unwrap(), ShellKind::Tcsh);
+        assert_eq!(
+            detect_shell_from_env(Some("/bin/tcsh")).unwrap(),
+            ShellKind::Tcsh
+        );
+        assert_eq!(
+            detect_shell_from_env(Some("-tcsh")).unwrap(),
+            ShellKind::Tcsh
+        );
         assert_eq!(
             detect_shell_from_env(Some("/home/bashir/bin/tcsh")).unwrap(),
             ShellKind::Tcsh
         );
-        assert_eq!(detect_shell_from_env(Some("/bin/csh")).unwrap(), ShellKind::Csh);
-        assert_eq!(detect_shell_from_env(Some("/bin/sh")).unwrap(), ShellKind::Sh);
-        assert_eq!(detect_shell_from_env(Some("/usr/bin/dash")).unwrap(), ShellKind::Sh);
-        assert_eq!(detect_shell_from_env(Some("/bin/ash")).unwrap(), ShellKind::Sh);
-        assert_eq!(detect_shell_from_env(Some("/bin/ksh")).unwrap(), ShellKind::Sh);
-        assert_eq!(detect_shell_from_env(Some("/bin/mksh")).unwrap(), ShellKind::Sh);
+        assert_eq!(
+            detect_shell_from_env(Some("/bin/csh")).unwrap(),
+            ShellKind::Csh
+        );
+        assert_eq!(
+            detect_shell_from_env(Some("/bin/sh")).unwrap(),
+            ShellKind::Sh
+        );
+        assert_eq!(
+            detect_shell_from_env(Some("/usr/bin/dash")).unwrap(),
+            ShellKind::Sh
+        );
+        assert_eq!(
+            detect_shell_from_env(Some("/bin/ash")).unwrap(),
+            ShellKind::Sh
+        );
+        assert_eq!(
+            detect_shell_from_env(Some("/bin/ksh")).unwrap(),
+            ShellKind::Sh
+        );
+        assert_eq!(
+            detect_shell_from_env(Some("/bin/mksh")).unwrap(),
+            ShellKind::Sh
+        );
         assert_eq!(detect_shell_from_env(Some("-zsh")).unwrap(), ShellKind::Zsh);
-        assert_eq!(detect_shell_from_env(Some("/usr/bin/fish")).unwrap(), ShellKind::Fish);
-        assert_eq!(detect_shell_from_env(Some("/bin/bash")).unwrap(), ShellKind::Bash);
+        assert_eq!(
+            detect_shell_from_env(Some("/usr/bin/fish")).unwrap(),
+            ShellKind::Fish
+        );
+        assert_eq!(
+            detect_shell_from_env(Some("/bin/bash")).unwrap(),
+            ShellKind::Bash
+        );
         assert_eq!(
             detect_shell_from_env(Some(r"C:\Program Files\PowerShell\7\pwsh.exe")).unwrap(),
             ShellKind::Powershell
@@ -1079,40 +1115,25 @@ mod tests {
         let home = tmp.path();
 
         // Neither .tcshrc nor .cshrc exists -> defaults to .tcshrc.
-        assert_eq!(
-            default_tcsh_profile_paths(home),
-            vec![home.join(".tcshrc")]
-        );
+        assert_eq!(default_tcsh_profile_paths(home), vec![home.join(".tcshrc")]);
 
         // Only .cshrc exists -> MUST pick .cshrc so tcsh doesn't ignore it.
         fs::write(home.join(".cshrc"), "# existing cshrc\n").unwrap();
-        assert_eq!(
-            default_tcsh_profile_paths(home),
-            vec![home.join(".cshrc")]
-        );
+        assert_eq!(default_tcsh_profile_paths(home), vec![home.join(".cshrc")]);
 
         // Once .tcshrc exists too -> picks .tcshrc.
         fs::write(home.join(".tcshrc"), "# existing tcshrc\n").unwrap();
-        assert_eq!(
-            default_tcsh_profile_paths(home),
-            vec![home.join(".tcshrc")]
-        );
+        assert_eq!(default_tcsh_profile_paths(home), vec![home.join(".tcshrc")]);
 
         // Bash: .bash_profile without .bashrc -> picks .bash_profile (both macOS and Linux).
-        assert_eq!(
-            default_bash_profile_paths(home),
-            vec![home.join(".bashrc")]
-        );
+        assert_eq!(default_bash_profile_paths(home), vec![home.join(".bashrc")]);
         fs::write(home.join(".bash_profile"), "# existing bash_profile\n").unwrap();
         assert_eq!(
             default_bash_profile_paths(home),
             vec![home.join(".bash_profile")]
         );
         fs::write(home.join(".bashrc"), "# existing bashrc\n").unwrap();
-        assert_eq!(
-            default_bash_profile_paths(home),
-            vec![home.join(".bashrc")]
-        );
+        assert_eq!(default_bash_profile_paths(home), vec![home.join(".bashrc")]);
     }
 
     #[cfg(unix)]
@@ -1141,7 +1162,11 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(linked_rc.symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(linked_rc
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
         let after_install = fs::read_to_string(&real_rc).unwrap();
         assert!(after_install.contains("alias ob 'bitefoundry-obsidian \\!*'"));
 
@@ -1154,7 +1179,11 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(linked_rc.symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(linked_rc
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(fs::read_to_string(&real_rc).unwrap(), "set prompt = '% '\n");
 
         // 2. Dangling relative symlink with missing target parent dir: creates parent dir and target.
@@ -1174,7 +1203,11 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(dangling_link.symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(dangling_link
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert!(dangling_link.exists());
         let target_file = tmp.path().join("nested/dir/cshrc");
         assert!(fs::read_to_string(&target_file)

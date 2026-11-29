@@ -141,10 +141,7 @@ impl Overlay {
 }
 
 fn help_total_lines() -> usize {
-    HELP_SECTIONS
-        .iter()
-        .map(|(_, items)| items.len() + 2)
-        .sum()
+    HELP_SECTIONS.iter().map(|(_, items)| items.len() + 2).sum()
 }
 
 pub fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {

@@ -913,11 +913,8 @@ impl HtmlPreviewOverlay {
                 };
 
                 if caps.protocol == TerminalImageProtocol::Halfblock {
-                    for (offset, img_line) in rendered_img
-                        .lines
-                        .iter()
-                        .take(g.line_count)
-                        .enumerate()
+                    for (offset, img_line) in
+                        rendered_img.lines.iter().take(g.line_count).enumerate()
                     {
                         let dst_idx = g.line_start + offset;
                         if dst_idx >= vp_start && dst_idx < vp_end {
@@ -947,7 +944,8 @@ impl HtmlPreviewOverlay {
                                 payload = payload.replacen(&from, &to, 1);
                             }
                             let screen_y = content_rect.y + (vis_start - vp_start) as u16;
-                            let draw_rect = Rect::new(content_rect.x, screen_y, draw_cols, draw_rows);
+                            let draw_rect =
+                                Rect::new(content_rect.x, screen_y, draw_cols, draw_rows);
                             let pending_key = format!(
                                 "html:{}:{}x{}:{:?}#crop:0,{},{},{}",
                                 g.node_id.0,
@@ -1310,7 +1308,11 @@ mod tests {
                 ui.show_inline_hrefs,
             );
             assert_eq!(rendered.graphics.len(), 1, "expected 1 inline SVG graphic");
-            assert_eq!(rendered.controls.len(), 1, "expected 1 button control below SVG");
+            assert_eq!(
+                rendered.controls.len(),
+                1,
+                "expected 1 button control below SVG"
+            );
             (rendered.graphics[0].clone(), rendered.controls[0].clone())
         };
         assert!(

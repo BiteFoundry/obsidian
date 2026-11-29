@@ -114,7 +114,6 @@ impl AppState {
         }
     }
 
-
     pub(super) fn activate_sidebar_selected(&mut self, ui: &mut UiState) {
         let entries = build_sidebar_entries(self, ui);
         let Some(entry) = entries.get(ui.sidebar_selected).cloned() else {
@@ -303,5 +302,4 @@ impl AppState {
             },
         }
     }
-
 }
