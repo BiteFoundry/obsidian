@@ -5,19 +5,11 @@
 use std::{collections::VecDeque, ops::Range, process::Command};
 
 use image::{codecs::png::PngEncoder, ExtendedColorType, ImageBuffer, ImageEncoder, Rgba};
-use ratatui::{
-    layout::Rect,
-    style::{Modifier, Style},
-    text::{Line, Span},
-    widgets::Paragraph,
-    Frame,
-};
 use unicode_width::UnicodeWidthChar;
 
 use crate::{
     img_preview::{self, RenderedTerminalImage},
     models::InlineImageUpload,
-    ui::theme::Theme,
 };
 
 const MAX_UNDO: usize = 200;
@@ -125,10 +117,6 @@ impl ComposerState {
 
     pub fn is_empty(&self) -> bool {
         self.text.trim().is_empty() && self.pending_images.is_empty()
-    }
-
-    pub fn has_no_text(&self) -> bool {
-        self.text.is_empty()
     }
 
     // ------------------------------------------------------------------
@@ -258,11 +246,6 @@ impl ComposerState {
             file_name: Some(name),
         });
         content_id
-    }
-
-    pub fn clear_pending_images(&mut self) {
-        self.pending_images.clear();
-        self.pending_preview = None;
     }
 
     pub fn load_text(&mut self, value: &str) {
@@ -594,82 +577,10 @@ impl ComposerState {
         self.anchor = None;
     }
 
-    pub fn text_to_send(&self) -> Option<String> {
-        if self.is_empty() {
-            return None;
-        }
-        Some(self.text.trim_end().to_string())
-    }
-
-    pub fn line_count(&self) -> usize {
-        self.text.split('\n').count().max(1)
-    }
-
     /// Returns 1-based `(line, column)` of the cursor in logical lines/characters.
     pub fn cursor_line_col(&self) -> (usize, usize) {
         let (line, col) = line_col(&self.text, self.cursor);
         (line + 1, col + 1)
-    }
-
-    /// Renders the multiline soft-wrapped editor into `area`, returning the terminal cursor `(x, y)` when `focused`.
-    pub fn draw_editor(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        theme: &Theme,
-        focused: bool,
-        placeholder: &str,
-        surface_style: Style,
-    ) -> Option<(u16, u16)> {
-        if area.width == 0 || area.height == 0 {
-            return None;
-        }
-        let body_width = (area.width as usize).max(1);
-        self.last_inner_width = body_width.min(u16::MAX as usize) as u16;
-        let selection = self.selection_range();
-        let (visual, cursor_row, cursor_col) = text_layout(&self.text, body_width, self.cursor);
-
-        let height = area.height as usize;
-        let mut offset = if cursor_row >= height {
-            cursor_row + 1 - height
-        } else {
-            0
-        };
-        offset = offset.min(visual.len().saturating_sub(height));
-
-        let mut lines: Vec<Line> = Vec::with_capacity(height);
-        if self.text.is_empty() {
-            lines.push(Line::from(Span::styled(
-                truncate_display(placeholder, body_width),
-                theme.muted_style().add_modifier(Modifier::ITALIC),
-            )));
-        } else {
-            for &(start, end) in visual.iter().skip(offset).take(height) {
-                push_line_spans(
-                    &mut lines,
-                    &self.text,
-                    start,
-                    end,
-                    selection,
-                    theme.selection(),
-                );
-            }
-        }
-
-        frame.render_widget(Paragraph::new(lines).style(surface_style), area);
-
-        if !focused {
-            return None;
-        }
-        let cursor_y = area
-            .y
-            .saturating_add(cursor_row.saturating_sub(offset) as u16)
-            .min(area.bottom().saturating_sub(1));
-        let cursor_x = area
-            .x
-            .saturating_add(cursor_col as u16)
-            .min(area.right().saturating_sub(1));
-        Some((cursor_x, cursor_y))
     }
 }
 
@@ -717,54 +628,6 @@ pub fn save_clipboard_rgba_to_temp_png(
         )
     })?;
     Ok((path, png_bytes))
-}
-
-pub(crate) fn push_line_spans(
-    lines: &mut Vec<Line<'static>>,
-    text: &str,
-    start: usize,
-    end: usize,
-    selection: Option<(usize, usize)>,
-    selection_style: Style,
-) {
-    let mut spans: Vec<Span> = Vec::new();
-    let mut run = String::new();
-    let mut run_selected = false;
-
-    let slice = text.get(start..end).unwrap_or("");
-    for (offset, ch) in slice.char_indices() {
-        let pos = start + offset;
-        let selected = selection
-            .map(|(from, to)| pos >= from && pos < to)
-            .unwrap_or(false);
-        if !run.is_empty() && selected != run_selected {
-            let style = if run_selected {
-                selection_style
-            } else {
-                Style::default()
-            };
-            spans.push(Span::styled(std::mem::take(&mut run), style));
-        }
-        run_selected = selected;
-        if ch == '\t' {
-            run.push_str("    ");
-        } else {
-            run.push(ch);
-        }
-    }
-    if !run.is_empty() {
-        let style = if run_selected {
-            selection_style
-        } else {
-            Style::default()
-        };
-        spans.push(Span::styled(run, style));
-    }
-    if spans.is_empty() {
-        lines.push(Line::from(""));
-    } else {
-        lines.push(Line::from(spans));
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -957,31 +820,6 @@ pub fn slice_display_window(text: &str, cursor: usize, max_width: usize) -> (Str
 // External Editor
 // ---------------------------------------------------------------------------
 
-pub fn external_edit(current: &str) -> std::io::Result<String> {
-    let path = std::env::temp_dir().join(format!(
-        "obsidian-compose-{}-{}.md",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or(0)
-    ));
-
-    std::fs::write(&path, current)?;
-
-    let editor = std::env::var("EDITOR")
-        .or_else(|_| std::env::var("VISUAL"))
-        .map(|value| value.trim().to_string())
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(default_editor);
-
-    let result = run_editor_command(&editor, &path).and_then(|()| std::fs::read_to_string(&path));
-    let _ = std::fs::remove_file(&path);
-
-    Ok(normalize(&result?).trim_end().to_string())
-}
-
 pub(crate) fn run_editor_command(editor: &str, path: &std::path::Path) -> std::io::Result<()> {
     let parts = parse_editor_command(editor)?;
     let (program, args) = parts
@@ -1043,26 +881,6 @@ fn parse_editor_command(raw: &str) -> std::io::Result<Vec<String>> {
         args.push(current);
     }
     Ok(args)
-}
-
-/// Copies plain UTF-8 text to the system clipboard.
-pub fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|err| anyhow::anyhow!("Clipboard unavailable: {err}"))?;
-    clipboard
-        .set_text(text.to_string())
-        .map_err(|err| anyhow::anyhow!("Failed to copy to clipboard: {err}"))?;
-    Ok(())
-}
-
-fn default_editor() -> String {
-    if cfg!(windows) {
-        "notepad".to_string()
-    } else if cfg!(target_os = "macos") {
-        "open -W -t".to_string()
-    } else {
-        "vi".to_string()
-    }
 }
 
 #[cfg(test)]
