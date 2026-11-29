@@ -126,7 +126,9 @@ pub enum Action {
     RevertThemePreview(Option<Box<bitefoundry_theme::ThemeTokens>>),
     SetPageWidth(PageWidthMode),
     SetImageProtocol(ImageProtocolPreference),
+    CycleImageProtocol,
     ToggleInlineImages,
+    ToggleMouseCapture,
 
     // Text input inside overlays
     Input(char),
@@ -165,6 +167,14 @@ pub enum Action {
         row: u16,
     },
     MouseScrollDown {
+        col: u16,
+        row: u16,
+    },
+    MouseCtrlScrollUp {
+        col: u16,
+        row: u16,
+    },
+    MouseCtrlScrollDown {
         col: u16,
         row: u16,
     },

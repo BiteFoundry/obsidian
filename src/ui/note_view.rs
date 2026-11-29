@@ -13,11 +13,12 @@ use std::rc::Rc;
 use bitefoundry_html::{
     render_wrapped_table, wrap_styled_spans, TableAlign, TableBorder, TableSpec, WrapPrefix,
 };
+use bitefoundry_tui_mouse::ScrollbarGeom;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph, Wrap},
+    widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
     Frame,
 };
 use unicode_width::UnicodeWidthStr;
@@ -29,7 +30,7 @@ use crate::{
     models::{InlineSpan, NoteBlock, NoteDetail, TableAlignment},
     ui::{
         app::{AppState, Focus, UiState},
-        hitmap::{ButtonId, HitMap, HitTarget},
+        hitmap::{ButtonId, HitMap, HitTarget, ScrollId},
         overlays::html_preview::{html_theme_from_ui, is_html_code_language, note_has_html},
         theme::Theme,
     },
@@ -270,6 +271,37 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
             Rect::new(content_area.x, y, content_area.width, 1),
             HitTarget::NoteBodyEmpty,
         );
+    }
+
+    // Main note/reader pane scrollbar: always register hit track when scrollable; visually
+    // paint on pointer hover or active thumb drag so default/headless frames keep clean margins.
+    if total_lines > visible && area.width >= 4 && area.height > 0 {
+        let track = Rect::new(area.right().saturating_sub(1), area.y, 1, area.height);
+        let geom = ScrollbarGeom::new(track, total_lines, visible, scroll);
+        hitmap.add(
+            track,
+            HitTarget::Scrollbar {
+                id: ScrollId::NoteCanvas,
+                geom,
+            },
+        );
+        if ui.hover.is_hovered(area) || ui.scrollbar_drag.active_id() == Some(ScrollId::NoteCanvas)
+        {
+            let mut sb_state = ScrollbarState::new(max_scroll.saturating_add(1)).position(scroll);
+            let thumb_style = if ui.scrollbar_drag.active_id() == Some(ScrollId::NoteCanvas)
+                || ui.hover.is_hovered(track)
+            {
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.accent_soft)
+            };
+            let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .thumb_style(thumb_style)
+                .track_style(theme.subtle_style());
+            frame.render_stateful_widget(scrollbar, track, &mut sb_state);
+        }
     }
 }
 

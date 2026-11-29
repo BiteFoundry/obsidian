@@ -133,15 +133,15 @@ impl Overlay {
             Self::VaultSwitcher(ov) => ov.draw(frame, area, app, ui, hitmap),
             Self::Settings(ov) => ov.draw(frame, area, app, ui, hitmap),
             Self::ThemePicker(picker) => {
-                let modal_w = area.width.saturating_sub(4).clamp(36.min(area.width), 66);
-                let modal_h = area.height.saturating_sub(2).clamp(10.min(area.height), 22);
-                let modal_x = area.x + area.width.saturating_sub(modal_w) / 2;
-                let modal_y = area.y + area.height.saturating_sub(modal_h) / 2;
-                hitmap.add(
-                    Rect::new(modal_x, modal_y, modal_w, modal_h),
-                    HitTarget::OverlayBody,
+                let layout = bitefoundry_theme::draw_theme_picker_layout(
+                    frame,
+                    area,
+                    picker,
+                    &ui.theme.to_tokens(),
+                    ui.theme_picker_hover,
                 );
-                bitefoundry_theme::draw_theme_picker(frame, area, picker, &ui.theme.to_tokens());
+                hitmap.add(layout.modal_area, HitTarget::OverlayBody);
+                ui.theme_picker_layout = layout;
             }
             Self::LinkExtractor(ov) => ov.draw(frame, area, ui, hitmap),
             Self::FilePicker(ov) => ov.draw(frame, area, ui, hitmap),

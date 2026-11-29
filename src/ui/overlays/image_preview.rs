@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
+use bitefoundry_tui_mouse::ScrollbarGeom;
 use ratatui::{
     layout::Rect,
-    style::Style,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation,
@@ -21,7 +22,7 @@ use crate::{
         action::Action,
         app::{AppState, PendingPixelGraphic, UiState},
         chrome::truncate_width,
-        hitmap::{ButtonId, HitMap, HitTarget},
+        hitmap::{ButtonId, HitMap, HitTarget, ScrollId},
         overlays::{centered_rect, OverlayOutcome},
     },
 };
@@ -120,6 +121,49 @@ impl ImagePreviewOverlay {
         FitBox::modal(view_cols, view_rows, self.zoom_pct)
     }
 
+    pub fn prev_image(&mut self) {
+        if self.items.len() > 1 {
+            self.index = (self.index + self.items.len() - 1) % self.items.len();
+            self.scroll_y = 0;
+            self.scroll_x = 0;
+            self.error = None;
+        }
+    }
+
+    pub fn next_image(&mut self) {
+        if self.items.len() > 1 {
+            self.index = (self.index + 1) % self.items.len();
+            self.scroll_y = 0;
+            self.scroll_x = 0;
+            self.error = None;
+        }
+    }
+
+    pub fn zoom_in(&mut self) {
+        self.zoom_pct = (self.zoom_pct + 25).min(300);
+    }
+
+    pub fn zoom_out(&mut self) {
+        self.zoom_pct = self.zoom_pct.saturating_sub(25).max(25);
+        self.scroll_y = 0;
+        self.scroll_x = 0;
+    }
+
+    pub fn reset_zoom(&mut self) {
+        self.zoom_pct = 100;
+        self.scroll_y = 0;
+        self.scroll_x = 0;
+    }
+
+    /// Toggles between Fit (`100%`) and Zoomed (`150%`).
+    pub fn toggle_zoom_fit(&mut self) {
+        if self.zoom_pct == 100 {
+            self.zoom_pct = 150;
+        } else {
+            self.reset_zoom();
+        }
+    }
+
     pub fn handle(&mut self, action: &Action) -> OverlayOutcome {
         match action {
             Action::CloseOverlay
@@ -160,6 +204,14 @@ impl ImagePreviewOverlay {
                 self.scroll_y = self.scroll_y.saturating_add(3);
                 OverlayOutcome::Handled
             }
+            Action::MouseCtrlScrollUp { .. } => {
+                self.zoom_in();
+                OverlayOutcome::Handled
+            }
+            Action::MouseCtrlScrollDown { .. } => {
+                self.zoom_out();
+                OverlayOutcome::Handled
+            }
             Action::Input('h') | Action::ToggleShowLinkUrls => {
                 self.scroll_x = self.scroll_x.saturating_sub(4);
                 OverlayOutcome::Handled
@@ -172,41 +224,34 @@ impl ImagePreviewOverlay {
             | Action::Input(']')
             | Action::Input('n')
             | Action::OpenNewNoteModal => {
-                if self.items.len() > 1 {
-                    self.index = (self.index + 1) % self.items.len();
-                    self.scroll_y = 0;
-                    self.scroll_x = 0;
-                    self.error = None;
-                }
+                self.next_image();
                 OverlayOutcome::Handled
             }
             Action::CursorLeft
             | Action::ToggleSidebar
             | Action::Input('[')
             | Action::Input('p') => {
-                if self.items.len() > 1 {
-                    self.index = (self.index + self.items.len() - 1) % self.items.len();
-                    self.scroll_y = 0;
-                    self.scroll_x = 0;
-                    self.error = None;
-                }
+                self.prev_image();
                 OverlayOutcome::Handled
             }
             Action::Input('+') | Action::Input('=') => {
-                self.zoom_pct = (self.zoom_pct + 25).min(300);
+                self.zoom_in();
                 OverlayOutcome::Handled
             }
             Action::Input('-') => {
-                self.zoom_pct = self.zoom_pct.saturating_sub(25).max(25);
-                self.scroll_y = 0;
-                self.scroll_x = 0;
+                self.zoom_out();
                 OverlayOutcome::Handled
             }
             Action::Input('0') => {
-                self.zoom_pct = 100;
-                self.scroll_y = 0;
-                self.scroll_x = 0;
+                self.reset_zoom();
                 OverlayOutcome::Handled
+            }
+            Action::Input('f') | Action::Input('F') => {
+                self.toggle_zoom_fit();
+                OverlayOutcome::Handled
+            }
+            Action::Input('P') | Action::CycleImageProtocol => {
+                OverlayOutcome::Dispatch(Action::CycleImageProtocol)
             }
             _ => OverlayOutcome::Handled,
         }
@@ -261,11 +306,16 @@ impl ImagePreviewOverlay {
         if show_close_pill {
             let close_x = rect.right().saturating_sub(close_w + 1);
             let close_rect = Rect::new(close_x, rect.y, close_w, 1);
+            let close_style = if ui.hover.is_hovered(close_rect) {
+                Style::default()
+                    .fg(theme.accent)
+                    .bg(theme.bg_elevated)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.fg).bg(theme.bg_elevated)
+            };
             frame.render_widget(
-                Paragraph::new(Span::styled(
-                    close_label,
-                    Style::default().fg(theme.fg).bg(theme.bg_elevated),
-                )),
+                Paragraph::new(Span::styled(close_label, close_style)),
                 close_rect,
             );
             hitmap.add_line(
@@ -274,6 +324,40 @@ impl ImagePreviewOverlay {
                 close_w,
                 HitTarget::Button(ButtonId::ConfirmCancel),
             );
+        }
+
+        // Bottom-border clickable toolbar: `[←] [→] [-] [+] [Fit] [Protocol]`
+        if rect.height >= 2 && rect.width >= 16 {
+            let bottom_y = rect.bottom().saturating_sub(1);
+            let max_x = rect.right().saturating_sub(1);
+            let proto_pill = format!("[{}]", proto.label());
+            let pills: [(&str, ButtonId); 6] = [
+                ("[←]", ButtonId::ImagePrev),
+                ("[→]", ButtonId::ImageNext),
+                ("[-]", ButtonId::ImageZoomOut),
+                ("[+]", ButtonId::ImageZoomIn),
+                ("[Fit]", ButtonId::ImageFit),
+                (proto_pill.as_str(), ButtonId::ImageProtocol),
+            ];
+            let mut px = rect.x.saturating_add(2);
+            for (label, btn) in pills {
+                let w = label.width() as u16;
+                if px.saturating_add(w) > max_x {
+                    break;
+                }
+                let pill_rect = Rect::new(px, bottom_y, w, 1);
+                let style = if ui.hover.is_hovered(pill_rect) {
+                    Style::default()
+                        .fg(theme.bg_canvas)
+                        .bg(theme.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme.accent_soft).bg(theme.bg_elevated)
+                };
+                frame.render_widget(Paragraph::new(Span::styled(label, style)), pill_rect);
+                hitmap.add_line(px, bottom_y, w, HitTarget::Button(btn));
+                px = px.saturating_add(w).saturating_add(1);
+            }
         }
 
         if inner.width == 0 || inner.height == 0 {
@@ -371,6 +455,19 @@ impl ImagePreviewOverlay {
                     .thumb_style(Style::default().fg(theme.accent))
                     .track_style(theme.muted_style());
                 frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
+                let geom = ScrollbarGeom::new(
+                    sb_area,
+                    usize::from(total_rows),
+                    usize::from(avail_h),
+                    usize::from(sy),
+                );
+                hitmap.add(
+                    sb_area,
+                    HitTarget::Scrollbar {
+                        id: ScrollId::ImagePreview,
+                        geom,
+                    },
+                );
             }
         } else {
             frame.render_widget(

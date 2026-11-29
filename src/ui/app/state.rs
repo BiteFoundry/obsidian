@@ -7,6 +7,10 @@ use std::{
 };
 
 use bitefoundry_html::NativeHtmlServer;
+use bitefoundry_theme::ThemePickerLayout;
+use bitefoundry_tui_mouse::{
+    ClickTracker, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
+};
 
 use crate::{
     config::{AppConfig, PageWidthMode, VaultProfile},
@@ -17,8 +21,14 @@ use crate::{
     storage::Storage,
     sync::SyncController,
     ui::{
-        graph_view::GraphSim, hitmap::HitMap, inline_editor::InlineNoteEditor, keymap::KeyMap,
-        note_view::CanvasLinesCache, overlays::Overlay, sidebar::SidebarTreeCache, theme::Theme,
+        graph_view::GraphSim,
+        hitmap::{DividerId, HitMap, ScrollId},
+        inline_editor::InlineNoteEditor,
+        keymap::KeyMap,
+        note_view::CanvasLinesCache,
+        overlays::Overlay,
+        sidebar::SidebarTreeCache,
+        theme::Theme,
         toast::ToastQueue,
     },
     vault::{fs::VaultHtmlFile, merged_vaults},
@@ -126,6 +136,23 @@ pub struct UiState {
     pub should_quit: bool,
     pub last_hitmap: HitMap,
     pub last_note_content_area: ratatui::layout::Rect,
+    pub last_sidebar_inner: ratatui::layout::Rect,
+    pub last_canvas_pane_area: ratatui::layout::Rect,
+    pub last_inspector_inner: ratatui::layout::Rect,
+    pub sidebar_width_override: Option<u16>,
+    pub inspector_width_override: Option<u16>,
+    pub last_sidebar_width: u16,
+    pub last_inspector_width: u16,
+    pub theme_picker_layout: ThemePickerLayout,
+    pub theme_picker_hover: Option<usize>,
+    pub clicks: ClickTracker,
+    pub drag_selection: DragSelectionState,
+    pub divider_drag: PaneDividerDrag<DividerId>,
+    pub scrollbar_drag: ScrollbarDrag<ScrollId>,
+    pub hover: HoverState,
+    pub last_frame_buf: Option<ratatui::buffer::Buffer>,
+    pub pending_mouse_capture_sync: Option<bool>,
+    pub pending_osc52: Option<String>,
     pub(crate) sidebar_tree_cache: RefCell<Option<SidebarTreeCache>>,
     pub(crate) canvas_lines_cache: RefCell<Option<CanvasLinesCache>>,
 }
@@ -181,6 +208,23 @@ impl UiState {
             should_quit: false,
             last_hitmap: HitMap::new(),
             last_note_content_area: ratatui::layout::Rect::default(),
+            last_sidebar_inner: ratatui::layout::Rect::default(),
+            last_canvas_pane_area: ratatui::layout::Rect::default(),
+            last_inspector_inner: ratatui::layout::Rect::default(),
+            sidebar_width_override: None,
+            inspector_width_override: None,
+            last_sidebar_width: 0,
+            last_inspector_width: 0,
+            theme_picker_layout: ThemePickerLayout::default(),
+            theme_picker_hover: None,
+            clicks: ClickTracker::new(),
+            drag_selection: DragSelectionState::Idle,
+            divider_drag: PaneDividerDrag::new(),
+            scrollbar_drag: ScrollbarDrag::new(),
+            hover: HoverState::new(),
+            last_frame_buf: None,
+            pending_mouse_capture_sync: None,
+            pending_osc52: None,
             sidebar_tree_cache: RefCell::new(None),
             canvas_lines_cache: RefCell::new(None),
         }
@@ -190,6 +234,10 @@ impl UiState {
         if self.focus != Focus::Overlay {
             self.prev_focus = self.focus;
         }
+        self.drag_selection.clear();
+        self.divider_drag.cancel();
+        self.scrollbar_drag.cancel();
+        self.theme_picker_hover = None;
         self.overlay = Some(overlay);
         self.focus = Focus::Overlay;
     }
@@ -200,6 +248,10 @@ impl UiState {
                 self.theme = orig;
             }
         }
+        self.theme_picker_hover = None;
+        self.theme_picker_layout = ThemePickerLayout::default();
+        self.drag_selection.clear();
+        self.scrollbar_drag.cancel();
         self.overlay = None;
         self.focus = if self.prev_focus == Focus::Overlay {
             Focus::Canvas

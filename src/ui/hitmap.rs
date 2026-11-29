@@ -1,8 +1,23 @@
 //! Rendered screen region -> clickable target mapping (`HitMap`).
 
+use bitefoundry_tui_mouse::ScrollbarGeom;
 use ratatui::layout::{Position, Rect};
 
 use crate::{models::SidebarTab, ui::app::Focus};
+
+/// Identifier for draggable vertical pane dividers (`│`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DividerId {
+    Sidebar,
+    Inspector,
+}
+
+/// Identifier for clickable/draggable vertical scrollbars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollId {
+    NoteCanvas,
+    ImagePreview,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonId {
@@ -26,6 +41,12 @@ pub enum ButtonId {
     LinkExtractor,
     ToggleHrefs,
     ImagePreview,
+    ImagePrev,
+    ImageNext,
+    ImageZoomOut,
+    ImageZoomIn,
+    ImageFit,
+    ImageProtocol,
     HtmlPreview,
     HtmlToggleRaw,
     HtmlServeBrowser,
@@ -41,6 +62,8 @@ pub enum ButtonId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitTarget {
     Pane(Focus),
+    PaneDivider(DividerId),
+    Scrollbar { id: ScrollId, geom: ScrollbarGeom },
     SidebarTab(SidebarTab),
     SidebarRow(usize),
     SidebarTaskCheckbox(usize),

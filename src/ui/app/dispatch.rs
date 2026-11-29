@@ -14,9 +14,22 @@ impl AppState {
             self.tick_inline_autosave(ui);
             return;
         }
+        if matches!(action, Action::ToggleMouseCapture) {
+            self.dispatch_system_action(action, ui);
+            return;
+        }
 
-        // Route overlay input first when an overlay is open
-        if ui.overlay.is_some() && !matches!(action, Action::MouseClick { .. }) {
+        // Route overlay input first when an overlay is open (pointer gestures route through
+        // `mouse.rs` which enforces strict overlay priority and modal click isolation).
+        if ui.overlay.is_some()
+            && !matches!(
+                action,
+                Action::MouseClick { .. }
+                    | Action::MouseDrag { .. }
+                    | Action::MouseUp { .. }
+                    | Action::MouseMove { .. }
+            )
+        {
             // Block opening a context menu while another modal overlay is open; if a ContextMenu
             // itself is already open, right-clicking repositions it cleanly.
             if let Action::OpenContextMenu { col, row } = action {
@@ -220,13 +233,17 @@ impl AppState {
             | Action::RevertThemePreview(_)
             | Action::SetPageWidth(_)
             | Action::SetImageProtocol(_)
+            | Action::CycleImageProtocol
             | Action::ToggleInlineImages
+            | Action::ToggleMouseCapture
             | Action::MouseClick { .. }
             | Action::MouseDrag { .. }
             | Action::MouseUp { .. }
             | Action::MouseMove { .. }
             | Action::MouseScrollUp { .. }
-            | Action::MouseScrollDown { .. } => self.dispatch_system_action(action, ui),
+            | Action::MouseScrollDown { .. }
+            | Action::MouseCtrlScrollUp { .. }
+            | Action::MouseCtrlScrollDown { .. } => self.dispatch_system_action(action, ui),
 
             _ => {}
         }
