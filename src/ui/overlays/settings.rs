@@ -14,7 +14,7 @@ use crate::{
         action::Action,
         app::{AppState, UiState},
         hitmap::{HitMap, HitTarget},
-        overlays::{centered_rect, OverlayOutcome},
+        overlays::{centered_rect, OverlayKind, OverlayOutcome},
     },
 };
 
@@ -33,6 +33,7 @@ const PALETTES: &[ThemePreset] = &[
 pub struct SettingsOverlay {
     pub selected: usize,
     pub theme: ThemePreset,
+    pub theme_name: Option<String>,
     pub width: PageWidthMode,
     pub show_inspector: bool,
     pub inline_images: bool,
@@ -44,6 +45,10 @@ impl SettingsOverlay {
         Self {
             selected: 0,
             theme: app.cfg.theme,
+            theme_name: ui
+                .session_theme_override
+                .clone()
+                .or_else(|| app.cfg.theme_name.clone()),
             width: ui.page_width,
             show_inspector: ui.show_inspector,
             inline_images: app.cfg.inline_images,
@@ -72,6 +77,9 @@ impl SettingsOverlay {
                 self.selected = (self.selected + 1).min(ITEMS - 1);
                 OverlayOutcome::Handled
             }
+            Action::Activate | Action::Input('t') if self.selected == 0 => {
+                OverlayOutcome::CloseAndDispatch(Action::OpenOverlay(OverlayKind::ThemePicker))
+            }
             Action::Activate | Action::CursorRight | Action::Input(' ') => {
                 self.cycle_selected(true)
             }
@@ -90,6 +98,7 @@ impl SettingsOverlay {
                     (idx + PALETTES.len() - 1) % PALETTES.len()
                 };
                 self.theme = PALETTES[next_idx];
+                self.theme_name = None;
                 OverlayOutcome::Dispatch(Action::SetTheme(self.theme))
             }
             1 => {
@@ -137,8 +146,23 @@ impl SettingsOverlay {
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
 
+        let theme_label = self
+            .theme_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|name| {
+                let canonical = bitefoundry_theme::resolve_builtin_alias(name);
+                bitefoundry_theme::BUILTIN_THEMES
+                    .iter()
+                    .find(|spec| spec.id == canonical)
+                    .map(|spec| spec.label.to_string())
+                    .unwrap_or_else(|| name.to_string())
+            })
+            .unwrap_or_else(|| self.theme.label().to_string());
+
         let rows = [
-            ("Color Palette", self.theme.label().to_string()),
+            ("Color Palette", theme_label),
             ("Canvas Width", self.width.label().to_string()),
             (
                 "Right Inspector (Backlinks)",

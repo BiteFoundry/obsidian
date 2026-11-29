@@ -901,6 +901,15 @@ fn handle_crossterm_event(
 }
 
 pub async fn run_tui(cfg: AppConfig, vault: VaultProfile, storage: Storage) -> Result<()> {
+    run_tui_with_theme(cfg, vault, storage, None).await
+}
+
+pub async fn run_tui_with_theme(
+    cfg: AppConfig,
+    vault: VaultProfile,
+    storage: Storage,
+    theme_override: Option<&str>,
+) -> Result<()> {
     if !vault.path.is_dir() {
         anyhow::bail!("Vault directory does not exist: {}", vault.path.display());
     }
@@ -921,7 +930,7 @@ pub async fn run_tui(cfg: AppConfig, vault: VaultProfile, storage: Storage) -> R
     let mut app = AppState::new(cfg.clone(), vault, storage, sync_ctrl);
     app.graphics_caps = graphics_caps;
     app.last_index_stats = initial_stats;
-    let mut ui = UiState::from_config(&cfg);
+    let mut ui = UiState::from_config_with_theme(&cfg, theme_override);
     if let Ok(sz) = terminal.size() {
         ui.term_width = sz.width;
         ui.term_height = sz.height;

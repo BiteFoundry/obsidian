@@ -9,11 +9,13 @@
 //!
 //! Plus `ANSI 256`, `ANSI 16`, and `NO_COLOR`.
 
+use std::path::{Path, PathBuf};
+
 use ratatui::style::{Color, Modifier, Style};
 
 use crate::{config::ThemePreset, models::CalloutKind};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
     pub no_color: bool,
     pub ansi16_only: bool,
@@ -60,6 +62,124 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// Builds an Obsidian `Theme` from shared `bitefoundry_theme::ThemeTokens`.
+    pub fn from_tokens(t: &bitefoundry_theme::ThemeTokens) -> Self {
+        Self {
+            no_color: t.no_color,
+            ansi16_only: t.ansi16_only,
+            is_light: t.is_light,
+            bg_canvas: t.bg_canvas,
+            bg_sidebar: t.bg_sidebar,
+            bg_header: t.bg_header,
+            bg_composer: t.bg_composer,
+            bg_elevated: t.bg_elevated,
+            bg_selected: t.bg_selected,
+            bg_code: t.bg_code,
+            bg_card: t.bg_card,
+            fg_primary: t.fg_primary,
+            fg_secondary: t.fg_secondary,
+            fg_muted: t.fg_muted,
+            fg_subtle: t.fg_subtle,
+            accent: t.accent,
+            accent_deep: t.accent_deep,
+            accent_soft: t.accent_soft,
+            success: t.success,
+            warning: t.warning,
+            error: t.error,
+            info: t.info,
+            code_fg: t.code_fg,
+            tag_fg: t.tag_fg,
+            tag_bg: t.tag_bg,
+            fg: t.fg_primary,
+            muted: t.fg_muted,
+            border: t.border,
+            border_focus: t.border_focus,
+            selection_bg: t.selection_bg,
+            selection_fg: t.selection_fg,
+            divider: t.divider,
+        }
+    }
+
+    /// Exports this `Theme` back to `bitefoundry_theme::ThemeTokens` so shared widgets
+    /// (such as `draw_theme_picker`) render with the exact active colors.
+    pub fn to_tokens(&self) -> bitefoundry_theme::ThemeTokens {
+        bitefoundry_theme::ThemeTokens {
+            is_light: self.is_light,
+            no_color: self.no_color,
+            ansi16_only: self.ansi16_only,
+            bg_canvas: self.bg_canvas,
+            bg_sidebar: self.bg_sidebar,
+            bg_header: self.bg_header,
+            bg_composer: self.bg_composer,
+            bg_elevated: self.bg_elevated,
+            bg_selected: self.bg_selected,
+            bg_code: self.bg_code,
+            bg_card: self.bg_card,
+            fg_primary: self.fg_primary,
+            fg_secondary: self.fg_secondary,
+            fg_muted: self.fg_muted,
+            fg_subtle: self.fg_subtle,
+            accent: self.accent,
+            accent_deep: self.accent_deep,
+            accent_soft: self.accent_soft,
+            success: self.success,
+            warning: self.warning,
+            error: self.error,
+            info: self.info,
+            code_fg: self.code_fg,
+            tag_fg: self.tag_fg,
+            tag_bg: self.tag_bg,
+            border: self.border,
+            border_focus: self.border_focus,
+            selection_bg: self.selection_bg,
+            selection_fg: self.selection_fg,
+            divider: self.divider,
+            author_palette: [
+                self.accent,
+                self.info,
+                self.success,
+                self.warning,
+                self.error,
+                self.accent_soft,
+                self.code_fg,
+                self.tag_fg,
+            ],
+        }
+    }
+
+    /// Resolves the active theme with precedence:
+    /// `NO_COLOR` -> `cli_override` (`--theme`) -> `theme_name` (catalog/user `.toml`) -> `Theme::detect(preset)`.
+    pub fn resolve_theme(
+        preset: ThemePreset,
+        theme_name: Option<&str>,
+        cli_override: Option<&str>,
+        config_dir: &Path,
+    ) -> Self {
+        if std::env::var("NO_COLOR").is_ok_and(|v| !v.trim().is_empty()) {
+            return Self::no_color();
+        }
+        let cli_clean = cli_override.map(str::trim).filter(|s| !s.is_empty());
+        let cfg_clean = theme_name.map(str::trim).filter(|s| !s.is_empty());
+        if cli_clean.is_none() && cfg_clean.is_none() {
+            return Self::detect(preset);
+        }
+
+        let theme_dirs = bitefoundry_theme::default_theme_dirs(config_dir);
+        let dir_refs: Vec<&Path> = theme_dirs.iter().map(PathBuf::as_path).collect();
+        let catalog = bitefoundry_theme::discover_themes(&dir_refs);
+
+        for candidate in [cli_clean, cfg_clean].into_iter().flatten() {
+            if bitefoundry_theme::normalize_theme_id(candidate) == "auto" {
+                return Self::detect(ThemePreset::Auto);
+            }
+            if let Some(tokens) = bitefoundry_theme::resolve_from_catalog(&catalog, candidate) {
+                return Self::from_tokens(&tokens);
+            }
+        }
+
+        Self::detect(preset)
+    }
+
     pub fn detect(preset: ThemePreset) -> Self {
         if preset == ThemePreset::NoColor
             || std::env::var("NO_COLOR").is_ok_and(|v| !v.trim().is_empty())
@@ -563,6 +683,7 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{EnvVarGuard, TEST_ENV_LOCK};
 
     #[test]
     fn all_5_curated_obsidian_palettes_render() {
@@ -582,5 +703,97 @@ mod tests {
             let _ = t.wikilink_style(true);
             let _ = t.wikilink_style(false);
         }
+    }
+
+    #[test]
+    fn from_tokens_and_to_tokens_preserve_all_palette_fields() {
+        let tokens = bitefoundry_theme::catppuccin_mocha();
+        let theme = Theme::from_tokens(&tokens);
+        assert_eq!(theme.is_light, tokens.is_light);
+        assert_eq!(theme.no_color, tokens.no_color);
+        assert_eq!(theme.ansi16_only, tokens.ansi16_only);
+        assert_eq!(theme.bg_canvas, tokens.bg_canvas);
+        assert_eq!(theme.bg_sidebar, tokens.bg_sidebar);
+        assert_eq!(theme.fg_primary, tokens.fg_primary);
+        assert_eq!(theme.fg, tokens.fg_primary);
+        assert_eq!(theme.muted, tokens.fg_muted);
+        assert_eq!(theme.accent, tokens.accent);
+        assert_eq!(theme.accent_deep, tokens.accent_deep);
+        assert_eq!(theme.tag_fg, tokens.tag_fg);
+        assert_eq!(theme.tag_bg, tokens.tag_bg);
+
+        let exported = theme.to_tokens();
+        assert_eq!(exported.bg_canvas, tokens.bg_canvas);
+        assert_eq!(exported.bg_elevated, tokens.bg_elevated);
+        assert_eq!(exported.fg_primary, tokens.fg_primary);
+        assert_eq!(exported.accent, tokens.accent);
+        assert_eq!(exported.border_focus, tokens.border_focus);
+        assert_eq!(Theme::from_tokens(&exported), theme);
+    }
+
+    #[tokio::test]
+    async fn resolve_theme_handles_builtin_default_user_toml_cli_and_no_color() {
+        let _lock = TEST_ENV_LOCK.lock().await;
+        let _guard = EnvVarGuard::set(&[("NO_COLOR", None)]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let themes_dir = dir.path().join("themes");
+        std::fs::create_dir_all(&themes_dir).unwrap();
+        std::fs::write(
+            themes_dir.join("solar-custom.toml"),
+            "name = \"Solar Custom\"\nbase = \"nord\"\naccent = \"#ff6600\"\n",
+        )
+        .unwrap();
+
+        // Built-in catppuccin-mocha via theme_name
+        let cat = Theme::resolve_theme(
+            ThemePreset::ObsidianDark,
+            Some("catppuccin-mocha"),
+            None,
+            dir.path(),
+        );
+        assert_eq!(
+            cat,
+            Theme::from_tokens(&bitefoundry_theme::catppuccin_mocha())
+        );
+
+        // Terminal inherit "default" leaves surfaces and primary fg as Color::Reset
+        let term_default =
+            Theme::resolve_theme(ThemePreset::ObsidianDark, Some("default"), None, dir.path());
+        assert!(!term_default.no_color);
+        assert_eq!(term_default.bg_canvas, Color::Reset);
+        assert_eq!(term_default.bg_sidebar, Color::Reset);
+        assert_eq!(term_default.fg_primary, Color::Reset);
+
+        // User drop-in .toml theme in <config_dir>/themes/
+        let custom = Theme::resolve_theme(
+            ThemePreset::ObsidianDark,
+            Some("solar-custom"),
+            None,
+            dir.path(),
+        );
+        assert_eq!(custom.accent, Color::Rgb(255, 102, 0));
+        assert_eq!(custom.error, bitefoundry_theme::nord().error);
+
+        // CLI --theme override takes precedence over persisted theme_name and preset
+        let cli_wins = Theme::resolve_theme(
+            ThemePreset::WarmPaper,
+            Some("catppuccin-mocha"),
+            Some("dracula"),
+            dir.path(),
+        );
+        assert_eq!(cli_wins, Theme::from_tokens(&bitefoundry_theme::dracula()));
+
+        // NO_COLOR takes highest precedence over cli_override, theme_name, and preset
+        let _no_color = EnvVarGuard::set(&[("NO_COLOR", Some("1"))]);
+        let mono = Theme::resolve_theme(
+            ThemePreset::ObsidianDark,
+            Some("catppuccin-mocha"),
+            Some("dracula"),
+            dir.path(),
+        );
+        assert!(mono.no_color);
+        assert_eq!(mono.accent, Color::Reset);
+        assert_eq!(mono.bg_canvas, Color::Reset);
     }
 }

@@ -93,6 +93,8 @@ impl AppState {
 
             Action::SetTheme(preset) => {
                 self.cfg.theme = preset;
+                self.cfg.theme_name = None;
+                ui.session_theme_override = None;
                 ui.theme = Theme::detect(preset);
                 self.preview_cache.clear();
                 self.bump_data_gen();
@@ -100,6 +102,29 @@ impl AppState {
                     self.cache_inline_images_list(&images, ui);
                 }
                 let _ = self.cfg.save();
+            }
+            Action::PreviewTheme(tokens) => {
+                ui.theme = Theme::from_tokens(&tokens);
+            }
+            Action::CommitTheme { id, label, tokens } => {
+                ui.theme_before_picker = None;
+                ui.session_theme_override = None;
+                ui.theme = Theme::from_tokens(&tokens);
+                self.cfg.theme_name = Some(id);
+                self.preview_cache.clear();
+                self.bump_data_gen();
+                if let Some(images) = self.active_note.as_ref().map(|d| d.images.clone()) {
+                    self.cache_inline_images_list(&images, ui);
+                }
+                let _ = self.cfg.save();
+                ui.toasts.success(format!("Theme: {label}"));
+            }
+            Action::RevertThemePreview(fallback_tokens) => {
+                if let Some(orig) = ui.theme_before_picker.take() {
+                    ui.theme = orig;
+                } else if let Some(tokens) = fallback_tokens {
+                    ui.theme = Theme::from_tokens(&tokens);
+                }
             }
             Action::SetPageWidth(w) => {
                 self.cfg.page_width = w;

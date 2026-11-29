@@ -215,6 +215,9 @@ impl AppState {
             | Action::RefreshAll
             | Action::SwitchVault(_)
             | Action::SetTheme(_)
+            | Action::PreviewTheme(_)
+            | Action::CommitTheme { .. }
+            | Action::RevertThemePreview(_)
             | Action::SetPageWidth(_)
             | Action::SetImageProtocol(_)
             | Action::ToggleInlineImages

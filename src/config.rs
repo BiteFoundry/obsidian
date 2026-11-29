@@ -91,6 +91,20 @@ impl ThemePreset {
             Self::NoColor => "No Color",
         }
     }
+
+    /// Maps this legacy preset to its canonical `bitefoundry-theme` identifier.
+    pub fn canonical_id(self) -> &'static str {
+        match self {
+            Self::Auto | Self::ObsidianDark => "obsidian-dark",
+            Self::Catppuccin => "catppuccin-mocha",
+            Self::TokyoNight => "tokyo-night",
+            Self::Nord => "nord",
+            Self::WarmPaper => "warm-paper",
+            Self::Ansi256 => "ansi256",
+            Self::Ansi16 => "ansi16",
+            Self::NoColor => "no-color",
+        }
+    }
 }
 
 pub use bitefoundry_media::ImageProtocolPreference;
@@ -163,6 +177,11 @@ pub struct AppConfig {
     pub watch_poll_ms: u64,
     /// TUI color theme preset.
     pub theme: ThemePreset,
+    /// Optional extended `bitefoundry-theme` name (e.g. `default`, `catppuccin-mocha`,
+    /// `dracula`, `rose-pine`, or a user drop-in `.toml` theme stem). Takes precedence
+    /// over `theme` when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_name: Option<String>,
     /// Set by [`AppConfig::load`] when the config file exists but could not be read or parsed.
     /// Such a config holds defaults only, and [`AppConfig::save_to`] refuses to write it, so the
     /// broken file is never replaced. Never stored in the file.
@@ -188,6 +207,7 @@ impl Default for AppConfig {
             download_dir: String::new(),
             watch_poll_ms: 2_500,
             theme: ThemePreset::default(),
+            theme_name: None,
             load_failed: false,
         }
     }

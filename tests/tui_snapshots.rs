@@ -430,3 +430,14 @@ fn snapshot_overlay_new_note_form_120x36() {
     let rendered = render_snapshot(&fx.app, &mut fx.ui, 120, 36);
     insta::assert_snapshot!(rendered);
 }
+
+#[test]
+fn snapshot_overlay_theme_picker_120x36() {
+    let mut fx = SnapshotFixture::new();
+    // Use builtin-only catalog so host ~/.config/*/themes/ files never leak into snapshots.
+    let catalog = bitefoundry_theme::discover_themes(&[]);
+    let picker = bitefoundry_theme::ThemePickerState::new(catalog, "obsidian-dark");
+    fx.ui.open_overlay(Overlay::ThemePicker(Box::new(picker)));
+    let rendered = render_snapshot(&fx.app, &mut fx.ui, 120, 36);
+    insta::assert_snapshot!(rendered);
+}

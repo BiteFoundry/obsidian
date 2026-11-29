@@ -88,6 +88,11 @@ pub struct AppState {
 
 pub struct UiState {
     pub theme: Theme,
+    /// Optional session-only CLI `--theme <name>` override (never written to `config.toml`).
+    pub session_theme_override: Option<String>,
+    /// Snapshot of `theme` captured before opening the live-preview Theme Picker so `Esc`
+    /// or backdrop dismissal reverts to the exact original palette.
+    pub theme_before_picker: Option<Theme>,
     pub focus: Focus,
     pub prev_focus: Focus,
     pub canvas_mode: CanvasMode,
@@ -127,8 +132,24 @@ pub struct UiState {
 
 impl UiState {
     pub fn from_config(cfg: &AppConfig) -> Self {
+        Self::from_config_with_theme(cfg, None)
+    }
+
+    pub fn from_config_with_theme(cfg: &AppConfig, cli_theme_override: Option<&str>) -> Self {
+        let session_theme_override = cli_theme_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let theme = Theme::resolve_theme(
+            cfg.theme,
+            cfg.theme_name.as_deref(),
+            session_theme_override.as_deref(),
+            &crate::config::config_dir(),
+        );
         Self {
-            theme: Theme::detect(cfg.theme),
+            theme,
+            session_theme_override,
+            theme_before_picker: None,
             focus: Focus::Canvas,
             prev_focus: Focus::Canvas,
             canvas_mode: CanvasMode::Note,
@@ -174,6 +195,11 @@ impl UiState {
     }
 
     pub fn close_overlay(&mut self) {
+        if matches!(self.overlay, Some(Overlay::ThemePicker(_))) {
+            if let Some(orig) = self.theme_before_picker.take() {
+                self.theme = orig;
+            }
+        }
         self.overlay = None;
         self.focus = if self.prev_focus == Focus::Overlay {
             Focus::Canvas

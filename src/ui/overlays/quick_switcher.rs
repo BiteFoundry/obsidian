@@ -116,6 +116,11 @@ impl QuickSwitcherOverlay {
                 Action::OpenOverlay(OverlayKind::VaultSwitcher),
             ),
             (
+                "Theme: Switch Theme (14+ & Custom)",
+                "Ctrl+T",
+                Action::OpenOverlay(OverlayKind::ThemePicker),
+            ),
+            (
                 "Settings & Themes (5 Palettes)",
                 "Ctrl+,",
                 Action::OpenOverlay(OverlayKind::Settings),

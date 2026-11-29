@@ -1245,3 +1245,88 @@ fn p1_short_inspector_hides_outline_from_keyboard_selection() {
     app.dispatch(Action::JumpBottom, &mut ui);
     assert_eq!(ui.inspector_selected, links + headings - 1);
 }
+
+#[test]
+fn theme_picker_live_previews_filters_commits_and_reverts_on_esc() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Alpha.md"), "# Alpha\n\nBody\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "ThemePickerVault");
+    let orig_theme = ui.theme.clone();
+
+    // Global shortcut Ctrl+T and T map to OpenOverlay(OverlayKind::ThemePicker)
+    assert_eq!(
+        key_to_action(
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+            Focus::Canvas,
+            CanvasMode::Note,
+            &KeyMap,
+            false
+        ),
+        Some(Action::OpenOverlay(OverlayKind::ThemePicker))
+    );
+    assert_eq!(
+        key_to_action(
+            KeyEvent::new(KeyCode::Char('T'), KeyModifiers::SHIFT),
+            Focus::Canvas,
+            CanvasMode::Note,
+            &KeyMap,
+            false
+        ),
+        Some(Action::OpenOverlay(OverlayKind::ThemePicker))
+    );
+
+    // Open picker directly with builtin-only catalog so host themes never interfere
+    let catalog = bitefoundry_theme::discover_themes(&[]);
+    ui.theme_before_picker = Some(ui.theme.clone());
+    ui.open_overlay(Overlay::ThemePicker(Box::new(
+        bitefoundry_theme::ThemePickerState::new(catalog, "obsidian-dark"),
+    )));
+    assert!(matches!(ui.overlay, Some(Overlay::ThemePicker(_))));
+
+    // MoveDown immediately live-previews the next theme (Daylight Light)
+    app.dispatch(Action::MoveDown, &mut ui);
+    assert_ne!(ui.theme, orig_theme);
+    assert!(ui.theme.is_light);
+    assert!(app.cfg.theme_name.is_none());
+
+    // Typing filter characters live-filters and previews Dracula
+    app.dispatch(Action::Input('d'), &mut ui);
+    app.dispatch(Action::Input('r'), &mut ui);
+    app.dispatch(Action::Input('a'), &mut ui);
+    assert_eq!(
+        ui.theme,
+        crate::ui::theme::Theme::from_tokens(&bitefoundry_theme::dracula())
+    );
+
+    // First Esc clears filter without closing modal
+    app.dispatch(Action::CloseOverlay, &mut ui);
+    assert!(matches!(ui.overlay, Some(Overlay::ThemePicker(_))));
+
+    // Second Esc closes modal and reverts ui.theme back to exact original theme without saving
+    app.dispatch(Action::CloseOverlay, &mut ui);
+    assert!(ui.overlay.is_none());
+    assert_eq!(ui.theme, orig_theme);
+    assert!(app.cfg.theme_name.is_none());
+
+    // Open Settings and press Enter on row 0 (Color Palette) -> switches to ThemePicker
+    app.dispatch(Action::OpenOverlay(OverlayKind::Settings), &mut ui);
+    assert!(matches!(ui.overlay, Some(Overlay::Settings(_))));
+    app.dispatch(Action::Activate, &mut ui);
+    assert!(matches!(ui.overlay, Some(Overlay::ThemePicker(_))));
+
+    // Filter to Dracula and press Enter -> commits theme_name and shows toast
+    app.dispatch(Action::Input('d'), &mut ui);
+    app.dispatch(Action::Input('r'), &mut ui);
+    app.dispatch(Action::Input('a'), &mut ui);
+    app.dispatch(Action::Activate, &mut ui);
+    assert!(ui.overlay.is_none());
+    assert_eq!(app.cfg.theme_name.as_deref(), Some("dracula"));
+    assert_eq!(
+        ui.theme,
+        crate::ui::theme::Theme::from_tokens(&bitefoundry_theme::dracula())
+    );
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message == "Theme: Dracula"));
+}

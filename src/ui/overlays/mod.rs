@@ -31,6 +31,7 @@ pub enum OverlayKind {
     QuickSwitcher,
     VaultSwitcher,
     Settings,
+    ThemePicker,
     Help,
 }
 
@@ -48,6 +49,7 @@ pub enum Overlay {
     QuickSwitcher(quick_switcher::QuickSwitcherOverlay),
     VaultSwitcher(vault_switcher::VaultSwitcherOverlay),
     Settings(settings::SettingsOverlay),
+    ThemePicker(Box<bitefoundry_theme::ThemePickerState>),
     LinkExtractor(links::LinkExtractorOverlay),
     FilePicker(file_picker::FilePickerOverlay),
     ImagePreview(image_preview::ImagePreviewOverlay),
@@ -63,6 +65,7 @@ impl Overlay {
         match self {
             Self::QuickSwitcher(_) | Self::NoteForm(_) | Self::FilePicker(_) => true,
             Self::HtmlPreview(ov) => ov.is_editing_input(),
+            Self::ThemePicker(picker) => picker.filter_active,
             _ => false,
         }
     }
@@ -72,6 +75,7 @@ impl Overlay {
             Self::QuickSwitcher(ov) => ov.handle(action, app),
             Self::VaultSwitcher(ov) => ov.handle(action, app),
             Self::Settings(ov) => ov.handle(action),
+            Self::ThemePicker(picker) => handle_theme_picker(picker, action),
             Self::LinkExtractor(ov) => ov.handle(action),
             Self::FilePicker(ov) => ov.handle(action),
             Self::ImagePreview(ov) => ov.handle(action),
@@ -128,6 +132,17 @@ impl Overlay {
             Self::QuickSwitcher(ov) => ov.draw(frame, area, app, ui, hitmap),
             Self::VaultSwitcher(ov) => ov.draw(frame, area, app, ui, hitmap),
             Self::Settings(ov) => ov.draw(frame, area, app, ui, hitmap),
+            Self::ThemePicker(picker) => {
+                let modal_w = area.width.saturating_sub(4).clamp(36.min(area.width), 66);
+                let modal_h = area.height.saturating_sub(2).clamp(10.min(area.height), 22);
+                let modal_x = area.x + area.width.saturating_sub(modal_w) / 2;
+                let modal_y = area.y + area.height.saturating_sub(modal_h) / 2;
+                hitmap.add(
+                    Rect::new(modal_x, modal_y, modal_w, modal_h),
+                    HitTarget::OverlayBody,
+                );
+                bitefoundry_theme::draw_theme_picker(frame, area, picker, &ui.theme.to_tokens());
+            }
             Self::LinkExtractor(ov) => ov.draw(frame, area, ui, hitmap),
             Self::FilePicker(ov) => ov.draw(frame, area, ui, hitmap),
             Self::ImagePreview(ov) => ov.draw(frame, area, app, ui, hitmap),
@@ -137,6 +152,79 @@ impl Overlay {
             Self::ContextMenu(ov) => ov.draw(frame, area, ui, hitmap),
             Self::Help { scroll } => draw_help_overlay(frame, area, ui, hitmap, scroll),
         }
+    }
+}
+
+fn handle_theme_picker(
+    picker: &mut bitefoundry_theme::ThemePickerState,
+    action: &Action,
+) -> OverlayOutcome {
+    let preview_outcome = |entry: Option<&bitefoundry_theme::ThemeEntry>| match entry {
+        Some(e) => OverlayOutcome::Dispatch(Action::PreviewTheme(Box::new(e.tokens.clone()))),
+        None => OverlayOutcome::Handled,
+    };
+
+    match action {
+        Action::Quit | Action::QuitConfirm => OverlayOutcome::NotHandled,
+        Action::MoveUp | Action::MouseScrollUp { .. } => preview_outcome(picker.move_up()),
+        Action::MoveDown | Action::MouseScrollDown { .. } => preview_outcome(picker.move_down()),
+        Action::Input('k') if !picker.filter_active => preview_outcome(picker.move_up()),
+        Action::Input('j') if !picker.filter_active => preview_outcome(picker.move_down()),
+        Action::PageUp => preview_outcome(picker.page_up(8)),
+        Action::PageDown => preview_outcome(picker.page_down(8)),
+        Action::CursorHome if !picker.filter_active => {
+            preview_outcome(picker.page_up(picker.filtered.len().max(1)))
+        }
+        Action::CursorEnd if !picker.filter_active => {
+            preview_outcome(picker.page_down(picker.filtered.len().max(1)))
+        }
+        Action::Input('/') if !picker.filter_active => {
+            picker.filter_active = true;
+            OverlayOutcome::Handled
+        }
+        Action::Backspace if picker.filter_active || !picker.query.is_empty() => {
+            preview_outcome(picker.pop_filter_char())
+        }
+        Action::Input(ch) if picker.filter_active || !ch.is_control() => {
+            preview_outcome(picker.push_filter_char(*ch))
+        }
+        Action::Paste(text) => {
+            let mut last_applied = false;
+            for ch in text.chars() {
+                if ch != '\r' && ch != '\n' && !ch.is_control() {
+                    picker.push_filter_char(ch);
+                    last_applied = true;
+                }
+            }
+            if last_applied {
+                preview_outcome(picker.selected_entry())
+            } else {
+                OverlayOutcome::Handled
+            }
+        }
+        Action::Activate | Action::OverlaySubmit => {
+            if let Some(entry) = picker.confirm() {
+                OverlayOutcome::CloseAndDispatch(Action::CommitTheme {
+                    id: entry.id.clone(),
+                    label: entry.label.clone(),
+                    tokens: Box::new(entry.tokens.clone()),
+                })
+            } else {
+                OverlayOutcome::CloseAndDispatch(Action::RevertThemePreview(
+                    picker.original_entry().map(|e| Box::new(e.tokens.clone())),
+                ))
+            }
+        }
+        Action::CloseOverlay => {
+            if picker.filter_active || !picker.query.is_empty() {
+                preview_outcome(picker.clear_filter())
+            } else {
+                OverlayOutcome::CloseAndDispatch(Action::RevertThemePreview(
+                    picker.original_entry().map(|e| Box::new(e.tokens.clone())),
+                ))
+            }
+        }
+        _ => OverlayOutcome::Handled,
     }
 }
 
