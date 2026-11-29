@@ -11,10 +11,38 @@
 
 use std::{ops::Deref, path::Path};
 
-use bitefoundry_theme::{NamedThemeResolution, SemanticStyles, TerminalColorTier, ThemeTokens};
+use bitefoundry_theme::{
+    BrandAccent, NamedThemeResolution, SemanticStyles, TerminalColorTier, ThemeTokens,
+};
 use ratatui::style::{Color, Style};
 
 use crate::{config::ThemePreset, models::CalloutKind};
+
+/// Native Obsidian Violet brand DNA overlay (`#7C3AED` light / `#A78BFA` dark).
+///
+/// Overlaid onto neutral transparent-canvas presets (`editorial-light`, `editorial-dark`,
+/// `default`) while preserving full curated palettes (`obsidian-dark`, `catppuccin`,
+/// `tokyo-night`, `nord`, `warm-paper`, etc.) verbatim.
+pub const OBSIDIAN_BRAND: BrandAccent = BrandAccent {
+    primary_light: Color::Rgb(124, 58, 237),
+    primary_dark: Color::Rgb(167, 139, 250),
+    secondary_light: Color::Rgb(109, 40, 217),
+    secondary_dark: Color::Rgb(196, 181, 253),
+    tertiary_light: Color::Rgb(147, 51, 234),
+    tertiary_dark: Color::Rgb(216, 180, 254),
+    pill_fg_light: Color::Rgb(109, 40, 217),
+    pill_bg_light: Color::Rgb(237, 233, 254),
+    pill_fg_dark: Color::Rgb(196, 181, 253),
+    pill_bg_dark: Color::Rgb(49, 38, 84),
+    pill_hover_fg_light: Color::Rgb(255, 255, 255),
+    pill_hover_bg_light: Color::Rgb(124, 58, 237),
+    pill_hover_fg_dark: Color::Rgb(19, 19, 24),
+    pill_hover_bg_dark: Color::Rgb(167, 139, 250),
+    selected_fg_light: Color::Rgb(91, 33, 182),
+    selected_bg_light: Color::Rgb(237, 233, 254),
+    selected_fg_dark: Color::Rgb(234, 234, 242),
+    selected_bg_dark: Color::Rgb(42, 36, 66),
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
@@ -39,13 +67,13 @@ impl Default for Theme {
 }
 
 impl Theme {
-    /// Builds an Obsidian `Theme` from shared `bitefoundry_theme::ThemeTokens`.
+    /// Builds an Obsidian `Theme` from shared `bitefoundry_theme::ThemeTokens` with
+    /// [`OBSIDIAN_BRAND`] DNA attached.
     pub fn from_tokens(t: &ThemeTokens) -> Self {
-        Self {
-            styles: SemanticStyles::from_tokens(t),
-            fg: t.fg_primary,
-            muted: t.fg_muted,
-        }
+        let styles = SemanticStyles::with_brand_accent(t.clone(), OBSIDIAN_BRAND);
+        let fg = styles.fg_primary;
+        let muted = styles.fg_muted;
+        Self { styles, fg, muted }
     }
 
     /// Exports this `Theme` back to `bitefoundry_theme::ThemeTokens` so shared widgets
@@ -281,5 +309,23 @@ mod tests {
         assert!(mono.no_color);
         assert_eq!(mono.accent, Color::Reset);
         assert_eq!(mono.bg_canvas, Color::Reset);
+    }
+
+    #[test]
+    fn obsidian_brand_accent_overlays_editorial_presets_and_preserves_curated_themes() {
+        let light = Theme::from_tokens(&bitefoundry_theme::editorial_light());
+        assert_eq!(light.brand_accent(), Some(&OBSIDIAN_BRAND));
+        assert_eq!(light.accent, Color::Rgb(124, 58, 237));
+        assert_eq!(light.border_focus, Color::Rgb(124, 58, 237));
+
+        let dark = Theme::from_tokens(&bitefoundry_theme::editorial_dark());
+        assert_eq!(dark.brand_accent(), Some(&OBSIDIAN_BRAND));
+        assert_eq!(dark.accent, Color::Rgb(167, 139, 250));
+        assert_eq!(dark.border_focus, Color::Rgb(167, 139, 250));
+
+        let obsidian = Theme::obsidian_dark();
+        assert_eq!(obsidian.brand_accent(), Some(&OBSIDIAN_BRAND));
+        assert_eq!(obsidian.accent, Color::Rgb(167, 139, 250));
+        assert_eq!(obsidian.bg_canvas, Color::Rgb(19, 19, 24));
     }
 }

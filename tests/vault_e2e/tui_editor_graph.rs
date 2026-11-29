@@ -506,13 +506,13 @@ async fn test_html_preview_interactive_quickjs_native_serving_vault_files_and_au
 fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mouse() {
     use std::time::{Duration, Instant};
 
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use obsidian_cli::ui::{
         app::Focus,
         event::key_to_action,
         hitmap::{ButtonId, HitTarget},
         inline_editor::InlineSaveStatus,
     };
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("EditorVault");
@@ -928,12 +928,12 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
 
 #[test]
 fn test_graph_stability_click_hover_cursor_centered_wheel_zoom_pan_and_keys() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use obsidian_cli::ui::{
         app::Focus,
         event::key_to_action,
         hitmap::{ButtonId, HitTarget},
     };
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("GraphVault");

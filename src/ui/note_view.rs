@@ -13,12 +13,12 @@ use std::rc::Rc;
 use bitefoundry_html::{
     render_wrapped_table, wrap_styled_spans, TableAlign, TableBorder, TableSpec, WrapPrefix,
 };
-use bitefoundry_tui_mouse::ScrollbarGeom;
+use bitefoundry_tui_mouse::{render_scrollbar, ScrollbarGeom, ScrollbarStyle};
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
+    widgets::{Block, Paragraph, Wrap},
     Frame,
 };
 use unicode_width::UnicodeWidthStr;
@@ -287,7 +287,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
         );
         if ui.hover.is_hovered(area) || ui.scrollbar_drag.active_id() == Some(ScrollId::NoteCanvas)
         {
-            let mut sb_state = ScrollbarState::new(max_scroll.saturating_add(1)).position(scroll);
             let thumb_style = if ui.scrollbar_drag.active_id() == Some(ScrollId::NoteCanvas)
                 || ui.hover.is_hovered(track)
             {
@@ -297,10 +296,13 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
             } else {
                 Style::default().fg(theme.accent_soft)
             };
-            let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .thumb_style(thumb_style)
-                .track_style(theme.subtle_style());
-            frame.render_stateful_widget(scrollbar, track, &mut sb_state);
+            render_scrollbar(
+                frame.buffer_mut(),
+                geom,
+                thumb_style,
+                theme.subtle_style(),
+                ScrollbarStyle::BareHairline,
+            );
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Obsidian-native keyboard shortcuts table (`KeyMap`).
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyCommand {
@@ -44,56 +44,58 @@ impl KeyMap {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let ctrl_only = ctrl && !alt;
+        let alt_only = alt && !ctrl;
 
-        if ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')) {
             return Some(KeyCommand::Quit);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('o') | KeyCode::Char('O')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char('o') | KeyCode::Char('O')) {
             return Some(KeyCommand::QuickSwitcher);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('k') | KeyCode::Char('K')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char('k') | KeyCode::Char('K')) {
             return Some(KeyCommand::QuickSwitcher);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P')) {
             return Some(KeyCommand::QuickSwitcher);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')) && !text_input {
+        if ctrl_only && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')) && !text_input {
             return Some(KeyCommand::VaultSwitcher);
         }
-        if ctrl && matches!(key.code, KeyCode::Char(',')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char(',')) {
             return Some(KeyCommand::Settings);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T')) {
             return Some(KeyCommand::ThemePicker);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('b') | KeyCode::Char('B')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char('b') | KeyCode::Char('B')) {
             return Some(KeyCommand::ToggleSidebar);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F')) {
             return Some(KeyCommand::OpenFilePicker);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('e') | KeyCode::Char('E')) && !text_input {
+        if ctrl_only && matches!(key.code, KeyCode::Char('e') | KeyCode::Char('E')) && !text_input {
             return Some(KeyCommand::EditExternal);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V')) && !text_input {
+        if ctrl_only && matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V')) && !text_input {
             return Some(KeyCommand::PasteClipboard);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('r') | KeyCode::Char('R')) {
+        if ctrl_only && matches!(key.code, KeyCode::Char('r') | KeyCode::Char('R')) {
             return Some(KeyCommand::Refresh);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('d') | KeyCode::Char('D')) && !text_input {
+        if ctrl_only && matches!(key.code, KeyCode::Char('d') | KeyCode::Char('D')) && !text_input {
             return Some(KeyCommand::SmoothScrollDown);
         }
-        if ctrl && matches!(key.code, KeyCode::Char('u') | KeyCode::Char('U')) && !text_input {
+        if ctrl_only && matches!(key.code, KeyCode::Char('u') | KeyCode::Char('U')) && !text_input {
             return Some(KeyCommand::SmoothScrollUp);
         }
-        if alt && matches!(key.code, KeyCode::Left) {
+        if alt_only && matches!(key.code, KeyCode::Left) {
             return Some(KeyCommand::NavigateBack);
         }
-        if alt && matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V')) {
+        if alt_only && matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V')) {
             return Some(KeyCommand::OpenImagePreview);
         }
-        if alt && !ctrl && matches!(key.code, KeyCode::Char('m') | KeyCode::Char('M')) {
+        if alt_only && matches!(key.code, KeyCode::Char('m') | KeyCode::Char('M')) {
             return Some(KeyCommand::ToggleMouseCapture);
         }
 

@@ -9,7 +9,7 @@ expression: rendered
    ▪ 2026-11-20        │  created: 2026-11-12   owner: Alex Rivera   status: active       │ ▪ Graph Layout
  ▾ Engineering (5)     │ alias: RFC-042, Core Architecture                                │   Deterministic radial + F…
    ▪ Benchmarks        │  #architecture   #knowledge-graph   #rust                        │ ▪ MCP Agent Spec
-   ▪ Graph Layout      │ ──╭ Theme Picker (14) ─────────────────────────────────────────────╮ Defines typed JSON-RPC 2…
+   ▪ Graph Layout      │ ──╭ Theme Picker (16) ─────────────────────────────────────────────╮ Defines typed JSON-RPC 2…
    ▪ MCP Agent Spec    │ ┃ │ / Type / to filter themes...                                   │ Release Checklist
    ▪ SQLite FTS5       │ ┃ │  Default (Terminal)       ░░ ██ ██ ██ ░░ [Term]                │ Tracking release readine…
    ▪ Storage Engine    │ ┃ │  Midnight Dark            ██ ██ ██ ██ ██ [Dark]                │ Storage Engine
@@ -25,8 +25,8 @@ expression: rendered
                        │ ╭─│  Dracula                  ██ ██ ██ ██ ██ [Dark]                │
                        │ │ │  Everforest Dark          ██ ██ ██ ██ ██ [Dark]                │ Outline (2)
                        │ │ │  Rosé Pine                ██ ██ ██ ██ ██ [Dark]                │1 Q4 Architecture RFC
-                       │ ╰─│                                                                │H2 Core Pillars
-                       │   │                                                                │
+                       │ ╰─│  Editorial Dark           ░░ ██ ██ ██ ██ [Dark]                │H2 Core Pillars
+                       │   │  Editorial Light          ░░ ██ ██ ██ ██ [Light]               │
                        │   │                                                                │
                        │   │                                                                │
                        │   │ ↑/↓ Live Preview · Enter Save · / Filter · Esc Revert          │
