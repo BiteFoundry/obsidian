@@ -351,3 +351,17 @@ fn parses_alias_subcommands_with_global_json() {
         ));
     }
 }
+
+#[test]
+fn parses_global_theme_flag_for_tui_and_subcommands() {
+    let tui_flag = parse(&["--theme", "catppuccin-mocha"]).unwrap();
+    assert_eq!(tui_flag.theme.as_deref(), Some("catppuccin-mocha"));
+    assert!(tui_flag.command.is_none());
+
+    let eq_flag = parse(&["--theme=default"]).unwrap();
+    assert_eq!(eq_flag.theme.as_deref(), Some("default"));
+
+    let with_subcmd = parse(&["notes", "list", "--theme", "dracula", "--json"]).unwrap();
+    assert_eq!(with_subcmd.theme.as_deref(), Some("dracula"));
+    assert!(with_subcmd.json);
+}

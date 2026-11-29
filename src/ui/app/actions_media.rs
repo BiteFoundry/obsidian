@@ -143,6 +143,20 @@ impl AppState {
                 OverlayKind::Settings => {
                     ui.open_overlay(Overlay::Settings(SettingsOverlay::from_state(self, ui)));
                 }
+                OverlayKind::ThemePicker => {
+                    let dirs = bitefoundry_theme::default_theme_dirs(&crate::config::config_dir());
+                    let dir_refs: Vec<&std::path::Path> =
+                        dirs.iter().map(std::path::PathBuf::as_path).collect();
+                    let catalog = bitefoundry_theme::discover_themes(&dir_refs);
+                    let current_id = ui
+                        .session_theme_override
+                        .as_deref()
+                        .or(self.cfg.theme_name.as_deref())
+                        .unwrap_or_else(|| self.cfg.theme.canonical_id());
+                    let picker = bitefoundry_theme::ThemePickerState::new(catalog, current_id);
+                    ui.theme_before_picker = Some(ui.theme.clone());
+                    ui.open_overlay(Overlay::ThemePicker(Box::new(picker)));
+                }
                 OverlayKind::Help => {
                     ui.open_overlay(Overlay::Help { scroll: 0 });
                 }

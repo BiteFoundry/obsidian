@@ -117,6 +117,7 @@ pub fn key_to_action(
             KeyCommand::QuickSwitcher => Action::OpenOverlay(OverlayKind::QuickSwitcher),
             KeyCommand::VaultSwitcher => Action::OpenOverlay(OverlayKind::VaultSwitcher),
             KeyCommand::Settings => Action::OpenOverlay(OverlayKind::Settings),
+            KeyCommand::ThemePicker => Action::OpenOverlay(OverlayKind::ThemePicker),
             KeyCommand::Help => Action::OpenOverlay(OverlayKind::Help),
             KeyCommand::Refresh => Action::RefreshAll,
             KeyCommand::ToggleSidebar => Action::ToggleSidebar,

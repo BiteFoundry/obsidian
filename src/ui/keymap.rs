@@ -8,6 +8,7 @@ pub enum KeyCommand {
     QuickSwitcher,
     VaultSwitcher,
     Settings,
+    ThemePicker,
     Help,
     Refresh,
     ToggleSidebar,
@@ -61,6 +62,9 @@ impl KeyMap {
         if ctrl && matches!(key.code, KeyCode::Char(',')) {
             return Some(KeyCommand::Settings);
         }
+        if ctrl && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T')) {
+            return Some(KeyCommand::ThemePicker);
+        }
         if ctrl && matches!(key.code, KeyCode::Char('b') | KeyCode::Char('B')) {
             return Some(KeyCommand::ToggleSidebar);
         }
@@ -111,6 +115,7 @@ impl KeyMap {
             KeyCode::Char('H') => Some(KeyCommand::OpenHtmlPreview),
             KeyCode::Char('v') => Some(KeyCommand::OpenImagePreview),
             KeyCode::Char('y') => Some(KeyCommand::CopySelection),
+            KeyCode::Char('T') => Some(KeyCommand::ThemePicker),
             KeyCode::Char('.') => Some(KeyCommand::OpenContextMenu),
             KeyCode::Char('r') => Some(KeyCommand::Refresh),
             _ => None,
@@ -195,6 +200,10 @@ pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "Paste clipboard PNG / File Picker (z zoxide jump)",
             ),
             ("y / X", "Copy code or note Markdown / Move note to .trash/"),
+            (
+                "Ctrl+T / T",
+                "Theme Picker (14+ themes, live preview & custom TOML)",
+            ),
             (
                 "Ctrl+, / . / ?",
                 "Settings (5 palettes) / Context Menu / Keybinding Help",

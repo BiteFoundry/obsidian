@@ -26,7 +26,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         None => {
             let vault = resolve_active_vault(&cfg, cli.vault.as_deref())?;
             let storage = Storage::open_default()?;
-            tui::run_tui(cfg, vault, storage).await
+            tui::run_tui_with_theme(cfg, vault, storage, cli.theme.as_deref()).await
         }
         Some(Commands::Vaults { action }) => {
             vaults::handle_vaults(&cfg, cli.vault.as_deref(), cli.json, action)

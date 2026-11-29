@@ -117,6 +117,13 @@ pub enum Action {
 
     // Settings
     SetTheme(ThemePreset),
+    PreviewTheme(Box<bitefoundry_theme::ThemeTokens>),
+    CommitTheme {
+        id: String,
+        label: String,
+        tokens: Box<bitefoundry_theme::ThemeTokens>,
+    },
+    RevertThemePreview(Option<Box<bitefoundry_theme::ThemeTokens>>),
     SetPageWidth(PageWidthMode),
     SetImageProtocol(ImageProtocolPreference),
     ToggleInlineImages,

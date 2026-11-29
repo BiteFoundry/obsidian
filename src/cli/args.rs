@@ -21,6 +21,11 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub vault: Option<String>,
 
+    /// Color theme name override for this TUI session (e.g. default, obsidian-dark,
+    /// catppuccin-mocha, tokyo-night, nord, dracula, rose-pine, or custom .toml theme name).
+    #[arg(long, global = true, value_name = "NAME")]
+    pub theme: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
