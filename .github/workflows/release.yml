@@ -273,14 +273,14 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          sha256sum * > SHA256SUMS.txt
+          sha256sum -- * > SHA256SUMS.txt
 
       - name: Prepare release notes body
         shell: bash
         run: |
           set -euo pipefail
           {
-            echo 'Prebuilt `bitefoundry-obsidian` binary with terminal UI, knowledge graph, CLI, HTTP API, and MCP server.'
+            echo "Prebuilt \`bitefoundry-obsidian\` binary with terminal UI, knowledge graph, CLI, HTTP API, and MCP server."
             if [ -f "release-notes/${GITHUB_REF_NAME}.md" ]; then
               echo ""
               cat "release-notes/${GITHUB_REF_NAME}.md"
