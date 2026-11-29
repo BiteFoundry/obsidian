@@ -443,11 +443,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
         Rect::new(tab_area.x, tab_area.y, tab_area.width, 1),
     );
 
-    let cached_files: Option<Rc<Vec<SidebarEntry>>>;
+    let cached_files: Rc<Vec<SidebarEntry>>;
     let owned_entries: Vec<SidebarEntry>;
     let entries: &[SidebarEntry] = if ui.sidebar_tab == SidebarTab::Files {
-        cached_files = Some(cached_file_tree(app, ui));
-        cached_files.as_deref().unwrap()
+        cached_files = cached_file_tree(app, ui);
+        cached_files.as_slice()
     } else {
         owned_entries = build_sidebar_entries(app, ui);
         &owned_entries

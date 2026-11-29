@@ -363,15 +363,16 @@ fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
         }
 
         // Preserve backslash escapes verbatim
-        if b == b'\\' && i + 1 < len {
-            let next_ch = body[i + 1..].chars().next().unwrap();
-            out.push('\\');
-            out.push(next_ch);
-            i += 1 + next_ch.len_utf8();
-            if next_ch == '\n' {
-                at_line_start = true;
+        if b == b'\\' {
+            if let Some(next_ch) = body[i + 1..].chars().next() {
+                out.push('\\');
+                out.push(next_ch);
+                i += 1 + next_ch.len_utf8();
+                if next_ch == '\n' {
+                    at_line_start = true;
+                }
+                continue;
             }
-            continue;
         }
 
         // Preserve inline code spans verbatim (never mask %% or rewrite [[|]] inside code)
@@ -419,16 +420,22 @@ fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
                         let ib = inner.as_bytes();
                         let mut k = 0usize;
                         while k < ib.len() {
-                            if ib[k] == b'\\' && k + 1 < ib.len() {
-                                let ch = inner[k + 1..].chars().next().unwrap();
-                                out.push('\\');
-                                out.push(ch);
-                                k += 1 + ch.len_utf8();
+                            if ib[k] == b'\\' {
+                                if let Some(ch) = inner[k + 1..].chars().next() {
+                                    out.push('\\');
+                                    out.push(ch);
+                                    k += 1 + ch.len_utf8();
+                                } else {
+                                    out.push('\\');
+                                    k += 1;
+                                }
                             } else if ib[k] == b'|' {
                                 out.push_str("\\|");
                                 k += 1;
                             } else {
-                                let ch = inner[k..].chars().next().unwrap();
+                                let Some(ch) = inner[k..].chars().next() else {
+                                    break;
+                                };
                                 out.push(ch);
                                 k += ch.len_utf8();
                             }
@@ -441,7 +448,9 @@ fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
             }
         }
 
-        let ch = body[i..].chars().next().unwrap();
+        let Some(ch) = body[i..].chars().next() else {
+            break;
+        };
         out.push(ch);
         i += ch.len_utf8();
     }
@@ -1484,7 +1493,7 @@ fn parse_body_events(
                 }
             }
 
-            Event::Text(_) => unreachable!("handled above"),
+            Event::Text(_) => {}
         }
     }
 
@@ -2161,7 +2170,9 @@ fn scan_obsidian_extensions(
             }
         }
 
-        let ch = rest.chars().next().unwrap();
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
         text_buf.push(ch);
         i += ch.len_utf8();
     }
@@ -2643,44 +2654,46 @@ pub(crate) fn parse_inline_markdown_link_dest(
         });
     }
 
-    if j > ws_start && j < len && matches!(bytes[j], b'"' | b'\'' | b'(') {
+    if j > ws_start && j < len {
         let close_delim = match bytes[j] {
-            b'"' => b'"',
-            b'\'' => b'\'',
-            b'(' => b')',
-            _ => unreachable!(),
+            b'"' => Some(b'"'),
+            b'\'' => Some(b'\''),
+            b'(' => Some(b')'),
+            _ => None,
         };
-        let is_paren_title = bytes[j] == b'(';
-        j += 1;
-        let mut closed = false;
-        while j < len {
-            if bytes[j] == b'\\' && j + 1 < len {
-                j += 2;
-                continue;
+        if let Some(close_delim) = close_delim {
+            let is_paren_title = bytes[j] == b'(';
+            j += 1;
+            let mut closed = false;
+            while j < len {
+                if bytes[j] == b'\\' && j + 1 < len {
+                    j += 2;
+                    continue;
+                }
+                if is_paren_title && bytes[j] == b'(' {
+                    return None;
+                }
+                if bytes[j] == close_delim {
+                    j += 1;
+                    closed = true;
+                    break;
+                }
+                j += 1;
             }
-            if is_paren_title && bytes[j] == b'(' {
+            if !closed {
                 return None;
             }
-            if bytes[j] == close_delim {
+            while j < len && matches!(bytes[j], b' ' | b'\t') {
                 j += 1;
-                closed = true;
-                break;
             }
-            j += 1;
-        }
-        if !closed {
-            return None;
-        }
-        while j < len && matches!(bytes[j], b' ' | b'\t') {
-            j += 1;
-        }
-        if j < len && bytes[j] == b')' {
-            return Some(MarkdownLinkDest {
-                dest_start,
-                dest_end,
-                angle_bracketed,
-                close_end: j + 1,
-            });
+            if j < len && bytes[j] == b')' {
+                return Some(MarkdownLinkDest {
+                    dest_start,
+                    dest_end,
+                    angle_bracketed,
+                    close_end: j + 1,
+                });
+            }
         }
     }
 

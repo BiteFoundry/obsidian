@@ -223,10 +223,9 @@ where
                 if attached.is_none() && arg_def.get_action().takes_values() {
                     if let Some(next_os) = raw.get(i + 1) {
                         let next_str = next_os.to_str();
-                        let next_starts_with_dash =
-                            next_str.is_some_and(|s| s.len() > 1 && s.starts_with('-'));
+                        let next_dash_str = next_str.filter(|s| s.len() > 1 && s.starts_with('-'));
                         if is_hyphen_text_option(&cmd_path, name) {
-                            if next_starts_with_dash && !is_known_flag(cmd, next_str.unwrap()) {
+                            if next_dash_str.is_some_and(|s| !is_known_flag(cmd, s)) {
                                 let mut combined = raw[i].clone();
                                 combined.push("=");
                                 combined.push(next_os);
@@ -234,7 +233,7 @@ where
                                 i += 2;
                                 continue;
                             }
-                            if !next_starts_with_dash {
+                            if next_dash_str.is_none() {
                                 out.push(raw[i].clone());
                                 out.push(next_os.clone());
                                 i += 2;
@@ -243,7 +242,7 @@ where
                             out.push(raw[i].clone());
                             i += 1;
                             continue;
-                        } else if !next_starts_with_dash {
+                        } else if next_dash_str.is_none() {
                             out.push(raw[i].clone());
                             out.push(next_os.clone());
                             i += 2;

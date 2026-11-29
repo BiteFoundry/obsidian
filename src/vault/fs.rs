@@ -918,11 +918,9 @@ fn decode_markdown_link_path(path_raw: &str) -> Option<String> {
     let mut chars = path_raw.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '\\' {
-            if let Some(&next) = chars.peek() {
-                if next.is_ascii_punctuation() {
-                    unescaped.push(chars.next().unwrap());
-                    continue;
-                }
+            if let Some(next) = chars.next_if(|c| c.is_ascii_punctuation()) {
+                unescaped.push(next);
+                continue;
             }
         }
         unescaped.push(ch);
@@ -2211,7 +2209,9 @@ fn rewrite_line_links(
             }
         }
 
-        let ch = line[i..].chars().next().unwrap();
+        let Some(ch) = line[i..].chars().next() else {
+            break;
+        };
         out.push(ch);
         i += ch.len_utf8();
     }
