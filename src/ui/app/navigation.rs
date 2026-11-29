@@ -293,6 +293,10 @@ impl AppState {
                 | HitTarget::HtmlChip(_)
                 | HitTarget::GraphCanvas
                 | HitTarget::GraphNode(_)
+                | HitTarget::Scrollbar {
+                    id: crate::ui::hitmap::ScrollId::NoteCanvas,
+                    ..
+                }
                 | HitTarget::Pane(Focus::Canvas),
             ) => Focus::Canvas,
             _ => match ui.focus {

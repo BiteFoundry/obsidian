@@ -40,6 +40,11 @@ pub fn key_to_action(
         return Some(Action::QuitConfirm);
     }
 
+    // Always allow Alt+M to toggle terminal mouse capture (even inside overlays or inline editor).
+    if alt && !ctrl && matches!(key.code, KeyCode::Char('m') | KeyCode::Char('M')) {
+        return Some(Action::ToggleMouseCapture);
+    }
+
     // Route overlay keys BEFORE the global keymap so modal shortcuts (`y`, `G`, `?`, `.`, `q`, etc.)
     // are never intercepted by workspace commands.
     if focus == Focus::Overlay {
@@ -142,6 +147,7 @@ pub fn key_to_action(
             KeyCommand::NavigateBack => Action::NavigateBack,
             KeyCommand::SmoothScrollDown => Action::PageDown,
             KeyCommand::SmoothScrollUp => Action::PageUp,
+            KeyCommand::ToggleMouseCapture => Action::ToggleMouseCapture,
         });
     }
 
@@ -234,14 +240,32 @@ pub fn mouse_to_action(mouse: MouseEvent) -> Option<Action> {
             col: mouse.column,
             row: mouse.row,
         }),
-        MouseEventKind::ScrollUp => Some(Action::MouseScrollUp {
-            col: mouse.column,
-            row: mouse.row,
-        }),
-        MouseEventKind::ScrollDown => Some(Action::MouseScrollDown {
-            col: mouse.column,
-            row: mouse.row,
-        }),
+        MouseEventKind::ScrollUp => {
+            if mouse.modifiers.contains(KeyModifiers::CONTROL) {
+                Some(Action::MouseCtrlScrollUp {
+                    col: mouse.column,
+                    row: mouse.row,
+                })
+            } else {
+                Some(Action::MouseScrollUp {
+                    col: mouse.column,
+                    row: mouse.row,
+                })
+            }
+        }
+        MouseEventKind::ScrollDown => {
+            if mouse.modifiers.contains(KeyModifiers::CONTROL) {
+                Some(Action::MouseCtrlScrollDown {
+                    col: mouse.column,
+                    row: mouse.row,
+                })
+            } else {
+                Some(Action::MouseScrollDown {
+                    col: mouse.column,
+                    row: mouse.row,
+                })
+            }
+        }
         _ => None,
     }
 }

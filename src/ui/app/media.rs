@@ -31,12 +31,16 @@ impl AppState {
         let show_left = ui.show_sidebar && ui.term_width >= 60;
         let show_right = ui.show_inspector && ui.term_width >= 88;
         let left_w = if show_left {
-            (ui.term_width / 5).clamp(22, 30)
+            ui.sidebar_width_override
+                .map(|w| w.clamp(16, (ui.term_width / 2).max(16)))
+                .unwrap_or_else(|| (ui.term_width / 5).clamp(22, 30))
         } else {
             0
         };
         let right_w = if show_right {
-            (ui.term_width / 4).clamp(26, 34)
+            ui.inspector_width_override
+                .map(|w| w.clamp(20, (ui.term_width / 2).max(20)))
+                .unwrap_or_else(|| (ui.term_width / 4).clamp(26, 34))
         } else {
             0
         };

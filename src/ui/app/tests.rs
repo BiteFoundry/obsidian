@@ -1330,3 +1330,530 @@ fn theme_picker_live_previews_filters_commits_and_reverts_on_esc() {
         .latest()
         .is_some_and(|t| t.message == "Theme: Dracula"));
 }
+
+#[test]
+fn wave_m0_theme_picker_mouse_hover_filter_preview_confirm_and_backdrop_cancel() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Alpha.md"), "# Alpha\n\nBody\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "ThemeMouseVault");
+    let orig_theme = ui.theme.clone();
+
+    let catalog = bitefoundry_theme::discover_themes(&[]);
+    ui.theme_before_picker = Some(ui.theme.clone());
+    ui.open_overlay(Overlay::ThemePicker(Box::new(
+        bitefoundry_theme::ThemePickerState::new(catalog, "obsidian-dark"),
+    )));
+    let _ = draw_frame(&app, &mut ui, 120, 36);
+    assert!(ui.theme_picker_layout.modal_area.width > 0);
+    assert!(ui.theme_picker_layout.row_rects.len() >= 5);
+
+    // Pick a row that is NOT currently selected.
+    let current_sel = match ui.overlay.as_ref() {
+        Some(Overlay::ThemePicker(p)) => p.selected,
+        _ => panic!("expected ThemePicker"),
+    };
+    let (target_idx, target_rect) = ui
+        .theme_picker_layout
+        .row_rects
+        .iter()
+        .copied()
+        .find(|(idx, _)| *idx != current_sel)
+        .expect("another visible theme row");
+
+    // Hovering updates theme_picker_hover without changing selection or theme.
+    app.dispatch(
+        Action::MouseMove {
+            col: target_rect.x + 2,
+            row: target_rect.y,
+        },
+        &mut ui,
+    );
+    assert_eq!(ui.theme_picker_hover, Some(target_idx));
+    assert_eq!(ui.theme, orig_theme);
+
+    // Clicking filter bar activates typing mode.
+    let filter_rect = ui.theme_picker_layout.filter_area;
+    app.dispatch(
+        Action::MouseClick {
+            col: filter_rect.x + 2,
+            row: filter_rect.y,
+        },
+        &mut ui,
+    );
+    if let Some(Overlay::ThemePicker(ref p)) = ui.overlay {
+        assert!(p.filter_active);
+    } else {
+        panic!("expected ThemePicker to remain open");
+    }
+
+    // First click on an unselected row selects & live-previews it without closing.
+    app.dispatch(
+        Action::MouseClick {
+            col: target_rect.x + 2,
+            row: target_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(matches!(ui.overlay, Some(Overlay::ThemePicker(_))));
+    assert_ne!(ui.theme, orig_theme);
+    let previewed_theme = ui.theme.clone();
+
+    // Clicking the already-selected row confirms & saves theme and clears hover.
+    app.dispatch(
+        Action::MouseClick {
+            col: target_rect.x + 2,
+            row: target_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.overlay.is_none());
+    assert_eq!(ui.theme_picker_hover, None);
+    assert_eq!(ui.theme, previewed_theme);
+    assert!(app.cfg.theme_name.is_some());
+
+    // Re-open picker, preview another row, then click outside modal -> reverts & cancels.
+    let saved_theme = ui.theme.clone();
+    let catalog2 = bitefoundry_theme::discover_themes(&[]);
+    ui.theme_before_picker = Some(saved_theme.clone());
+    ui.open_overlay(Overlay::ThemePicker(Box::new(
+        bitefoundry_theme::ThemePickerState::new(catalog2, "obsidian-dark"),
+    )));
+    let _ = draw_frame(&app, &mut ui, 120, 36);
+    app.dispatch(Action::MouseScrollDown { col: 60, row: 18 }, &mut ui);
+    assert_ne!(ui.theme, saved_theme);
+
+    // Click top-left corner (0, 0) outside modal_area -> cancels & reverts.
+    assert!(!ui.theme_picker_layout.is_in_modal(0, 0));
+    app.dispatch(Action::MouseClick { col: 0, row: 0 }, &mut ui);
+    assert!(ui.overlay.is_none());
+    assert_eq!(ui.theme, saved_theme);
+    assert_eq!(ui.theme_picker_hover, None);
+}
+
+#[test]
+fn wave_m0_image_preview_toolbar_mouse_controls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let png = make_valid_png_bytes();
+    fs::write(tmp.path().join("one.png"), &png).unwrap();
+    fs::write(tmp.path().join("two.png"), &png).unwrap();
+    fs::write(
+        tmp.path().join("Gallery.md"),
+        "# Gallery\n\n![[one.png]]\n\n![[two.png]]\n",
+    )
+    .unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "ImgToolbarVault");
+    app.open_note(&mut ui, "Gallery.md", false);
+    app.dispatch(Action::OpenImagePreview, &mut ui);
+    assert!(matches!(ui.overlay, Some(Overlay::ImagePreview(_))));
+
+    let hm = draw_frame(&app, &mut ui, 120, 34);
+    for btn in [
+        ButtonId::ImagePrev,
+        ButtonId::ImageNext,
+        ButtonId::ImageZoomOut,
+        ButtonId::ImageZoomIn,
+        ButtonId::ImageFit,
+        ButtonId::ImageProtocol,
+    ] {
+        assert!(
+            hm.region_of(HitTarget::Button(btn)).is_some(),
+            "expected ImagePreview toolbar button {btn:?} in HitMap"
+        );
+    }
+
+    let click_btn = |app: &mut AppState, ui: &mut UiState, btn: ButtonId| {
+        let map = draw_frame(app, ui, 120, 34);
+        let r = map
+            .region_of(HitTarget::Button(btn))
+            .expect("toolbar button rect");
+        app.dispatch(
+            Action::MouseClick {
+                col: r.x + 1,
+                row: r.y,
+            },
+            ui,
+        );
+    };
+
+    // Next / Prev image
+    click_btn(&mut app, &mut ui, ButtonId::ImageNext);
+    assert_eq!(
+        match ui.overlay.as_ref() {
+            Some(Overlay::ImagePreview(ov)) => ov.index,
+            _ => 99,
+        },
+        1
+    );
+    click_btn(&mut app, &mut ui, ButtonId::ImagePrev);
+    assert_eq!(
+        match ui.overlay.as_ref() {
+            Some(Overlay::ImagePreview(ov)) => ov.index,
+            _ => 99,
+        },
+        0
+    );
+
+    // Zoom In / Zoom Out / Fit toggle
+    click_btn(&mut app, &mut ui, ButtonId::ImageZoomIn);
+    assert_eq!(
+        match ui.overlay.as_ref() {
+            Some(Overlay::ImagePreview(ov)) => ov.zoom_pct,
+            _ => 0,
+        },
+        125
+    );
+    click_btn(&mut app, &mut ui, ButtonId::ImageZoomOut);
+    assert_eq!(
+        match ui.overlay.as_ref() {
+            Some(Overlay::ImagePreview(ov)) => ov.zoom_pct,
+            _ => 0,
+        },
+        100
+    );
+    click_btn(&mut app, &mut ui, ButtonId::ImageFit);
+    assert_eq!(
+        match ui.overlay.as_ref() {
+            Some(Overlay::ImagePreview(ov)) => ov.zoom_pct,
+            _ => 0,
+        },
+        150
+    );
+    click_btn(&mut app, &mut ui, ButtonId::ImageFit);
+    assert_eq!(
+        match ui.overlay.as_ref() {
+            Some(Overlay::ImagePreview(ov)) => ov.zoom_pct,
+            _ => 0,
+        },
+        100
+    );
+
+    // Protocol cycle pill
+    let before_proto = app.cfg.image_protocol;
+    click_btn(&mut app, &mut ui, ButtonId::ImageProtocol);
+    assert_eq!(app.cfg.image_protocol, before_proto.next());
+}
+
+#[test]
+fn wave_m1_drag_selection_extracts_korean_text_and_preserves_graph_priority() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("한글 노트.md"),
+        "# 한글 노트 제목\n\n안녕하세요 Rust 테스트입니다.\n\nLink to [[Second]].\n",
+    )
+    .unwrap();
+    fs::write(tmp.path().join("Second.md"), "# Second\n\nBody.\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "DragSelectVault");
+    app.open_note(&mut ui, "한글 노트.md", false);
+    ui.focus = Focus::Canvas;
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
+    terminal
+        .draw(|f| {
+            let _ = ui::draw(f, &app, &mut ui);
+        })
+        .unwrap();
+
+    // Locate the row containing the Korean title inside the note content area.
+    let pane = ui.last_note_content_area;
+    assert!(pane.width > 10 && pane.height > 4);
+    let title_row = pane.y;
+
+    // Press -> Drag >= 2 cells -> Redraw (captures buffer & applies highlight) -> Release.
+    app.dispatch(
+        Action::MouseClick {
+            col: pane.x,
+            row: title_row,
+        },
+        &mut ui,
+    );
+    assert!(ui.drag_selection.is_pending());
+
+    app.dispatch(
+        Action::MouseDrag {
+            col: pane.x + 15,
+            row: title_row,
+        },
+        &mut ui,
+    );
+    assert!(ui.drag_selection.is_active());
+
+    // Render frame while selection is active: verify REVERSED highlight & buffer snapshot.
+    terminal
+        .draw(|f| {
+            let _ = ui::draw(f, &app, &mut ui);
+        })
+        .unwrap();
+    assert!(ui.last_frame_buf.is_some());
+    assert!(terminal.backend().buffer()[(pane.x, title_row)]
+        .modifier
+        .contains(ratatui::style::Modifier::REVERSED));
+
+    // Release -> extracts Korean text, queues OSC 52, and shows toast.
+    app.dispatch(
+        Action::MouseUp {
+            col: pane.x + 15,
+            row: title_row,
+        },
+        &mut ui,
+    );
+    assert!(!ui.drag_selection.is_active());
+    let osc52 = ui
+        .pending_osc52
+        .as_deref()
+        .expect("OSC 52 clipboard payload must be queued");
+    assert!(osc52.contains("\x1b]52;c;"));
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.starts_with("Copied selection (")));
+
+    // Verify direct buffer extraction of Korean text preserves wide glyphs cleanly.
+    let buf = terminal.backend().buffer();
+    let extracted = bitefoundry_tui_mouse::extract_selection_text(
+        buf,
+        pane,
+        ratatui::layout::Position::new(pane.x, title_row),
+        ratatui::layout::Position::new(pane.x + 15, title_row),
+    );
+    assert!(
+        extracted.contains("한글"),
+        "expected Korean text in extracted selection, got {extracted:?}"
+    );
+
+    // CRITICAL: In Graph mode, dragging on GraphCanvas or GraphNode must NOT trigger DragSelectionState!
+    app.dispatch(Action::ToggleGraphView, &mut ui);
+    assert_eq!(ui.canvas_mode, CanvasMode::Graph);
+    terminal
+        .draw(|f| {
+            let _ = ui::draw(f, &app, &mut ui);
+        })
+        .unwrap();
+    let graph_canvas = ui.graph_sim.canvas_area.get();
+    app.dispatch(
+        Action::MouseClick {
+            col: graph_canvas.x + 2,
+            row: graph_canvas.y + 2,
+        },
+        &mut ui,
+    );
+    app.dispatch(
+        Action::MouseDrag {
+            col: graph_canvas.x + 10,
+            row: graph_canvas.y + 4,
+        },
+        &mut ui,
+    );
+    assert!(
+        !ui.drag_selection.is_active() && !ui.drag_selection.is_pending(),
+        "Graph drag/pan must take priority over DragSelectionState"
+    );
+    app.dispatch(
+        Action::MouseUp {
+            col: graph_canvas.x + 10,
+            row: graph_canvas.y + 4,
+        },
+        &mut ui,
+    );
+}
+
+#[test]
+fn wave_m1_click_tracker_450ms_double_click() {
+    use bitefoundry_tui_mouse::{ClickKind, ClickTracker};
+    use ratatui::layout::Position;
+    use std::time::{Duration, Instant};
+
+    let mut tracker = ClickTracker::new();
+    let t0 = Instant::now();
+    assert_eq!(
+        tracker.record_at(Position::new(10, 5), t0),
+        ClickKind::Single
+    );
+    // Within 450ms and ±1 col -> Double
+    assert_eq!(
+        tracker.record_at(Position::new(11, 5), t0 + Duration::from_millis(300)),
+        ClickKind::Double
+    );
+    // Beyond 450ms -> resets to Single
+    assert_eq!(
+        tracker.record_at(Position::new(11, 5), t0 + Duration::from_millis(800)),
+        ClickKind::Single
+    );
+}
+
+#[test]
+fn wave_m1_pane_divider_drag_clamping_and_note_scrollbar_drag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut long_note = String::from("# Long Note\n\n");
+    for i in 1..=80 {
+        long_note.push_str(&format!("Paragraph line {i} with scrollable content.\n\n"));
+    }
+    fs::write(tmp.path().join("Long.md"), &long_note).unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "DividerScrollVault");
+    app.open_note(&mut ui, "Long.md", false);
+    ui.show_sidebar = true;
+    ui.show_inspector = true;
+
+    let hm = draw_frame(&app, &mut ui, 120, 30);
+    let default_sidebar_w = ui.last_sidebar_width;
+    assert_eq!(default_sidebar_w, (120u16 / 5).clamp(22, 30));
+    let div_rect = hm
+        .region_of(HitTarget::PaneDivider(
+            crate::ui::hitmap::DividerId::Sidebar,
+        ))
+        .expect("Sidebar PaneDivider must be registered");
+    assert_eq!(div_rect.width, 3);
+
+    // Drag sidebar divider right by +10 cols -> grows width.
+    let start_col = div_rect.x + 1;
+    app.dispatch(
+        Action::MouseClick {
+            col: start_col,
+            row: div_rect.y + 4,
+        },
+        &mut ui,
+    );
+    assert!(ui.divider_drag.is_dragging());
+    app.dispatch(
+        Action::MouseDrag {
+            col: start_col + 10,
+            row: div_rect.y + 4,
+        },
+        &mut ui,
+    );
+    assert_eq!(ui.sidebar_width_override, Some(default_sidebar_w + 10));
+
+    // Dragging far left clamps to minimum 16; far right clamps to term_width / 2 (60).
+    app.dispatch(
+        Action::MouseDrag {
+            col: 0,
+            row: div_rect.y + 4,
+        },
+        &mut ui,
+    );
+    assert_eq!(ui.sidebar_width_override, Some(16));
+    app.dispatch(
+        Action::MouseDrag {
+            col: 119,
+            row: div_rect.y + 4,
+        },
+        &mut ui,
+    );
+    assert_eq!(ui.sidebar_width_override, Some(60));
+    app.dispatch(
+        Action::MouseUp {
+            col: 119,
+            row: div_rect.y + 4,
+        },
+        &mut ui,
+    );
+    assert!(!ui.divider_drag.is_dragging());
+
+    // Reset sidebar override and test NoteCanvas scrollbar track click + thumb drag.
+    ui.sidebar_width_override = None;
+    let hm2 = draw_frame(&app, &mut ui, 120, 30);
+    let sb_col = ui.last_canvas_pane_area.right().saturating_sub(1);
+    let sb_row_top = ui.last_canvas_pane_area.y;
+    let sb_row_bottom = ui.last_canvas_pane_area.bottom().saturating_sub(1);
+    let hit = hm2.hit(sb_row_top, sb_col);
+    assert!(
+        matches!(
+            hit,
+            Some(HitTarget::Scrollbar {
+                id: crate::ui::hitmap::ScrollId::NoteCanvas,
+                ..
+            })
+        ),
+        "expected NoteCanvas scrollbar hit target, got {hit:?}"
+    );
+
+    // Click lower track (PageDown) -> advances canvas_scroll and disables follow_selected.
+    app.dispatch(
+        Action::MouseClick {
+            col: sb_col,
+            row: sb_row_bottom,
+        },
+        &mut ui,
+    );
+    assert!(!ui.canvas_follow_selected);
+    assert!(ui.canvas_scroll > 0);
+
+    // Redraw, grab thumb and drag to bottom -> reaches max scroll.
+    let hm3 = draw_frame(&app, &mut ui, 120, 30);
+    let geom = match hm3.hit(sb_row_top, sb_col) {
+        Some(HitTarget::Scrollbar { geom, .. }) => geom,
+        other => panic!("expected Scrollbar geom, got {other:?}"),
+    };
+    app.dispatch(
+        Action::MouseClick {
+            col: sb_col,
+            row: geom.thumb_top,
+        },
+        &mut ui,
+    );
+    assert!(ui.scrollbar_drag.is_dragging());
+    app.dispatch(
+        Action::MouseDrag {
+            col: sb_col,
+            row: sb_row_bottom,
+        },
+        &mut ui,
+    );
+    assert_eq!(ui.canvas_scroll, geom.max_scroll());
+    app.dispatch(
+        Action::MouseUp {
+            col: sb_col,
+            row: sb_row_bottom,
+        },
+        &mut ui,
+    );
+    assert!(!ui.scrollbar_drag.is_dragging());
+}
+
+#[test]
+fn wave_m1_alt_m_toggles_mouse_capture_and_clears_hover() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Alpha.md"), "# Alpha\n\nBody\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "CaptureToggleVault");
+
+    assert_eq!(
+        key_to_action(
+            KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT),
+            Focus::Canvas,
+            CanvasMode::Note,
+            &KeyMap,
+            false
+        ),
+        Some(Action::ToggleMouseCapture)
+    );
+    assert_eq!(
+        key_to_action(
+            KeyEvent::new(KeyCode::Char('M'), KeyModifiers::ALT),
+            Focus::Overlay,
+            CanvasMode::Note,
+            &KeyMap,
+            true
+        ),
+        Some(Action::ToggleMouseCapture)
+    );
+
+    assert!(ui.hover.capture_enabled);
+    ui.hover.set_coords(20, 10);
+    assert!(ui.hover.pos.is_some());
+
+    app.dispatch(Action::ToggleMouseCapture, &mut ui);
+    assert!(!ui.hover.capture_enabled);
+    assert_eq!(ui.hover.pos, None);
+    assert_eq!(ui.pending_mouse_capture_sync, Some(false));
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.contains("Mouse capture OFF")));
+
+    app.dispatch(Action::ToggleMouseCapture, &mut ui);
+    assert!(ui.hover.capture_enabled);
+    assert_eq!(ui.pending_mouse_capture_sync, Some(true));
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.contains("Mouse capture ON")));
+}

@@ -1,5 +1,6 @@
 //! Top-level 3-pane Obsidian Terminal UI root renderer.
 
+use bitefoundry_tui_mouse::{divider_hit_rect, render_selection_highlight};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
@@ -13,7 +14,7 @@ use crate::ui::{
     app::{AppState, CanvasMode, UiState},
     chrome::truncate_width,
     graph_view,
-    hitmap::{ButtonId, HitMap, HitTarget},
+    hitmap::{ButtonId, DividerId, HitMap, HitTarget},
     inspector, note_view, sidebar,
     toast::ToastKind,
 };
@@ -54,6 +55,16 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
         hitmap.add(area, HitTarget::OverlayBackdrop);
         overlay.draw(frame, area, app, ui, &mut hitmap);
         ui.overlay = Some(overlay);
+    }
+
+    if ui.drag_selection.is_active() || ui.drag_selection.is_pending() {
+        ui.last_frame_buf = Some(frame.buffer_mut().clone());
+    } else if ui.last_frame_buf.is_some() {
+        ui.last_frame_buf = None;
+    }
+
+    if let Some((pane, anchor, cursor)) = ui.drag_selection.active_range() {
+        render_selection_highlight(frame.buffer_mut(), pane, anchor, cursor, Style::default());
     }
 
     ui.last_hitmap = hitmap.clone();
@@ -188,16 +199,55 @@ fn draw_workspace(
     let show_left = ui.show_sidebar && area.width >= 60;
     let show_right = ui.show_inspector && area.width >= 88;
 
-    let left_w: u16 = if show_left {
+    let default_left_w: u16 = if show_left {
         (area.width / 5).clamp(22, 30)
     } else {
         0
     };
-    let right_w: u16 = if show_right {
+    let default_right_w: u16 = if show_right {
         (area.width / 4).clamp(26, 34)
     } else {
         0
     };
+
+    let left_w: u16 = if show_left {
+        match ui.sidebar_width_override {
+            Some(custom) => {
+                let max_w = area
+                    .width
+                    .saturating_sub(if show_right {
+                        default_right_w.min(20) + 24
+                    } else {
+                        24
+                    })
+                    .min(area.width / 2)
+                    .max(16);
+                custom.clamp(16, max_w)
+            }
+            None => default_left_w,
+        }
+    } else {
+        0
+    };
+
+    let right_w: u16 = if show_right {
+        match ui.inspector_width_override {
+            Some(custom) => {
+                let max_w = area
+                    .width
+                    .saturating_sub(left_w + 24)
+                    .min(area.width / 2)
+                    .max(20);
+                custom.clamp(20, max_w)
+            }
+            None => default_right_w,
+        }
+    } else {
+        0
+    };
+
+    ui.last_sidebar_width = left_w;
+    ui.last_inspector_width = right_w;
 
     let mut constraints = Vec::new();
     if show_left {
@@ -214,24 +264,97 @@ fn draw_workspace(
         .split(area);
 
     let mut pane_idx = 0usize;
-    if show_left {
-        sidebar::draw(frame, panes[pane_idx], app, ui, hitmap);
+    let left_pane = if show_left {
+        let p = panes[pane_idx];
+        ui.last_sidebar_inner = Rect::new(p.x, p.y, p.width.saturating_sub(1), p.height);
+        sidebar::draw(frame, p, app, ui, hitmap);
         pane_idx += 1;
-    }
+        Some(p)
+    } else {
+        ui.last_sidebar_inner = Rect::default();
+        None
+    };
 
     let canvas_area = panes[pane_idx];
+    ui.last_canvas_pane_area = canvas_area;
     pane_idx += 1;
     match ui.canvas_mode {
         CanvasMode::Note => note_view::draw(frame, canvas_area, app, ui, hitmap),
         CanvasMode::Graph => graph_view::draw(frame, canvas_area, app, ui, hitmap),
     }
 
-    if show_right {
-        let outline_visible = inspector::draw(frame, panes[pane_idx], app, ui, hitmap);
+    let right_pane = if show_right {
+        let p = panes[pane_idx];
+        ui.last_inspector_inner = Rect::new(
+            p.x.saturating_add(1),
+            p.y,
+            p.width.saturating_sub(1),
+            p.height,
+        );
+        let outline_visible = inspector::draw(frame, p, app, ui, hitmap);
         ui.inspector_outline_visible = outline_visible;
         // A pane too short for the Outline drops its headings from the selectable items, so a
         // selection left there by a taller terminal moves back onto a visible row.
         app.clamp_inspector_selection(ui);
+        Some(p)
+    } else {
+        ui.last_inspector_inner = Rect::default();
+        None
+    };
+
+    // Register vertical pane divider grab targets (3-cell wide hit rects) AFTER panes so
+    // grabbing `│` always wins over pane edges; highlight `│` in accent only on hover or drag.
+    if let Some(p) = left_pane {
+        let divider_x = p.right().saturating_sub(1);
+        let hit = divider_hit_rect(divider_x, area.y, area.height, 1);
+        hitmap.add(hit, HitTarget::PaneDivider(DividerId::Sidebar));
+        if ui.divider_drag.active_id() == Some(DividerId::Sidebar) || ui.hover.is_hovered(hit) {
+            highlight_vertical_divider(frame, divider_x, area.y, area.height, ui.theme.accent);
+        }
+    }
+    if let Some(p) = right_pane {
+        let divider_x = p.x;
+        let left_has_scrollbar = divider_x > area.x
+            && matches!(
+                hitmap.hit(area.y, divider_x.saturating_sub(1)),
+                Some(HitTarget::Scrollbar { .. })
+            );
+        let hit = if left_has_scrollbar {
+            Rect::new(
+                divider_x,
+                area.y,
+                2u16.min(area.right().saturating_sub(divider_x)),
+                area.height,
+            )
+        } else {
+            divider_hit_rect(divider_x, area.y, area.height, 1)
+        };
+        hitmap.add(hit, HitTarget::PaneDivider(DividerId::Inspector));
+        if ui.divider_drag.active_id() == Some(DividerId::Inspector) || ui.hover.is_hovered(hit) {
+            highlight_vertical_divider(frame, divider_x, area.y, area.height, ui.theme.accent);
+        }
+    }
+}
+
+fn highlight_vertical_divider(
+    frame: &mut Frame,
+    x: u16,
+    y: u16,
+    height: u16,
+    accent: ratatui::style::Color,
+) {
+    let buf = frame.buffer_mut();
+    let area = buf.area;
+    if x < area.left() || x >= area.right() {
+        return;
+    }
+    let y_start = y.max(area.top());
+    let y_end = y.saturating_add(height).min(area.bottom());
+    let style = Style::default().fg(accent).add_modifier(Modifier::BOLD);
+    for row in y_start..y_end {
+        if let Some(cell) = buf.cell_mut((x, row)) {
+            cell.set_style(style);
+        }
     }
 }
 

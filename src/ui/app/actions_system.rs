@@ -5,14 +5,13 @@ use crate::{
     models::GraphData,
     ui::{
         action::Action,
-        hitmap::HitTarget,
         overlays::{confirm::ConfirmOverlay, Overlay},
         sidebar::build_sidebar_entries,
         theme::Theme,
     },
 };
 
-use super::{AppState, CanvasMode, Focus, UiState};
+use super::{AppState, Focus, UiState};
 
 impl AppState {
     pub(super) fn dispatch_system_action(&mut self, action: Action, ui: &mut UiState) {
@@ -147,6 +146,14 @@ impl AppState {
                 }
                 let _ = self.cfg.save();
             }
+            Action::CycleImageProtocol => {
+                let next = self.cfg.image_protocol.next();
+                self.dispatch_system_action(Action::SetImageProtocol(next), ui);
+                ui.toasts.info(format!(
+                    "Image protocol: {}",
+                    self.graphics_caps.protocol.label()
+                ));
+            }
             Action::ToggleInlineImages => {
                 self.cfg.inline_images = !self.cfg.inline_images;
                 if self.cfg.inline_images {
@@ -156,53 +163,26 @@ impl AppState {
                 }
                 let _ = self.cfg.save();
             }
+            Action::ToggleMouseCapture => {
+                let enabled = ui.hover.toggle_capture();
+                ui.drag_selection.clear();
+                ui.divider_drag.cancel();
+                ui.scrollbar_drag.cancel();
+                ui.theme_picker_hover = None;
+                ui.pending_mouse_capture_sync = Some(enabled);
+                if enabled {
+                    ui.toasts.info("Mouse capture ON (Alt+M to toggle)");
+                } else {
+                    ui.toasts
+                        .info("Mouse capture OFF — native terminal select enabled (Alt+M)");
+                }
+            }
 
             Action::MouseClick { col, row } => self.handle_mouse_click(col, row, ui),
-            Action::MouseDrag { col, row } => {
-                if ui.overlay.is_none() && ui.canvas_mode == CanvasMode::Graph {
-                    if ui.graph_sim.dragging_node.is_some() {
-                        if ui.graph_sim.last_mouse != Some((col, row)) {
-                            ui.graph_sim.last_mouse = Some((col, row));
-                            ui.graph_sim.move_dragged_node(&self.graph, col, row);
-                        }
-                    } else if ui.graph_sim.panning {
-                        if let Some((lc, lr)) = ui.graph_sim.last_mouse {
-                            ui.graph_sim.pan_by_screen_delta(
-                                col as i32 - lc as i32,
-                                row as i32 - lr as i32,
-                            );
-                        }
-                        ui.graph_sim.last_mouse = Some((col, row));
-                    }
-                }
-            }
-            Action::MouseUp { .. } => {
-                if ui.overlay.is_none() && ui.canvas_mode == CanvasMode::Graph {
-                    if let Some(idx) = ui.graph_sim.dragging_node.take() {
-                        if !ui.graph_sim.drag_moved && ui.graph_sim.drag_started_selected {
-                            if let Some(node) = self.graph.nodes.get(idx).cloned() {
-                                self.open_note(ui, &node.id, true);
-                            }
-                        } else if ui.graph_sim.drag_moved {
-                            // Let direct 1-hop neighbors gently settle after drag release
-                            ui.graph_sim.energy = ui.graph_sim.energy.max(0.015);
-                            ui.graph_sim.settle_frames = 0;
-                        }
-                    }
-                    ui.graph_sim.panning = false;
-                    ui.graph_sim.drag_moved = false;
-                    ui.graph_sim.last_mouse = None;
-                }
-            }
-            Action::MouseMove { col, row } => {
-                if ui.overlay.is_none() && ui.canvas_mode == CanvasMode::Graph {
-                    ui.graph_sim.hovered_node = match ui.last_hitmap.hit(row, col) {
-                        Some(HitTarget::GraphNode(idx)) => Some(idx),
-                        _ => None,
-                    };
-                }
-            }
-            Action::MouseScrollUp { col, row } => {
+            Action::MouseDrag { col, row } => self.handle_mouse_drag(col, row, ui),
+            Action::MouseUp { col, row } => self.handle_mouse_up(col, row, ui),
+            Action::MouseMove { col, row } => self.handle_mouse_move(col, row, ui),
+            Action::MouseScrollUp { col, row } | Action::MouseCtrlScrollUp { col, row } => {
                 if self.is_over_graph_view(col, row, ui) {
                     ui.graph_sim
                         .zoom_at(col, row, crate::ui::graph_view::GRAPH_WHEEL_FACTOR);
@@ -221,7 +201,7 @@ impl AppState {
                     }
                 }
             }
-            Action::MouseScrollDown { col, row } => {
+            Action::MouseScrollDown { col, row } | Action::MouseCtrlScrollDown { col, row } => {
                 if self.is_over_graph_view(col, row, ui) {
                     ui.graph_sim
                         .zoom_at(col, row, 1.0 / crate::ui::graph_view::GRAPH_WHEEL_FACTOR);

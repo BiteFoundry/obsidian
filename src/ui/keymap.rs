@@ -33,6 +33,7 @@ pub enum KeyCommand {
     NavigateBack,
     SmoothScrollDown,
     SmoothScrollUp,
+    ToggleMouseCapture,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -91,6 +92,9 @@ impl KeyMap {
         }
         if alt && matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V')) {
             return Some(KeyCommand::OpenImagePreview);
+        }
+        if alt && !ctrl && matches!(key.code, KeyCode::Char('m') | KeyCode::Char('M')) {
+            return Some(KeyCommand::ToggleMouseCapture);
         }
 
         if text_input || ctrl || alt {
