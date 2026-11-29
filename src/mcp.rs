@@ -41,7 +41,7 @@ use crate::{
             move_note_to_trash, safe_vault_path, toggle_task_at_line_verified,
             update_note_frontmatter,
         },
-        merged_vaults, resolve_request_vault,
+        merged_vaults, resolve_request_vault_optional,
     },
 };
 
@@ -49,13 +49,23 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 
 pub struct McpServer {
     pub cfg: AppConfig,
-    pub default_vault: VaultProfile,
+    pub default_vault: Option<VaultProfile>,
     pub storage: Storage,
 }
 
 impl McpServer {
     pub fn new(cfg: AppConfig, default_vault: VaultProfile, storage: Storage) -> Self {
-        let _ = storage.sync_vault(&default_vault);
+        Self::new_optional(cfg, Some(default_vault), storage)
+    }
+
+    pub fn new_optional(
+        cfg: AppConfig,
+        default_vault: Option<VaultProfile>,
+        storage: Storage,
+    ) -> Self {
+        if let Some(ref vault) = default_vault {
+            let _ = storage.sync_vault(vault);
+        }
         Self {
             cfg,
             default_vault,
@@ -169,8 +179,14 @@ impl McpServer {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            None => Ok(self.default_vault.clone()),
-            Some(spec) => resolve_request_vault(&self.cfg, &self.default_vault, spec),
+            None => self.default_vault.clone().ok_or_else(|| {
+                anyhow!(
+                    "No Obsidian vault configured. Run 'bitefoundry-obsidian vaults add <path>' or pass the 'vault' argument."
+                )
+            }),
+            Some(spec) => {
+                resolve_request_vault_optional(&self.cfg, self.default_vault.as_ref(), spec)
+            }
         }
     }
 
@@ -190,7 +206,10 @@ impl McpServer {
                         if exists {
                             let _ = self.storage.sync_vault(&v);
                         }
-                        let active = v.id == self.default_vault.id;
+                        let active = self
+                            .default_vault
+                            .as_ref()
+                            .is_some_and(|dv| v.id == dv.id);
                         let count = self.storage.note_count(&v.id).unwrap_or(0);
                         VaultSummary {
                             id: v.id,
@@ -834,11 +853,13 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "list_vaults",
             "List registered and auto-discovered vaults with note counts. Scans every vault to refresh counts, so the first call can be slow with many or large vaults.",
-            json!({ "type": "object", "properties": {} }),
+            ToolAnnotations::read_only("List Vaults"),
+            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         ),
         tool(
             "search_notes",
             "Search notes across a vault using SQLite FTS5. Korean/CJK queries also match inside longer words (substring scan).",
+            ToolAnnotations::read_only("Search Notes"),
             json!({
                 "type": "object",
                 "properties": {
@@ -846,12 +867,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "limit": { "type": "integer", "description": "Maximum results 1..200 (default 20). Out-of-range values are clamped; the response reports the limit used and has_more." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["query"]
+                "required": ["query"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "read_note",
             "Read a Markdown note. Returns a compact object by default; pass compact:false for all metadata (including is_bookmarked, size_bytes, images, md_links), or pass fields to project specific fields (e.g. frontmatter, frontmatter.<key>, tasks, backlinks, body) without fetching the full body.",
+            ToolAnnotations::read_only("Read Note"),
             json!({
                 "type": "object",
                 "properties": {
@@ -864,12 +887,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["note"]
+                "required": ["note"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "list_notes",
             "List notes in the active vault, optionally filtered by folder prefix.",
+            ToolAnnotations::read_only("List Notes"),
             json!({
                 "type": "object",
                 "properties": {
@@ -877,12 +902,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "limit": { "type": "integer", "description": "Page size 1..500 (default 50)." },
                     "cursor": { "type": "string", "description": "next_cursor from the previous page." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
-                }
+                },
+                "additionalProperties": false
             }),
         ),
         tool(
             "create_note",
             "Create a new Markdown note atomically with optional folder, initial content, and YAML frontmatter tags.",
+            ToolAnnotations::write("Create Note", false, false),
             json!({
                 "type": "object",
                 "properties": {
@@ -892,12 +919,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional frontmatter tags." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["title"]
+                "required": ["title"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "append_note",
             "Append Markdown text, checklist items, or callouts atomically to an existing note.",
+            ToolAnnotations::write("Append to Note", false, false),
             json!({
                 "type": "object",
                 "properties": {
@@ -905,12 +934,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "text": { "type": "string", "description": "Markdown text to append." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["note", "text"]
+                "required": ["note", "text"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "replace_note_text",
             "Replace a literal string only when it occurs exactly once in the Markdown body. Return the match count and whether the replacement ran.",
+            ToolAnnotations::write("Replace Note Text", false, false),
             json!({
                 "type": "object",
                 "properties": {
@@ -919,12 +950,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "replace": { "type": "string", "description": "Replacement text. Use an empty string to delete the match." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["note", "find", "replace"]
+                "required": ["note", "find", "replace"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "update_frontmatter",
             "Upsert or remove (null) YAML frontmatter properties on an existing note while preserving its body.",
+            ToolAnnotations::write("Update Frontmatter", false, true),
             json!({
                 "type": "object",
                 "properties": {
@@ -932,12 +965,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "properties": { "type": "object", "description": "Key-value pairs to merge into YAML frontmatter (null removes key)." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["note", "properties"]
+                "required": ["note", "properties"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "delete_note",
             "Safely move a note to the vault's .trash/ directory. Requires confirm: true.",
+            ToolAnnotations::write("Delete Note", true, true),
             json!({
                 "type": "object",
                 "properties": {
@@ -945,82 +980,96 @@ pub fn tool_definitions() -> Vec<Value> {
                     "confirm": { "type": "boolean", "description": "Must be true to execute deletion to .trash/." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["note", "confirm"]
+                "required": ["note", "confirm"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "daily_note",
             "Open or create today's Daily Note (or a specific YYYY-MM-DD date) and optionally append text. Calls with non-empty append return a receipt (rel_path, created, appended, hint); calls without append return the note body. For full metadata call read_note with the returned rel_path and compact:false. Each call with append appends again.",
+            ToolAnnotations::write("Daily Note", false, false),
             json!({
                 "type": "object",
                 "properties": {
                     "date": { "type": "string", "description": "Optional date string (e.g. 2026-11-20)." },
                     "append": { "type": "string", "description": "Optional text to append to the daily note." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
-                }
+                },
+                "additionalProperties": false
             }),
         ),
         tool(
             "get_backlinks",
             "Return all incoming linked mentions (backlinks) to a note with surrounding context snippets.",
+            ToolAnnotations::read_only("Get Backlinks"),
             json!({
                 "type": "object",
                 "properties": {
                     "note": { "type": "string", "description": "Target note path, title, or alias." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["note"]
+                "required": ["note"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "get_outgoing_links",
             "Return all outgoing wikilinks and embeds from a note, including resolved and unresolved targets. Each entry has a status: resolved, attachment, ambiguous, or missing.",
+            ToolAnnotations::read_only("Get Outgoing Links"),
             json!({
                 "type": "object",
                 "properties": {
                     "note": { "type": "string", "description": "Source note path, title, or alias." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["note"]
+                "required": ["note"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "get_local_graph",
             "Return the local BFS knowledge graph around a note (or the full vault graph when note is omitted). Omitting note returns the whole-vault graph, which is large and slow on big vaults; pass note and a small depth when possible.",
+            ToolAnnotations::read_only("Get Local Graph"),
             json!({
                 "type": "object",
                 "properties": {
                     "note": { "type": "string", "description": "Optional center note path, title, or alias." },
                     "depth": { "type": "integer", "description": "Neighborhood hop depth 1..5 (default 2; other values are clamped and the result reports the depth used)." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
-                }
+                },
+                "additionalProperties": false
             }),
         ),
         tool(
             "list_tags",
             "List all inline and frontmatter tags in the vault with note counts. Aggregates over the whole vault.",
+            ToolAnnotations::read_only("List Tags"),
             json!({
                 "type": "object",
                 "properties": {
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
-                }
+                },
+                "additionalProperties": false
             }),
         ),
         tool(
             "find_by_tag",
             "Find all notes containing a tag (including nested subtags like #project/q4).",
+            ToolAnnotations::read_only("Find Notes by Tag"),
             json!({
                 "type": "object",
                 "properties": {
                     "tag": { "type": "string", "description": "Tag name with or without leading #." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["tag"]
+                "required": ["tag"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "list_tasks",
             "List Markdown checklist tasks across the vault or within a single note.",
+            ToolAnnotations::read_only("List Tasks"),
             json!({
                 "type": "object",
                 "properties": {
@@ -1029,12 +1078,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "limit": { "type": "integer", "description": "Page size 1..500 (default 50)." },
                     "cursor": { "type": "string", "description": "next_cursor from the previous page." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
-                }
+                },
+                "additionalProperties": false
             }),
         ),
         tool(
             "toggle_task",
             "Surgically toggle a Markdown checkbox (- [ ] <-> - [x]) at an exact 1-based line number, optionally verifying expected text/state to guard against shifted lines.",
+            ToolAnnotations::write("Toggle Task", false, false),
             json!({
                 "type": "object",
                 "properties": {
@@ -1045,32 +1096,38 @@ pub fn tool_definitions() -> Vec<Value> {
                     "expected_mtime_ms": { "type": "integer", "description": "Optional expected note mtime_ms; refuses toggle if file changed." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["note", "line"]
+                "required": ["note", "line"],
+                "additionalProperties": false
             }),
         ),
         tool(
             "find_orphans",
             "Find orphan notes that have zero incoming backlinks and zero outgoing wikilinks. Reads the whole note index; cost grows with vault size and the result is not paginated.",
+            ToolAnnotations::read_only("Find Orphan Notes"),
             json!({
                 "type": "object",
                 "properties": {
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
-                }
+                },
+                "additionalProperties": false
             }),
         ),
         tool(
             "reindex_vault",
             "Force a full verification rescan: re-reads and hashes every note and rebuilds link resolution. Slow on large vaults. Rarely needed: every other tool already syncs changed files first.",
+            ToolAnnotations::write("Reindex Vault", false, true),
             json!({
                 "type": "object",
                 "properties": {
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
-                }
+                },
+                "additionalProperties": false
             }),
         ),
         tool(
             "move_note",
             "Move or rename a note within its vault and update incoming wikilinks that need a new target.",
+            ToolAnnotations::write("Move Note", false, false),
             json!({
                 "type": "object",
                 "properties": {
@@ -1078,16 +1135,59 @@ pub fn tool_definitions() -> Vec<Value> {
                     "dst": { "type": "string", "description": "Destination path relative to the same vault, including the new filename. The .md extension is optional." },
                     "vault": { "type": "string", "description": "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected." }
                 },
-                "required": ["src", "dst"]
+                "required": ["src", "dst"],
+                "additionalProperties": false
             }),
         ),
     ]
 }
 
-fn tool(name: &str, description: &str, input_schema: Value) -> Value {
+struct ToolAnnotations {
+    title: &'static str,
+    read_only: bool,
+    destructive: bool,
+    idempotent: bool,
+    open_world: bool,
+}
+
+impl ToolAnnotations {
+    const fn read_only(title: &'static str) -> Self {
+        Self {
+            title,
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            open_world: false,
+        }
+    }
+
+    const fn write(title: &'static str, destructive: bool, idempotent: bool) -> Self {
+        Self {
+            title,
+            read_only: false,
+            destructive,
+            idempotent,
+            open_world: false,
+        }
+    }
+}
+
+fn tool(
+    name: &str,
+    description: &str,
+    annotations: ToolAnnotations,
+    input_schema: Value,
+) -> Value {
     json!({
         "name": name,
         "description": description,
+        "annotations": {
+            "title": annotations.title,
+            "readOnlyHint": annotations.read_only,
+            "destructiveHint": annotations.destructive,
+            "idempotentHint": annotations.idempotent,
+            "openWorldHint": annotations.open_world,
+        },
         "inputSchema": input_schema,
     })
 }
@@ -1236,5 +1336,195 @@ mod tests {
             .contains("zeta: 42"));
         assert_eq!(with_body["images"].as_array().unwrap().len(), 1);
         assert_eq!(with_body["md_links"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn vaultless_mcp_serves_handshake_catalog_list_vaults_explicit_vault_and_actionable_error() {
+        let storage = Storage::open_in_memory().unwrap();
+        let mcp = McpServer::new_optional(AppConfig::default(), None, storage);
+
+        let init = mcp
+            .handle_rpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {}
+            }))
+            .unwrap();
+        assert_eq!(init["result"]["protocolVersion"], PROTOCOL_VERSION);
+        assert_eq!(init["result"]["serverInfo"]["name"], "@bitefoundry/obsidian");
+
+        let ping = mcp
+            .handle_rpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "ping"
+            }))
+            .unwrap();
+        assert_eq!(ping["result"], json!({}));
+
+        let listed = mcp
+            .handle_rpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/list"
+            }))
+            .unwrap();
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 20);
+
+        let list_vaults = mcp
+            .handle_rpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "list_vaults", "arguments": {} }
+            }))
+            .unwrap();
+        assert_eq!(list_vaults["result"]["isError"], false);
+        let vaults_payload: Value =
+            serde_json::from_str(list_vaults["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        let vaults = vaults_payload["vaults"].as_array().unwrap();
+        assert!(
+            vaults.iter().all(|v| v["active"] == false),
+            "no vault should be marked active when default_vault is None"
+        );
+
+        let missing = mcp
+            .handle_rpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": { "name": "list_notes", "arguments": {} }
+            }))
+            .unwrap();
+        assert_eq!(missing["result"]["isError"], true);
+        let missing_text = missing["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            missing_text.contains(
+                "No Obsidian vault configured. Run 'bitefoundry-obsidian vaults add <path>' or pass the 'vault' argument."
+            ),
+            "unexpected error text: {missing_text}"
+        );
+
+        // Explicit `vault` argument works by path, name, and ID even when default_vault is None,
+        // while unregistered directories remain rejected.
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ExplicitVault");
+        let outside = tmp.path().join("UnregisteredVault");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(root.join("Alpha.md"), "# Alpha\n\nHello vaultless MCP.\n").unwrap();
+
+        let vault = vault_from_dir(&root, Some("ExplicitVault"));
+        let cfg = AppConfig {
+            vaults: vec![vault.clone()],
+            ..AppConfig::default()
+        };
+        let mcp_with_reg = McpServer::new_optional(cfg, None, Storage::open_in_memory().unwrap());
+
+        let path_spec = root.to_string_lossy().to_string();
+        for spec in [path_spec.as_str(), vault.name.as_str(), vault.id.as_str()] {
+            let note = mcp_with_reg
+                .dispatch_tool("read_note", &json!({ "note": "Alpha", "vault": spec }))
+                .unwrap_or_else(|e| panic!("explicit vault '{spec}' failed: {e}"));
+            assert_eq!(note["rel_path"], "Alpha.md");
+            assert!(note["raw_markdown"]
+                .as_str()
+                .unwrap()
+                .contains("Hello vaultless MCP."));
+        }
+
+        let no_vault_err = mcp_with_reg
+            .dispatch_tool("list_notes", &json!({}))
+            .unwrap_err();
+        assert!(no_vault_err.to_string().contains(
+            "No Obsidian vault configured. Run 'bitefoundry-obsidian vaults add <path>' or pass the 'vault' argument."
+        ));
+
+        let outside_err = mcp_with_reg
+            .dispatch_tool(
+                "list_notes",
+                &json!({ "vault": outside.to_string_lossy().to_string() }),
+            )
+            .unwrap_err();
+        assert!(
+            outside_err.to_string().contains("is not registered"),
+            "unexpected unregistered error: {outside_err}"
+        );
+    }
+
+    #[test]
+    fn all_tool_definitions_include_mcp_2025_annotations_and_strict_schemas() {
+        let defs = tool_definitions();
+        assert_eq!(defs.len(), 20);
+
+        for def in &defs {
+            let name = def["name"].as_str().expect("tool name");
+            let ann = def["annotations"]
+                .as_object()
+                .unwrap_or_else(|| panic!("tool '{name}' missing annotations object"));
+            let title = ann
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("tool '{name}' missing annotations.title"));
+            assert!(
+                !title.trim().is_empty(),
+                "tool '{name}' has empty annotations.title"
+            );
+            assert!(
+                ann.get("readOnlyHint").and_then(Value::as_bool).is_some(),
+                "tool '{name}' missing boolean readOnlyHint"
+            );
+            assert!(
+                ann.get("destructiveHint").and_then(Value::as_bool).is_some(),
+                "tool '{name}' missing boolean destructiveHint"
+            );
+            assert!(
+                ann.get("idempotentHint").and_then(Value::as_bool).is_some(),
+                "tool '{name}' missing boolean idempotentHint"
+            );
+            assert_eq!(
+                ann.get("openWorldHint").and_then(Value::as_bool),
+                Some(false),
+                "tool '{name}' must set openWorldHint: false for local vaults"
+            );
+
+            let schema = def["inputSchema"]
+                .as_object()
+                .unwrap_or_else(|| panic!("tool '{name}' missing inputSchema object"));
+            assert_eq!(
+                schema.get("type").and_then(Value::as_str),
+                Some("object"),
+                "tool '{name}' inputSchema.type must be 'object'"
+            );
+            assert_eq!(
+                schema.get("additionalProperties").and_then(Value::as_bool),
+                Some(false),
+                "tool '{name}' must set inputSchema.additionalProperties: false"
+            );
+        }
+
+        let by_name = |target: &str| -> &Value {
+            defs.iter()
+                .find(|d| d["name"] == target)
+                .unwrap_or_else(|| panic!("missing tool {target}"))
+        };
+        assert_eq!(by_name("list_vaults")["annotations"]["readOnlyHint"], true);
+        assert_eq!(by_name("read_note")["annotations"]["readOnlyHint"], true);
+        assert_eq!(by_name("delete_note")["annotations"]["readOnlyHint"], false);
+        assert_eq!(
+            by_name("delete_note")["annotations"]["destructiveHint"],
+            true
+        );
+        assert_eq!(
+            by_name("toggle_task")["annotations"]["idempotentHint"],
+            false
+        );
+        assert_eq!(
+            by_name("update_frontmatter")["annotations"]["idempotentHint"],
+            true
+        );
     }
 }
