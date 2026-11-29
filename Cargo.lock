@@ -254,6 +254,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitefoundry-runtime"
+version = "0.1.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-runtime?rev=94c98e0de1d18e0829a0caa1493fad2f65a425a4#94c98e0de1d18e0829a0caa1493fad2f65a425a4"
+dependencies = [
+ "anyhow",
+ "rand 0.8.8",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "bitefoundry-theme"
 version = "0.1.0"
 source = "git+https://github.com/BiteFoundry/bitefoundry-theme?rev=ba588203022064ee83ed3303ffbba3dfc8b16868#ba588203022064ee83ed3303ffbba3dfc8b16868"
@@ -1811,6 +1826,7 @@ dependencies = [
  "axum",
  "bitefoundry-html",
  "bitefoundry-media",
+ "bitefoundry-runtime",
  "bitefoundry-theme",
  "chrono",
  "clap",
@@ -1836,7 +1852,6 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-yaml",
  "unicode-width 0.2.0",
- "url",
 ]
 
 [[package]]

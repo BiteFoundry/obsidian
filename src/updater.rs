@@ -1,56 +1,27 @@
 //! One-click GitHub Release self-updater (`bitefoundry-obsidian update`) with SHA-256 verification
 //! and safe Windows NTFS running-executable replacement.
 
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::Path;
 
-use anyhow::{bail, Context, Result};
-use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use anyhow::Result;
+use bitefoundry_runtime::updater::{self as rt, UpdaterConfig};
 
 use crate::models::UpdateCheckResult;
 
-#[derive(Debug, Clone, Deserialize)]
-struct GitHubRelease {
-    tag_name: String,
-    html_url: String,
-    #[serde(default)]
-    assets: Vec<GitHubAsset>,
-}
+pub use bitefoundry_runtime::updater::{
+    cleanup_stale_old_binary, parse_semver, replace_executable_at, resolve_target_executable,
+    verify_sha256_sums,
+};
 
-#[derive(Debug, Clone, Deserialize)]
-struct GitHubAsset {
-    name: String,
-    size: u64,
-    #[serde(default)]
-    url: String,
-    #[serde(default)]
-    browser_download_url: String,
-}
-
-fn resolve_target_executable(exe: &Path) -> PathBuf {
-    match std::fs::canonicalize(exe) {
-        Ok(canon) => {
-            let s = canon.to_string_lossy();
-            PathBuf::from(crate::config::strip_verbatim_prefix(&s).into_owned())
-        }
-        Err(_) => exe.to_path_buf(),
-    }
-}
-
-/// Silently cleans up any `<current_exe>.old` left behind by a previous self-update.
-pub fn cleanup_stale_old_binary() {
-    if let Ok(exe) = std::env::current_exe() {
-        let target = resolve_target_executable(&exe);
-        let old_path = append_ext_suffix(&target, ".old");
-        if old_path.symlink_metadata().is_ok() {
-            let _ = std::fs::remove_file(&old_path);
-        }
-    }
+/// Returns the Obsidian-specific [`UpdaterConfig`] for `bitefoundry-runtime`.
+pub fn updater_config() -> UpdaterConfig {
+    UpdaterConfig::new(
+        "bitefoundry-obsidian",
+        "bitefoundry-obsidian",
+        env!("CARGO_PKG_VERSION"),
+        "BiteFoundry/obsidian",
+        ["OBSIDIAN_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
+    )
 }
 
 /// Checks GitHub Releases (`repo` = `"BiteFoundry/obsidian"`) for a newer version and optionally replaces the current binary.
@@ -59,7 +30,7 @@ pub async fn check_or_apply_update(
     check_only: bool,
     force: bool,
 ) -> Result<UpdateCheckResult> {
-    check_or_apply_update_with_api_base("https://api.github.com", repo, check_only, force).await
+    rt::check_or_apply_update(&updater_config(), repo, check_only, force).await
 }
 
 /// Testable entry point allowing an overridden GitHub API base URL (e.g. mock `axum` server in E2E tests).
@@ -69,11 +40,15 @@ pub async fn check_or_apply_update_with_api_base(
     check_only: bool,
     force: bool,
 ) -> Result<UpdateCheckResult> {
-    let current_exe =
-        std::env::current_exe().context("Unable to determine current executable path")?;
-    let binary_path = resolve_target_executable(&current_exe);
-    let token = discover_github_token(api_base_url).await;
-    check_or_apply_update_at(api_base_url, repo, check_only, force, &binary_path, token).await
+    rt::check_or_apply_update_with_api_base(
+        &updater_config(),
+        None,
+        api_base_url,
+        repo,
+        check_only,
+        force,
+    )
+    .await
 }
 
 /// Testable entry point operating against a specific executable path and GitHub API base URL.
@@ -85,606 +60,17 @@ pub async fn check_or_apply_update_at(
     binary_path: &Path,
     token: Option<String>,
 ) -> Result<UpdateCheckResult> {
-    let repo = validate_github_repo(repo)?;
-    let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .context("Failed to create HTTP client")?;
-
-    let ua = format!("bitefoundry-obsidian/{current_version}");
-    let api_base = api_base_url.trim_end_matches('/');
-    let release_api_url = format!("{api_base}/repos/{repo}/releases/latest");
-
-    let mut req = client
-        .get(&release_api_url)
-        .header(USER_AGENT, &ua)
-        .header(ACCEPT, "application/vnd.github+json");
-    if let Some(tok) = token.as_deref() {
-        req = req.header(AUTHORIZATION, format!("Bearer {tok}"));
-    }
-
-    let resp = req
-        .send()
-        .await
-        .with_context(|| format!("GitHub Release lookup request failed: {release_api_url}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        bail!(
-            "GitHub Release lookup failed (HTTP {status}): {}. For private repositories, OBSIDIAN_GITHUB_TOKEN / GH_TOKEN or `gh auth login` is required.",
-            body.trim()
-        );
-    }
-
-    let release: GitHubRelease = resp
-        .json()
-        .await
-        .context("Failed to parse GitHub Release JSON")?;
-
-    let latest_version = strip_tag_v(&release.tag_name).to_string();
-    let current_semver = parse_semver(&current_version)
-        .with_context(|| format!("Failed to parse current version: {current_version}"))?;
-    let latest_semver = parse_semver(&latest_version)
-        .with_context(|| format!("Failed to parse latest release tag: {}", release.tag_name))?;
-    let update_available = latest_semver > current_semver;
-
-    let selected_asset = select_platform_asset(&release.assets, &latest_version);
-    let asset_name = selected_asset.map(|a| a.name.clone());
-    let asset_size = selected_asset.map(|a| a.size);
-
-    if check_only || (!update_available && !force) {
-        return Ok(UpdateCheckResult {
-            current_version,
-            latest_version,
-            update_available,
-            release_url: release.html_url,
-            asset_name,
-            asset_size,
-            updated: false,
-            binary_path: binary_path.to_path_buf(),
-        });
-    }
-
-    let Some(asset) = selected_asset else {
-        bail!(
-            "No release asset found for current platform ({}/{}) in release v{latest_version}.",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        );
-    };
-
-    let Some(sums_asset) = release
-        .assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
-    else {
-        bail!(
-            "Release {} is missing SHA256SUMS.txt; refusing unverified binary update",
-            release.tag_name
-        );
-    };
-
-    let asset_bytes = download_asset_bytes(&client, asset, &ua, token.as_deref(), api_base).await?;
-    let sums_bytes =
-        download_asset_bytes(&client, sums_asset, &ua, token.as_deref(), api_base).await?;
-    let sums_text =
-        String::from_utf8(sums_bytes).context("SHA256SUMS.txt is not valid UTF-8 text")?;
-    verify_sha256_sums(&sums_text, &asset.name, &asset_bytes)?;
-
-    let extracted_bytes = extract_binary_from_asset(&asset.name, &asset_bytes)?;
-    replace_executable_at(binary_path, &extracted_bytes)?;
-
-    Ok(UpdateCheckResult {
-        current_version,
-        latest_version,
-        update_available,
-        release_url: release.html_url,
-        asset_name: Some(asset.name.clone()),
-        asset_size: Some(asset.size),
-        updated: true,
-        binary_path: binary_path.to_path_buf(),
-    })
-}
-
-async fn discover_github_token(api_base_url: &str) -> Option<String> {
-    for var in ["OBSIDIAN_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] {
-        if let Ok(val) = std::env::var(var) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-
-    if api_base_url.trim_end_matches('/') == "https://api.github.com" {
-        let fut = tokio::process::Command::new("gh")
-            .args(["auth", "token"])
-            .output();
-        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(3), fut).await {
-            if output.status.success() {
-                let tok = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !tok.is_empty() {
-                    return Some(tok);
-                }
-            }
-        }
-    }
-
-    None
-}
-
-fn validate_github_repo(repo: &str) -> Result<&str> {
-    let trimmed = repo.trim();
-    let Some((owner, name)) = trimmed.split_once('/') else {
-        bail!("Invalid GitHub repository '{repo}': expected '<owner>/<name>'");
-    };
-    if name.contains('/') {
-        bail!("Invalid GitHub repository '{repo}': expected '<owner>/<name>'");
-    }
-    let valid_part = |part: &str| -> bool {
-        !part.is_empty()
-            && part != "."
-            && part != ".."
-            && !part.contains("..")
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    };
-    if !valid_part(owner) || !valid_part(name) {
-        bail!("Invalid GitHub repository '{repo}': contains unsupported characters");
-    }
-    Ok(trimmed)
-}
-
-fn should_attach_github_auth(api_base: &str, target_url: &str) -> bool {
-    let Ok(target) = url::Url::parse(target_url.trim()) else {
-        return false;
-    };
-    let Some(target_host) = target.host_str() else {
-        return false;
-    };
-    if let Ok(base) = url::Url::parse(api_base.trim()) {
-        if let Some(base_host) = base.host_str() {
-            if target.scheme() == base.scheme()
-                && target.port_or_known_default() == base.port_or_known_default()
-                && target_host.eq_ignore_ascii_case(base_host)
-            {
-                return true;
-            }
-        }
-    }
-    target.scheme() == "https"
-        && (target_host.eq_ignore_ascii_case("api.github.com")
-            || target_host.eq_ignore_ascii_case("github.com"))
-}
-
-async fn download_asset_bytes(
-    client: &reqwest::Client,
-    asset: &GitHubAsset,
-    ua: &str,
-    token: Option<&str>,
-    api_base: &str,
-) -> Result<Vec<u8>> {
-    if let Some(tok) = token {
-        let asset_url = asset.url.trim();
-        if !asset_url.is_empty() && should_attach_github_auth(api_base, asset_url) {
-            let resp = client
-                .get(asset_url)
-                .header(USER_AGENT, ua)
-                .header(ACCEPT, "application/octet-stream")
-                .header(AUTHORIZATION, format!("Bearer {tok}"))
-                .send()
-                .await;
-            if let Ok(r) = resp {
-                if r.status().is_success() {
-                    return r
-                        .bytes()
-                        .await
-                        .map(|b| b.to_vec())
-                        .with_context(|| format!("Failed to download asset body: {}", asset.name));
-                }
-            }
-        }
-    }
-
-    let browser_url = asset.browser_download_url.trim();
-    if !browser_url.is_empty() {
-        let mut req = client.get(browser_url).header(USER_AGENT, ua);
-        if let Some(tok) = token {
-            if should_attach_github_auth(api_base, browser_url) {
-                req = req.header(AUTHORIZATION, format!("Bearer {tok}"));
-            }
-        }
-        let resp = req
-            .send()
-            .await
-            .with_context(|| format!("Asset download request failed: {}", asset.name))?;
-        if resp.status().is_success() {
-            return resp
-                .bytes()
-                .await
-                .map(|b| b.to_vec())
-                .with_context(|| format!("Failed to download asset body: {}", asset.name));
-        }
-        let status = resp.status();
-        bail!("Failed to download asset '{}' (HTTP {status})", asset.name);
-    }
-
-    let asset_url = asset.url.trim();
-    if !asset_url.is_empty() {
-        let mut req = client
-            .get(asset_url)
-            .header(USER_AGENT, ua)
-            .header(ACCEPT, "application/octet-stream");
-        if let Some(tok) = token {
-            if should_attach_github_auth(api_base, asset_url) {
-                req = req.header(AUTHORIZATION, format!("Bearer {tok}"));
-            }
-        }
-        let resp = req
-            .send()
-            .await
-            .with_context(|| format!("Asset API download request failed: {}", asset.name))?;
-        if resp.status().is_success() {
-            return resp
-                .bytes()
-                .await
-                .map(|b| b.to_vec())
-                .with_context(|| format!("Failed to download asset body: {}", asset.name));
-        }
-        let status = resp.status();
-        bail!(
-            "Failed to download asset '{}' via API (HTTP {status})",
-            asset.name
-        );
-    }
-
-    bail!("Asset '{}' has no download URL", asset.name);
-}
-
-pub(crate) fn parse_semver(version: &str) -> Result<(u64, u64, u64)> {
-    let stripped = strip_tag_v(version.trim());
-    let core = stripped.split(['-', '+']).next().unwrap_or(stripped).trim();
-    let mut parts = core.split('.');
-    let major: u64 = parts
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("Missing major version: {version}"))?
-        .parse()
-        .with_context(|| format!("Invalid major version: {version}"))?;
-    let minor: u64 = parts
-        .next()
-        .unwrap_or("0")
-        .parse()
-        .with_context(|| format!("Invalid minor version: {version}"))?;
-    let patch: u64 = parts
-        .next()
-        .unwrap_or("0")
-        .parse()
-        .with_context(|| format!("Invalid patch version: {version}"))?;
-    if parts.next().is_some() {
-        bail!("Invalid semver format: {version}");
-    }
-    Ok((major, minor, patch))
-}
-
-fn strip_tag_v(tag: &str) -> &str {
-    tag.trim().trim_start_matches(['v', 'V'])
-}
-
-fn select_platform_asset<'a>(assets: &'a [GitHubAsset], latest: &str) -> Option<&'a GitHubAsset> {
-    select_platform_asset_for(assets, latest, std::env::consts::OS, std::env::consts::ARCH)
-}
-
-fn select_platform_asset_for<'a>(
-    assets: &'a [GitHubAsset],
-    latest: &str,
-    os: &str,
-    arch: &str,
-) -> Option<&'a GitHubAsset> {
-    let candidates: Vec<String> = match (os, arch) {
-        ("windows", "x86_64") => vec![
-            "bitefoundry-obsidian.exe".to_string(),
-            format!("bitefoundry-obsidian-{latest}-x86_64-pc-windows-msvc.zip"),
-            "bitefoundry-obsidian-x86_64-pc-windows-msvc.zip".to_string(),
-        ],
-        ("windows", "aarch64") => vec![
-            format!("bitefoundry-obsidian-{latest}-aarch64-pc-windows-msvc.zip"),
-            "bitefoundry-obsidian-aarch64-pc-windows-msvc.zip".to_string(),
-            "bitefoundry-obsidian.exe".to_string(),
-        ],
-        ("macos", "x86_64") => vec![
-            format!("bitefoundry-obsidian-{latest}-x86_64-apple-darwin.tar.gz"),
-            "bitefoundry-obsidian-x86_64-apple-darwin.tar.gz".to_string(),
-            "bitefoundry-obsidian".to_string(),
-        ],
-        ("macos", "aarch64") => vec![
-            format!("bitefoundry-obsidian-{latest}-aarch64-apple-darwin.tar.gz"),
-            "bitefoundry-obsidian-aarch64-apple-darwin.tar.gz".to_string(),
-            "bitefoundry-obsidian".to_string(),
-        ],
-        ("linux", "x86_64") => vec![
-            format!("bitefoundry-obsidian-{latest}-x86_64-unknown-linux-gnu.tar.gz"),
-            format!("bitefoundry-obsidian-{latest}-x86_64-unknown-linux-musl.tar.gz"),
-            "bitefoundry-obsidian-x86_64-unknown-linux-gnu.tar.gz".to_string(),
-            "bitefoundry-obsidian".to_string(),
-        ],
-        ("linux", "aarch64") => vec![
-            format!("bitefoundry-obsidian-{latest}-aarch64-unknown-linux-gnu.tar.gz"),
-            format!("bitefoundry-obsidian-{latest}-aarch64-unknown-linux-musl.tar.gz"),
-            "bitefoundry-obsidian-aarch64-unknown-linux-gnu.tar.gz".to_string(),
-            "bitefoundry-obsidian".to_string(),
-        ],
-        _ => vec![if os == "windows" {
-            "bitefoundry-obsidian.exe".to_string()
-        } else {
-            "bitefoundry-obsidian".to_string()
-        }],
-    };
-
-    for candidate in &candidates {
-        if let Some(found) = assets.iter().find(|a| a.name == *candidate) {
-            return Some(found);
-        }
-    }
-    for candidate in &candidates {
-        if let Some(found) = assets
-            .iter()
-            .find(|a| a.name.eq_ignore_ascii_case(candidate))
-        {
-            return Some(found);
-        }
-    }
-    None
-}
-
-pub(crate) fn verify_sha256_sums(
-    sums_text: &str,
-    asset_name: &str,
-    asset_bytes: &[u8],
-) -> Result<()> {
-    let mut expected_hex: Option<String> = None;
-    for raw_line in sums_text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.splitn(2, char::is_whitespace);
-        let Some(hash) = parts.next().map(str::trim) else {
-            continue;
-        };
-        let Some(file_part) = parts.next().map(str::trim) else {
-            continue;
-        };
-        let clean_name = file_part.trim_start_matches(['*', '.', '/']);
-        if clean_name == asset_name
-            || Path::new(clean_name).file_name().and_then(|n| n.to_str()) == Some(asset_name)
-        {
-            expected_hex = Some(hash.to_ascii_lowercase());
-            break;
-        }
-    }
-
-    let Some(expected) = expected_hex else {
-        bail!("Checksum entry for '{asset_name}' not found in SHA256SUMS.txt");
-    };
-
-    let actual = crate::hex_encode(Sha256::digest(asset_bytes));
-    if !actual.eq_ignore_ascii_case(&expected) {
-        bail!("SHA-256 verification failed ({asset_name}): expected {expected}, actual {actual}");
-    }
-    Ok(())
-}
-
-struct TempExtractDir(PathBuf);
-
-impl TempExtractDir {
-    fn create() -> std::io::Result<Self> {
-        use rand::RngCore;
-        let base = std::env::temp_dir();
-        let pid = std::process::id();
-        for _ in 0..32 {
-            let mut nonce = [0u8; 8];
-            rand::rngs::OsRng.fill_bytes(&mut nonce);
-            let dir = base.join(format!(
-                "bitefoundry-obsidian-update-{pid}-{}",
-                crate::hex_encode(nonce)
-            ));
-            let create_res = {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::DirBuilderExt;
-                    std::fs::DirBuilder::new().mode(0o700).create(&dir)
-                }
-                #[cfg(not(unix))]
-                {
-                    std::fs::create_dir(&dir)
-                }
-            };
-            match create_res {
-                Ok(()) => return Ok(Self(dir)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "failed to allocate unique temporary extraction directory",
-        ))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempExtractDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn extract_binary_from_asset(asset_name: &str, asset_bytes: &[u8]) -> Result<Vec<u8>> {
-    let lower = asset_name.to_ascii_lowercase();
-    if !lower.ends_with(".tar.gz") && !lower.ends_with(".tgz") && !lower.ends_with(".zip") {
-        return Ok(asset_bytes.to_vec());
-    }
-
-    let tmp = TempExtractDir::create()
-        .context("Failed to create temporary directory for update extraction")?;
-    let archive_path = tmp.path().join(asset_name);
-    std::fs::write(&archive_path, asset_bytes).with_context(|| {
-        format!(
-            "Failed to save temporary archive: {}",
-            archive_path.display()
-        )
-    })?;
-
-    let extract_dir = tmp.path().join("extracted");
-    std::fs::create_dir_all(&extract_dir)?;
-
-    let mut tar_cmd = std::process::Command::new("tar");
-    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        tar_cmd.arg("-xzf");
-    } else {
-        tar_cmd.arg("-xf");
-    }
-    tar_cmd.arg(&archive_path).arg("-C").arg(&extract_dir);
-    #[cfg(unix)]
-    {
-        tar_cmd.arg("--no-same-owner").arg("--no-same-permissions");
-    }
-    let status = tar_cmd.status().context("Failed to run `tar`")?;
-
-    if !status.success() {
-        bail!("Failed to extract archive ({asset_name}): exit code {status}");
-    }
-
-    let target_bin = if cfg!(windows) {
-        "bitefoundry-obsidian.exe"
-    } else {
-        "bitefoundry-obsidian"
-    };
-    let found = find_file_recursive(&extract_dir, target_bin)?.ok_or_else(|| {
-        anyhow::anyhow!("Executable '{target_bin}' not found in extracted archive ({asset_name})")
-    })?;
-    std::fs::read(&found)
-        .with_context(|| format!("Failed to read extracted binary: {}", found.display()))
-}
-
-fn find_file_recursive(dir: &Path, target_name: &str) -> Result<Option<PathBuf>> {
-    for entry in std::fs::read_dir(dir)
-        .with_context(|| format!("Failed to read extracted directory: {}", dir.display()))?
-    {
-        let entry = entry?;
-        let path = entry.path();
-        let ft = entry.file_type()?;
-        if ft.is_symlink() {
-            bail!("Refusing symlink inside update archive: {}", path.display());
-        }
-        if ft.is_dir() {
-            if let Some(found) = find_file_recursive(&path, target_name)? {
-                return Ok(Some(found));
-            }
-        } else if ft.is_file()
-            && path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.eq_ignore_ascii_case(target_name))
-                .unwrap_or(false)
-        {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
-}
-
-pub(crate) fn replace_executable_at(target_exe: &Path, new_bytes: &[u8]) -> Result<()> {
-    let new_path = append_ext_suffix(target_exe, ".new");
-    let old_path = append_ext_suffix(target_exe, ".old");
-
-    if let Ok(meta) = new_path.symlink_metadata() {
-        if meta.file_type().is_symlink() {
-            bail!(
-                "Refusing to write update binary through symlink: {}",
-                new_path.display()
-            );
-        }
-        std::fs::remove_file(&new_path).with_context(|| {
-            format!(
-                "Failed to remove stale temporary binary: {}",
-                new_path.display()
-            )
-        })?;
-    }
-
-    std::fs::write(&new_path, new_bytes).with_context(|| {
-        format!(
-            "Failed to write temporary new binary: {}",
-            new_path.display()
-        )
-    })?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&new_path, perms).with_context(|| {
-            format!(
-                "Failed to set executable permissions: {}",
-                new_path.display()
-            )
-        })?;
-    }
-
-    if old_path.symlink_metadata().is_ok() {
-        let _ = std::fs::remove_file(&old_path);
-    }
-
-    let had_existing = target_exe.symlink_metadata().is_ok();
-    if had_existing {
-        if let Err(err) = std::fs::rename(target_exe, &old_path) {
-            let _ = std::fs::remove_file(&new_path);
-            return Err(err).with_context(|| {
-                format!(
-                    "Failed to move existing executable to backup: {} -> {}",
-                    target_exe.display(),
-                    old_path.display()
-                )
-            });
-        }
-    }
-
-    if let Err(err) = std::fs::rename(&new_path, target_exe) {
-        if had_existing && old_path.symlink_metadata().is_ok() {
-            let _ = std::fs::rename(&old_path, target_exe);
-        }
-        let _ = std::fs::remove_file(&new_path);
-        return Err(err).with_context(|| {
-            format!(
-                "Failed to replace with new executable: {} -> {}",
-                new_path.display(),
-                target_exe.display()
-            )
-        });
-    }
-
-    // On Unix, unlinking the old binary immediately is safe because running
-    // processes keep their open inode valid, keeping the install dir clean.
-    #[cfg(unix)]
-    if had_existing {
-        let _ = std::fs::remove_file(&old_path);
-    }
-
-    Ok(())
-}
-
-fn append_ext_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut os: OsString = path.as_os_str().to_os_string();
-    os.push(suffix);
-    PathBuf::from(os)
+    rt::check_or_apply_update_at(
+        &updater_config(),
+        None,
+        api_base_url,
+        repo,
+        check_only,
+        force,
+        binary_path,
+        token,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -697,36 +83,14 @@ mod tests {
         routing::get,
         Json, Router,
     };
+    use bitefoundry_runtime::updater::{append_ext_suffix, select_platform_asset_for, GitHubAsset};
+    use sha2::{Digest, Sha256};
     use std::sync::Arc;
     use tokio::net::TcpListener;
 
     #[test]
-    fn test_semver_parsing_and_comparison() {
-        assert_eq!(parse_semver("0.2.0").unwrap(), (0, 2, 0));
-        assert_eq!(parse_semver("v1.10.3").unwrap(), (1, 10, 3));
-        assert_eq!(parse_semver("V2.0.1-rc1+build4").unwrap(), (2, 0, 1));
-        assert!(parse_semver("v0.3.0").unwrap() > parse_semver("0.2.9").unwrap());
-        assert!(parse_semver("0.2.0").unwrap() == parse_semver("v0.2.0").unwrap());
-        assert!(parse_semver("bad").is_err());
-    }
-
-    #[test]
-    fn test_sha256_verification_success_and_mismatch() {
-        let payload = b"obsidian-binary-content-v0.2.0";
-        let digest = crate::hex_encode(Sha256::digest(payload));
-        let sums = format!("{digest}  bitefoundry-obsidian.exe\n0000000000000000000000000000000000000000000000000000000000000000  other.tar.gz\n");
-        verify_sha256_sums(&sums, "bitefoundry-obsidian.exe", payload).unwrap();
-
-        let err =
-            verify_sha256_sums(&sums, "bitefoundry-obsidian.exe", b"tampered-bytes").unwrap_err();
-        assert!(err.to_string().contains("SHA-256 verification failed"));
-
-        let missing = verify_sha256_sums(&sums, "missing.zip", payload).unwrap_err();
-        assert!(missing.to_string().contains("not found in SHA256SUMS.txt"));
-    }
-
-    #[test]
     fn test_platform_asset_selection() {
+        let cfg = updater_config();
         let assets = vec![
             GitHubAsset {
                 name: "obsidian.exe".into(),
@@ -766,19 +130,19 @@ mod tests {
             },
         ];
         assert_eq!(
-            select_platform_asset_for(&assets, "0.2.0", "windows", "x86_64")
+            select_platform_asset_for(&cfg, &assets, "0.2.0", "windows", "x86_64")
                 .unwrap()
                 .name,
             "bitefoundry-obsidian.exe"
         );
         assert_eq!(
-            select_platform_asset_for(&assets, "0.2.0", "macos", "aarch64")
+            select_platform_asset_for(&cfg, &assets, "0.2.0", "macos", "aarch64")
                 .unwrap()
                 .name,
             "bitefoundry-obsidian-0.2.0-aarch64-apple-darwin.tar.gz"
         );
         assert_eq!(
-            select_platform_asset_for(&assets, "0.2.0", "linux", "x86_64")
+            select_platform_asset_for(&cfg, &assets, "0.2.0", "linux", "x86_64")
                 .unwrap()
                 .name,
             "bitefoundry-obsidian-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
@@ -1003,36 +367,6 @@ mod tests {
         server.abort();
     }
 
-    #[test]
-    fn test_validate_github_repo_and_auth_host_check() {
-        assert_eq!(
-            validate_github_repo("BiteFoundry/obsidian").unwrap(),
-            "BiteFoundry/obsidian"
-        );
-        assert!(validate_github_repo("../evil/obsidian").is_err());
-        assert!(validate_github_repo("owner/repo/extra").is_err());
-        assert!(validate_github_repo("owner").is_err());
-        assert!(validate_github_repo("owner/..").is_err());
-        assert!(validate_github_repo("owner/bad repo").is_err());
-
-        assert!(should_attach_github_auth(
-            "https://api.github.com",
-            "https://api.github.com/repos/a/b/releases/assets/1"
-        ));
-        assert!(should_attach_github_auth(
-            "https://api.github.com",
-            "https://github.com/a/b/releases/download/v1/obsidian"
-        ));
-        assert!(!should_attach_github_auth(
-            "https://api.github.com",
-            "https://objects.githubusercontent.com/github-production-release-asset/1"
-        ));
-        assert!(!should_attach_github_auth(
-            "http://127.0.0.1:8080",
-            "http://127.0.0.1:9090/assets/binary"
-        ));
-    }
-
     #[tokio::test]
     async fn test_apply_update_rejects_missing_sha256sums() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1094,96 +428,5 @@ mod tests {
         assert_eq!(std::fs::read(&fake_exe).unwrap(), b"ORIGINAL-SAFE-BINARY");
 
         server.abort();
-    }
-
-    #[test]
-    fn test_resolve_target_executable_and_new_symlink_refusal() {
-        let tmp = tempfile::tempdir().unwrap();
-        let real_dir = tmp.path().join("real");
-        let bin_dir = tmp.path().join("bin");
-        std::fs::create_dir_all(&real_dir).unwrap();
-        std::fs::create_dir_all(&bin_dir).unwrap();
-
-        let real_exe = real_dir.join("bitefoundry-obsidian");
-        std::fs::write(&real_exe, b"REAL-BIN").unwrap();
-
-        // Missing path falls back to input unchanged.
-        let missing = tmp.path().join("does-not-exist");
-        assert_eq!(resolve_target_executable(&missing), missing);
-
-        // Regular file resolves to its canonical path (stripped of Windows verbatim prefix).
-        let canon_real = resolve_target_executable(&real_exe);
-        assert_eq!(
-            crate::config::normalize_path_key(&canon_real),
-            crate::config::normalize_path_key(&real_exe)
-        );
-
-        // Symlinked executable resolves to the underlying real binary, and `.new` symlink is refused.
-        let link_exe = bin_dir.join("bitefoundry-obsidian");
-        let symlink_created = {
-            #[cfg(unix)]
-            {
-                std::os::unix::fs::symlink(&real_exe, &link_exe).is_ok()
-            }
-            #[cfg(windows)]
-            {
-                match std::os::windows::fs::symlink_file(&real_exe, &link_exe) {
-                    Ok(()) => true,
-                    Err(e)
-                        if e.kind() == std::io::ErrorKind::PermissionDenied
-                            || e.raw_os_error() == Some(1314) =>
-                    {
-                        false
-                    }
-                    Err(e) => panic!("unexpected symlink_file error: {e}"),
-                }
-            }
-        };
-
-        if symlink_created {
-            let resolved = resolve_target_executable(&link_exe);
-            assert_eq!(
-                crate::config::normalize_path_key(&resolved),
-                crate::config::normalize_path_key(&real_exe)
-            );
-
-            // Replacing through the resolved path updates the real binary while keeping the symlink intact.
-            replace_executable_at(&resolved, b"UPDATED-REAL-BIN").unwrap();
-            assert_eq!(std::fs::read(&real_exe).unwrap(), b"UPDATED-REAL-BIN");
-            assert!(link_exe
-                .symlink_metadata()
-                .unwrap()
-                .file_type()
-                .is_symlink());
-
-            // Pre-existing `.new` symlink must still be refused.
-            let decoy = tmp.path().join("decoy");
-            std::fs::write(&decoy, b"DO-NOT-TOUCH").unwrap();
-            let new_path = append_ext_suffix(&resolved, ".new");
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(&decoy, &new_path).unwrap();
-            #[cfg(windows)]
-            std::os::windows::fs::symlink_file(&decoy, &new_path).unwrap();
-
-            let err = replace_executable_at(&resolved, b"EVIL-BIN").unwrap_err();
-            assert!(
-                err.to_string().contains("symlink"),
-                "expected symlink refusal, got: {err}"
-            );
-            assert_eq!(std::fs::read(&decoy).unwrap(), b"DO-NOT-TOUCH");
-        }
-    }
-
-    #[test]
-    fn test_temp_extract_dir_creates_and_cleans_up() {
-        let dir_path = {
-            let tmp = TempExtractDir::create().unwrap();
-            assert!(tmp.path().is_dir());
-            let probe = tmp.path().join("probe.bin");
-            std::fs::write(&probe, b"payload").unwrap();
-            assert!(probe.is_file());
-            tmp.path().to_path_buf()
-        };
-        assert!(!dir_path.exists());
     }
 }
