@@ -125,7 +125,7 @@ fn first_index_clears_fts_once_and_keeps_other_vault_searchable() {
     storage.sync_vault(&vault).unwrap();
     assert_eq!(deletes.get(), 1);
 
-    let fts_count = |vault_id: &str, query: &str| -> usize {
+    let fts_count = |vault_id: &str, query: &str| -> i64 {
         storage
             .conn
             .lock()
@@ -137,7 +137,7 @@ fn first_index_clears_fts_once_and_keeps_other_vault_searchable() {
             )
             .unwrap()
     };
-    let total: usize = storage
+    let total: i64 = storage
         .conn
         .lock()
         .unwrap()
@@ -799,7 +799,7 @@ fn obs12_single_edit_resolves_only_its_links() {
         updates.get(),
         NOTES * LINKS
     );
-    let unresolved: usize = storage
+    let unresolved: i64 = storage
         .conn
         .lock()
         .unwrap()
