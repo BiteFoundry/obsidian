@@ -239,7 +239,7 @@ jobs:
 
       - name: Ensure npm supports Trusted Publishing (>= 11.5.1)
         shell: bash
-        run: | # zizmor: ignore[ad-hoc-installation] - fallback only if Node 24 npm < 11.5.1
+        run: |
           set -euo pipefail
           npm_version=$(npm --version)
           echo "npm version: ${npm_version}"
@@ -247,8 +247,8 @@ jobs:
             const [maj, min, pat] = process.argv[1].split(".").map(Number);
             process.exit(maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1))) ? 0 : 1);
           ' "${npm_version}"; then
-            npm install -g npm@latest
-            echo "upgraded npm version: $(npm --version)"
+            echo "npm ${npm_version} is below 11.5.1 required for Trusted Publishing" >&2
+            exit 1
           fi
 
       - name: Publish platform packages
