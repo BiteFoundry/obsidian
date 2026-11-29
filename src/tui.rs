@@ -14,20 +14,24 @@ use std::{
 };
 
 use anyhow::Result;
-#[cfg(not(windows))]
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
-use crossterm::{
-    event::{
-        DisableMouseCapture, EnableMouseCapture, Event as CrosstermEvent, KeyboardEnhancementFlags,
-        MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-    },
-    execute, queue,
-    terminal::{
-        disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement, BeginSynchronizedUpdate,
-        EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
-    },
+use bitefoundry_tui_chrome::{
+    is_safe_terminal_area, restore_terminal_best_effort, SyncGuard,
+    TerminalGuard as ChromeTerminalGuard,
 };
-use ratatui::{backend::CrosstermBackend, layout::Rect, Terminal};
+use ratatui::{
+    backend::CrosstermBackend,
+    buffer::{Buffer, CellDiffOption},
+    crossterm::{
+        event::{
+            Event as CrosstermEvent, KeyboardEnhancementFlags, MouseEventKind,
+            PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        },
+        execute,
+        terminal::supports_keyboard_enhancement,
+    },
+    layout::Rect,
+    Terminal,
+};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -54,136 +58,14 @@ pub(crate) const VT_ENABLE_MOUSE: &str = bitefoundry_tui_mouse::VT_ENABLE_MOUSE_
 #[allow(dead_code)]
 pub(crate) const VT_DISABLE_MOUSE: &str = bitefoundry_tui_mouse::VT_DISABLE_MOUSE;
 
+#[allow(dead_code)]
 pub(crate) fn write_vt_mouse_enable(w: &mut impl io::Write) -> io::Result<()> {
     bitefoundry_tui_mouse::write_enable_mouse_any(w)
 }
 
+#[allow(dead_code)]
 pub(crate) fn write_vt_mouse_disable(w: &mut impl io::Write) -> io::Result<()> {
     bitefoundry_tui_mouse::write_disable_mouse(w)
-}
-
-#[cfg(windows)]
-mod win_console {
-    use std::ptr::null_mut;
-
-    const GENERIC_READ: u32 = 0x8000_0000;
-    const GENERIC_WRITE: u32 = 0x4000_0000;
-    const FILE_SHARE_READ: u32 = 0x0000_0001;
-    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
-    const OPEN_EXISTING: u32 = 3;
-    const INVALID_HANDLE_VALUE: isize = -1;
-    const STD_INPUT_HANDLE: u32 = 0xFFFF_FFF6;
-
-    const ENABLE_WINDOW_INPUT: u32 = 0x0008;
-    const ENABLE_MOUSE_INPUT: u32 = 0x0010;
-    const ENABLE_QUICK_EDIT_MODE: u32 = 0x0040;
-    pub const ENABLE_EXTENDED_FLAGS: u32 = 0x0080;
-
-    /// Raw-mode + ConPTY mouse capture console input mode (`0x0098`):
-    /// enables `ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS`,
-    /// explicitly clearing `ENABLE_QUICK_EDIT_MODE`, `ENABLE_VIRTUAL_TERMINAL_INPUT`,
-    /// `ENABLE_LINE_INPUT`, `ENABLE_ECHO_INPUT`, and `ENABLE_PROCESSED_INPUT`.
-    pub const TUI_MOUSE_CAPTURE_MODE: u32 =
-        ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS;
-
-    /// Raw-mode console input mode with mouse capture OFF (`Alt+M`, `0x00C8`):
-    /// re-enables `ENABLE_QUICK_EDIT_MODE` for native terminal drag selection while clearing
-    /// `ENABLE_MOUSE_INPUT` and preserving raw keyboard input (`ENABLE_WINDOW_INPUT`).
-    pub const TUI_MOUSE_DISABLED_MODE: u32 =
-        ENABLE_WINDOW_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_EXTENDED_FLAGS;
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn CreateFileW(
-            lp_file_name: *const u16,
-            dw_desired_access: u32,
-            dw_share_mode: u32,
-            lp_security_attributes: *mut std::ffi::c_void,
-            dw_creation_disposition: u32,
-            dw_flags_and_attributes: u32,
-            h_template_file: isize,
-        ) -> isize;
-        fn CloseHandle(h_object: isize) -> i32;
-        fn GetStdHandle(n_std_handle: u32) -> isize;
-        fn GetConsoleMode(h_console_handle: isize, lp_mode: *mut u32) -> i32;
-        fn SetConsoleMode(h_console_handle: isize, dw_mode: u32) -> i32;
-    }
-
-    fn with_conin_handle<T>(f: impl FnOnce(isize) -> Option<T>) -> Option<T> {
-        const CONIN_WIDE: [u16; 7] = [
-            b'C' as u16,
-            b'O' as u16,
-            b'N' as u16,
-            b'I' as u16,
-            b'N' as u16,
-            b'$' as u16,
-            0,
-        ];
-        let conin = unsafe {
-            CreateFileW(
-                CONIN_WIDE.as_ptr(),
-                GENERIC_READ | GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                null_mut(),
-                OPEN_EXISTING,
-                0,
-                0,
-            )
-        };
-        if conin != 0 && conin != INVALID_HANDLE_VALUE {
-            let res = f(conin);
-            unsafe {
-                CloseHandle(conin);
-            }
-            return res;
-        }
-        let std_in = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-        if std_in != 0 && std_in != INVALID_HANDLE_VALUE {
-            f(std_in)
-        } else {
-            None
-        }
-    }
-
-    pub fn snapshot_console_mode() -> Option<u32> {
-        with_conin_handle(|h| {
-            let mut mode = 0u32;
-            if unsafe { GetConsoleMode(h, &mut mode) } != 0 {
-                Some(mode)
-            } else {
-                None
-            }
-        })
-    }
-
-    pub fn enforce_windows_mouse_capture() {
-        let _ = with_conin_handle(|h| {
-            unsafe {
-                SetConsoleMode(h, TUI_MOUSE_CAPTURE_MODE);
-            }
-            Some(())
-        });
-    }
-
-    pub fn enable_windows_quick_edit() {
-        let _ = with_conin_handle(|h| {
-            unsafe {
-                SetConsoleMode(h, TUI_MOUSE_DISABLED_MODE);
-            }
-            Some(())
-        });
-    }
-
-    pub fn restore_console_mode(orig_mode: Option<u32>) {
-        if let Some(mode) = orig_mode {
-            let _ = with_conin_handle(|h| {
-                unsafe {
-                    SetConsoleMode(h, mode | ENABLE_EXTENDED_FLAGS);
-                }
-                Some(())
-            });
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,43 +190,24 @@ fn parse_pixel_key(key: &str) -> (&str, Option<(u16, u16, u16, u16)>) {
 type TuiTerminal = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
 
 struct TerminalGuard {
+    inner: Option<ChromeTerminalGuard>,
     keyboard_enhanced: bool,
     kitty_used: bool,
     mouse_capture_enabled: bool,
     pixel_tracker: PixelLayerTracker,
-    #[cfg(windows)]
-    orig_conin_mode: Option<u32>,
 }
 
 impl TerminalGuard {
     fn enter(
         image_protocol: ImageProtocolPreference,
     ) -> Result<(Self, TuiTerminal, TerminalGraphicsCaps)> {
-        #[cfg(windows)]
-        let orig_conin_mode = win_console::snapshot_console_mode();
-
-        enable_raw_mode()?;
-        // Probe graphics & cell pixel dimensions while raw mode is active, BEFORE entering
-        // alternate screen / mouse capture so Windows VT probe never clobbers ConPTY mouse mode.
+        let inner = ChromeTerminalGuard::enter(false, cfg!(not(windows)))?;
+        // Probe graphics & cell pixel dimensions while raw mode is active, BEFORE enabling
+        // mouse capture so Windows VT probing never clobbers ConPTY mouse mode.
         let graphics_caps = img_preview::probe_terminal_graphics_caps(image_protocol);
+        inner.set_mouse_capture(true)?;
 
         let mut stdout = io::stdout();
-        #[cfg(not(windows))]
-        {
-            execute!(
-                stdout,
-                EnterAlternateScreen,
-                EnableMouseCapture,
-                EnableBracketedPaste
-            )?;
-            write_vt_mouse_enable(&mut stdout)?;
-        }
-        #[cfg(windows)]
-        {
-            execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
-            write_vt_mouse_enable(&mut stdout)?;
-        }
-
         let keyboard_enhanced = if supports_keyboard_enhancement().unwrap_or(false) {
             execute!(
                 stdout,
@@ -358,12 +221,6 @@ impl TerminalGuard {
             false
         };
 
-        #[cfg(windows)]
-        {
-            win_console::enforce_windows_mouse_capture();
-            let _ = write_vt_mouse_enable(&mut stdout);
-        }
-
         let backend = CrosstermBackend::new(BufWriter::with_capacity(64 * 1024, stdout));
         let mut terminal = Terminal::new(backend)?;
         terminal.hide_cursor()?;
@@ -371,12 +228,11 @@ impl TerminalGuard {
 
         Ok((
             Self {
+                inner: Some(inner),
                 keyboard_enhanced,
                 kitty_used: false,
                 mouse_capture_enabled: true,
                 pixel_tracker: PixelLayerTracker::default(),
-                #[cfg(windows)]
-                orig_conin_mode,
             },
             terminal,
             graphics_caps,
@@ -385,41 +241,15 @@ impl TerminalGuard {
 
     fn set_mouse_capture(&mut self, enabled: bool) {
         self.mouse_capture_enabled = enabled;
-        let mut stdout = io::stdout();
-        if enabled {
-            let _ = execute!(stdout, EnableMouseCapture);
-            #[cfg(windows)]
-            win_console::enforce_windows_mouse_capture();
-            let _ = write_vt_mouse_enable(&mut stdout);
-        } else {
-            let _ = write_vt_mouse_disable(&mut stdout);
-            let _ = execute!(stdout, DisableMouseCapture);
-            #[cfg(windows)]
-            win_console::enable_windows_quick_edit();
+        if let Some(ref inner) = self.inner {
+            let _ = inner.set_mouse_capture(enabled);
         }
     }
 
     fn resume_after_editor(&mut self) -> Result<Terminal<CrosstermBackend<BufWriter<Stdout>>>> {
         self.pixel_tracker.clear();
-        enable_raw_mode()?;
+        let inner = ChromeTerminalGuard::enter(self.mouse_capture_enabled, cfg!(not(windows)))?;
         let mut stdout = io::stdout();
-        #[cfg(not(windows))]
-        {
-            execute!(stdout, EnterAlternateScreen, EnableBracketedPaste)?;
-            if self.mouse_capture_enabled {
-                execute!(stdout, EnableMouseCapture)?;
-                write_vt_mouse_enable(&mut stdout)?;
-            }
-        }
-        #[cfg(windows)]
-        {
-            execute!(stdout, EnterAlternateScreen)?;
-            if self.mouse_capture_enabled {
-                execute!(stdout, EnableMouseCapture)?;
-                write_vt_mouse_enable(&mut stdout)?;
-            }
-        }
-
         if self.keyboard_enhanced {
             let _ = execute!(
                 stdout,
@@ -429,16 +259,7 @@ impl TerminalGuard {
                 )
             );
         }
-
-        #[cfg(windows)]
-        {
-            if self.mouse_capture_enabled {
-                win_console::enforce_windows_mouse_capture();
-                let _ = write_vt_mouse_enable(&mut stdout);
-            } else {
-                win_console::enable_windows_quick_edit();
-            }
-        }
+        self.inner = Some(inner);
 
         let backend = CrosstermBackend::new(BufWriter::with_capacity(64 * 1024, stdout));
         let mut terminal = Terminal::new(backend)?;
@@ -447,7 +268,7 @@ impl TerminalGuard {
         Ok(terminal)
     }
 
-    fn restore(&self) {
+    fn restore(&mut self) {
         let mut stdout = io::stdout();
         if self.kitty_used || KITTY_USED_GLOBAL.load(Ordering::Relaxed) {
             let _ = stdout.write_all(img_preview::kitty_delete_preview_sequence().as_bytes());
@@ -457,31 +278,21 @@ impl TerminalGuard {
         if self.keyboard_enhanced {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
-        let _ = write_vt_mouse_disable(&mut stdout);
-        #[cfg(not(windows))]
-        let _ = execute!(
-            stdout,
-            DisableBracketedPaste,
-            DisableMouseCapture,
-            LeaveAlternateScreen
-        );
-        #[cfg(windows)]
-        let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
-        let _ = disable_raw_mode();
-        #[cfg(windows)]
-        win_console::restore_console_mode(self.orig_conin_mode);
+        if self.inner.take().is_none() {
+            restore_terminal_best_effort();
+        }
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        self.restore();
+        if self.inner.is_some() {
+            self.restore();
+        }
     }
 }
 
-fn install_panic_hook(keyboard_enhanced: bool, orig_conin_mode: Option<u32>) {
-    #[cfg(not(windows))]
-    let _ = orig_conin_mode;
+fn install_panic_hook(keyboard_enhanced: bool) {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let mut stdout = io::stdout();
@@ -493,19 +304,7 @@ fn install_panic_hook(keyboard_enhanced: bool, orig_conin_mode: Option<u32>) {
         if keyboard_enhanced {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
-        let _ = write_vt_mouse_disable(&mut stdout);
-        #[cfg(not(windows))]
-        let _ = execute!(
-            stdout,
-            DisableBracketedPaste,
-            DisableMouseCapture,
-            LeaveAlternateScreen
-        );
-        #[cfg(windows)]
-        let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
-        let _ = disable_raw_mode();
-        #[cfg(windows)]
-        win_console::restore_console_mode(orig_conin_mode);
+        restore_terminal_best_effort();
         prev(info);
     }));
 }
@@ -567,8 +366,8 @@ impl TerminalEventReader {
             .name("tui-event-reader".to_string())
             .spawn(move || {
                 while !stop.load(Ordering::Acquire) {
-                    match crossterm::event::poll(EVENT_READER_POLL) {
-                        Ok(true) => match crossterm::event::read() {
+                    match ratatui::crossterm::event::poll(EVENT_READER_POLL) {
+                        Ok(true) => match ratatui::crossterm::event::read() {
                             Ok(ev) => {
                                 if tx.send(ReaderMsg::Event(ev)).is_err() {
                                     break;
@@ -619,6 +418,23 @@ impl Drop for TerminalEventReader {
     }
 }
 
+/// Forces Ratatui 0.30's buffer diff engine to re-emit every cell overlapping previously erased
+/// pixel-graphics rectangles without calling `terminal.clear()` or rendering a second pass.
+fn mark_rects_always_update(buf: &mut Buffer, rects: &[Rect]) {
+    let buf_area = buf.area;
+    for &rect in rects {
+        let clipped = rect.intersection(buf_area);
+        if clipped.is_empty() {
+            continue;
+        }
+        for y in clipped.top()..clipped.bottom() {
+            for x in clipped.left()..clipped.right() {
+                buf[(x, y)].set_diff_option(CellDiffOption::AlwaysUpdate);
+            }
+        }
+    }
+}
+
 fn draw_frame(
     terminal: &mut Terminal<CrosstermBackend<BufWriter<Stdout>>>,
     app: &mut AppState,
@@ -626,129 +442,87 @@ fn draw_frame(
     guard: &mut TerminalGuard,
 ) -> Result<()> {
     let size = terminal.size()?;
+    if !is_safe_terminal_area(Rect::new(0, 0, size.width, size.height)) {
+        return Ok(());
+    }
     ui.term_width = size.width;
     ui.term_height = size.height;
 
     // Ensure HD modal image is rendered before draw (and auto-route HTML attachments to HtmlPreview)
     app.prepare_active_overlay(ui, size.width, size.height);
 
-    let _ = queue!(terminal.backend_mut(), BeginSynchronizedUpdate);
+    let sync_guard = SyncGuard::begin()?;
 
-    let draw_res: Result<()> = (|| {
-        terminal.draw(|f| {
-            let _ = ui::draw(f, app, ui);
-        })?;
+    terminal.autoresize()?;
+    {
+        let mut frame = terminal.get_frame();
+        let _ = ui::draw(&mut frame, app, ui);
+    }
 
-        enum DeferredPixelSource {
-            Direct(String),
-            CacheFull {
-                base_key: String,
-            },
-            CacheCrop {
-                base_key: String,
-                sx: u16,
-                sy: u16,
-                vw: u16,
-                vh: u16,
-            },
+    enum DeferredPixelSource {
+        Direct(String),
+        CacheFull {
+            base_key: String,
+        },
+        CacheCrop {
+            base_key: String,
+            sx: u16,
+            sy: u16,
+            vw: u16,
+            vh: u16,
+        },
+    }
+
+    let mut desired: Vec<ActivePixelGraphic> = Vec::new();
+    let mut deferred_sources: Vec<DeferredPixelSource> = Vec::new();
+
+    for pending in std::mem::take(&mut ui.pending_pixel_graphics) {
+        if !pixel_graphics_allowed_for_overlays(ui.overlay.as_ref(), &pending.cache_key) {
+            continue;
+        }
+        // Never allow pixel graphics to touch the bottom-most status row (`term_height - 1`).
+        let safe_max_h = ui
+            .term_height
+            .saturating_sub(1)
+            .saturating_sub(pending.rect.y);
+        let safe_max_w = ui.term_width.saturating_sub(pending.rect.x);
+        let fit_w = pending.rect.width.min(safe_max_w);
+        let fit_h = pending.rect.height.min(safe_max_h);
+
+        if fit_w == 0 || fit_h == 0 {
+            continue;
         }
 
-        let mut desired: Vec<ActivePixelGraphic> = Vec::new();
-        let mut deferred_sources: Vec<DeferredPixelSource> = Vec::new();
-
-        for pending in std::mem::take(&mut ui.pending_pixel_graphics) {
-            if !pixel_graphics_allowed_for_overlays(ui.overlay.as_ref(), &pending.cache_key) {
+        if let Some(direct_payload) = pending.payload {
+            if direct_payload.is_empty() {
                 continue;
             }
-            // Never allow pixel graphics to touch the bottom-most status row (`term_height - 1`).
-            let safe_max_h = ui
-                .term_height
-                .saturating_sub(1)
-                .saturating_sub(pending.rect.y);
-            let safe_max_w = ui.term_width.saturating_sub(pending.rect.x);
-            let fit_w = pending.rect.width.min(safe_max_w);
-            let fit_h = pending.rect.height.min(safe_max_h);
+            let graphic = ActivePixelGraphic {
+                cache_key: pending.cache_key,
+                rect: Rect::new(pending.rect.x, pending.rect.y, fit_w, fit_h),
+                protocol: pending.protocol,
+                cols: fit_w,
+                rows: fit_h,
+                payload_len: direct_payload.len(),
+            };
+            desired.push(graphic);
+            deferred_sources.push(DeferredPixelSource::Direct(direct_payload));
+            continue;
+        }
 
-            if fit_w == 0 || fit_h == 0 {
-                continue;
-            }
+        if fit_w < 4 || fit_h < 2 {
+            continue;
+        }
 
-            if let Some(direct_payload) = pending.payload {
-                if direct_payload.is_empty() {
-                    continue;
-                }
-                let graphic = ActivePixelGraphic {
-                    cache_key: pending.cache_key,
-                    rect: Rect::new(pending.rect.x, pending.rect.y, fit_w, fit_h),
-                    protocol: pending.protocol,
-                    cols: fit_w,
-                    rows: fit_h,
-                    payload_len: direct_payload.len(),
-                };
-                desired.push(graphic);
-                deferred_sources.push(DeferredPixelSource::Direct(direct_payload));
-                continue;
-            }
-
-            if fit_w < 4 || fit_h < 2 {
-                continue;
-            }
-
-            let (base_key, crop) = parse_pixel_key(&pending.cache_key);
-            if let Some(rendered) = app.preview_cache.get(base_key) {
-                // Plan transition using O(1) cell dimensions BEFORE any expensive PNG/Sixel
-                // viewport crop encoding; payloads are only built when `plan.emit_desired` is true.
-                let planned: Option<(u16, u16, usize, DeferredPixelSource)> =
-                    if let Some((sx, sy, vw, vh)) = crop {
-                        let eff_vw = vw.min(safe_max_w);
-                        let eff_vh = vh.min(safe_max_h);
-                        if sx == 0 && sy == 0 && rendered.cols <= eff_vw && rendered.rows <= eff_vh
-                        {
-                            rendered.pixel_payload.as_deref().map(|p| {
-                                (
-                                    rendered.cols,
-                                    rendered.rows,
-                                    p.len(),
-                                    DeferredPixelSource::CacheFull {
-                                        base_key: base_key.to_string(),
-                                    },
-                                )
-                            })
-                        } else {
-                            rendered
-                                .viewport_pixel_dims(sx, sy, eff_vw, eff_vh)
-                                .map(|(dw, dh)| {
-                                    (
-                                        dw,
-                                        dh,
-                                        0,
-                                        DeferredPixelSource::CacheCrop {
-                                            base_key: base_key.to_string(),
-                                            sx,
-                                            sy,
-                                            vw: eff_vw,
-                                            vh: eff_vh,
-                                        },
-                                    )
-                                })
-                                .or_else(|| {
-                                    if rendered.cols <= eff_vw && rendered.rows <= eff_vh {
-                                        rendered.pixel_payload.as_deref().map(|p| {
-                                            (
-                                                rendered.cols,
-                                                rendered.rows,
-                                                p.len(),
-                                                DeferredPixelSource::CacheFull {
-                                                    base_key: base_key.to_string(),
-                                                },
-                                            )
-                                        })
-                                    } else {
-                                        None
-                                    }
-                                })
-                        }
-                    } else if rendered.cols <= fit_w && rendered.rows <= fit_h {
+        let (base_key, crop) = parse_pixel_key(&pending.cache_key);
+        if let Some(rendered) = app.preview_cache.get(base_key) {
+            // Plan transition using O(1) cell dimensions BEFORE any expensive PNG/Sixel
+            // viewport crop encoding; payloads are only built when `plan.emit_desired` is true.
+            let planned: Option<(u16, u16, usize, DeferredPixelSource)> =
+                if let Some((sx, sy, vw, vh)) = crop {
+                    let eff_vw = vw.min(safe_max_w);
+                    let eff_vh = vh.min(safe_max_h);
+                    if sx == 0 && sy == 0 && rendered.cols <= eff_vw && rendered.rows <= eff_vh {
                         rendered.pixel_payload.as_deref().map(|p| {
                             (
                                 rendered.cols,
@@ -761,7 +535,7 @@ fn draw_frame(
                         })
                     } else {
                         rendered
-                            .viewport_pixel_dims(0, 0, fit_w, fit_h)
+                            .viewport_pixel_dims(sx, sy, eff_vw, eff_vh)
                             .map(|(dw, dh)| {
                                 (
                                     dw,
@@ -769,113 +543,155 @@ fn draw_frame(
                                     0,
                                     DeferredPixelSource::CacheCrop {
                                         base_key: base_key.to_string(),
-                                        sx: 0,
-                                        sy: 0,
-                                        vw: fit_w,
-                                        vh: fit_h,
+                                        sx,
+                                        sy,
+                                        vw: eff_vw,
+                                        vh: eff_vh,
                                     },
                                 )
                             })
-                    };
-
-                if let Some((draw_cols, draw_rows, payload_len, source)) = planned {
-                    let graphic = ActivePixelGraphic {
-                        cache_key: pending.cache_key,
-                        rect: Rect::new(pending.rect.x, pending.rect.y, draw_cols, draw_rows),
-                        protocol: pending.protocol,
-                        cols: draw_cols,
-                        rows: draw_rows,
-                        payload_len,
-                    };
-                    desired.push(graphic);
-                    deferred_sources.push(source);
-                }
-            }
-        }
-
-        let term_size = (ui.term_width, ui.term_height);
-        let plan = guard
-            .pixel_tracker
-            .plan_transition(&desired, term_size, guard.kitty_used);
-
-        if plan.erase_and_redraw {
-            if plan.delete_kitty {
-                let _ = terminal
-                    .backend_mut()
-                    .write_all(img_preview::kitty_delete_preview_sequence().as_bytes());
-                let _ = terminal
-                    .backend_mut()
-                    .write_all(img_preview::kitty_delete_all_sequence().as_bytes());
-            }
-            for rect in &plan.erase_rects {
-                let erase = img_preview::erase_pixel_rect_sequence(
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                    ui.term_width,
-                    ui.term_height,
-                );
-                if !erase.is_empty() {
-                    let _ = terminal.backend_mut().write_all(erase.as_bytes());
-                }
-            }
-            let _ = terminal.backend_mut().flush();
-            terminal.clear()?;
-            terminal.draw(|f| {
-                let _ = ui::draw(f, app, ui);
-            })?;
-            ui.pending_pixel_graphics.clear();
-        }
-
-        if plan.emit_desired {
-            for (graphic, source) in desired.iter().zip(deferred_sources) {
-                let payload: Option<Cow<'_, str>> = match source {
-                    DeferredPixelSource::Direct(p) => Some(Cow::Owned(p)),
-                    DeferredPixelSource::CacheFull { base_key } => app
-                        .preview_cache
-                        .get(&base_key)
-                        .and_then(|r| r.pixel_payload.as_deref())
-                        .map(Cow::Borrowed),
-                    DeferredPixelSource::CacheCrop {
-                        base_key,
-                        sx,
-                        sy,
-                        vw,
-                        vh,
-                    } => app
-                        .preview_cache
-                        .get(&base_key)
-                        .and_then(|r| r.viewport_pixel_payload(sx, sy, vw, vh))
-                        .map(|(p, _, _)| Cow::Owned(p)),
-                };
-                if let Some(payload) = payload {
-                    let move_seq = format!("\x1b[{};{}H", graphic.rect.y + 1, graphic.rect.x + 1);
-                    let _ = terminal.backend_mut().write_all(move_seq.as_bytes());
-                    let _ = terminal.backend_mut().write_all(payload.as_bytes());
-                    if graphic.protocol == TerminalImageProtocol::Kitty {
-                        guard.kitty_used = true;
-                        KITTY_USED_GLOBAL.store(true, Ordering::Relaxed);
+                            .or_else(|| {
+                                if rendered.cols <= eff_vw && rendered.rows <= eff_vh {
+                                    rendered.pixel_payload.as_deref().map(|p| {
+                                        (
+                                            rendered.cols,
+                                            rendered.rows,
+                                            p.len(),
+                                            DeferredPixelSource::CacheFull {
+                                                base_key: base_key.to_string(),
+                                            },
+                                        )
+                                    })
+                                } else {
+                                    None
+                                }
+                            })
                     }
+                } else if rendered.cols <= fit_w && rendered.rows <= fit_h {
+                    rendered.pixel_payload.as_deref().map(|p| {
+                        (
+                            rendered.cols,
+                            rendered.rows,
+                            p.len(),
+                            DeferredPixelSource::CacheFull {
+                                base_key: base_key.to_string(),
+                            },
+                        )
+                    })
+                } else {
+                    rendered
+                        .viewport_pixel_dims(0, 0, fit_w, fit_h)
+                        .map(|(dw, dh)| {
+                            (
+                                dw,
+                                dh,
+                                0,
+                                DeferredPixelSource::CacheCrop {
+                                    base_key: base_key.to_string(),
+                                    sx: 0,
+                                    sy: 0,
+                                    vw: fit_w,
+                                    vh: fit_h,
+                                },
+                            )
+                        })
+                };
+
+            if let Some((draw_cols, draw_rows, payload_len, source)) = planned {
+                let graphic = ActivePixelGraphic {
+                    cache_key: pending.cache_key,
+                    rect: Rect::new(pending.rect.x, pending.rect.y, draw_cols, draw_rows),
+                    protocol: pending.protocol,
+                    cols: draw_cols,
+                    rows: draw_rows,
+                    payload_len,
+                };
+                desired.push(graphic);
+                deferred_sources.push(source);
+            }
+        }
+    }
+
+    let term_size = (ui.term_width, ui.term_height);
+    let plan = guard
+        .pixel_tracker
+        .plan_transition(&desired, term_size, guard.kitty_used);
+
+    if plan.erase_and_redraw {
+        if plan.delete_kitty {
+            let _ = terminal
+                .backend_mut()
+                .write_all(img_preview::kitty_delete_preview_sequence().as_bytes());
+            let _ = terminal
+                .backend_mut()
+                .write_all(img_preview::kitty_delete_all_sequence().as_bytes());
+        }
+        for rect in &plan.erase_rects {
+            let erase = img_preview::erase_pixel_rect_sequence(
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                ui.term_width,
+                ui.term_height,
+            );
+            if !erase.is_empty() {
+                let _ = terminal.backend_mut().write_all(erase.as_bytes());
+            }
+        }
+        let _ = terminal.backend_mut().flush();
+        mark_rects_always_update(terminal.current_buffer_mut(), &plan.erase_rects);
+    }
+
+    terminal.apply_buffer_with_cursor(None)?;
+
+    if plan.emit_desired {
+        for (graphic, source) in desired.iter().zip(deferred_sources) {
+            let payload: Option<Cow<'_, str>> = match source {
+                DeferredPixelSource::Direct(p) => Some(Cow::Owned(p)),
+                DeferredPixelSource::CacheFull { base_key } => app
+                    .preview_cache
+                    .get(&base_key)
+                    .and_then(|r| r.pixel_payload.as_deref())
+                    .map(Cow::Borrowed),
+                DeferredPixelSource::CacheCrop {
+                    base_key,
+                    sx,
+                    sy,
+                    vw,
+                    vh,
+                } => app
+                    .preview_cache
+                    .get(&base_key)
+                    .and_then(|r| r.viewport_pixel_payload(sx, sy, vw, vh))
+                    .map(|(p, _, _)| Cow::Owned(p)),
+            };
+            if let Some(payload) = payload {
+                let move_seq = format!("\x1b[{};{}H", graphic.rect.y + 1, graphic.rect.x + 1);
+                let _ = terminal.backend_mut().write_all(move_seq.as_bytes());
+                let _ = terminal.backend_mut().write_all(payload.as_bytes());
+                if graphic.protocol == TerminalImageProtocol::Kitty {
+                    guard.kitty_used = true;
+                    KITTY_USED_GLOBAL.store(true, Ordering::Relaxed);
                 }
             }
-            let _ = terminal.backend_mut().flush();
-        } else if plan.delete_kitty {
-            guard.kitty_used = false;
         }
+        let _ = terminal.backend_mut().flush();
+    } else if plan.delete_kitty {
+        guard.kitty_used = false;
+    }
 
-        guard.pixel_tracker.commit(desired, term_size);
-        if let Some((cx, cy)) = ui.cursor_pos {
-            let _ = terminal.show_cursor();
-            let _ = terminal.set_cursor_position((cx, cy));
-        } else {
-            let _ = terminal.hide_cursor();
-        }
-        Ok(())
-    })();
+    guard.pixel_tracker.commit(desired, term_size);
+    if let Some((cx, cy)) = ui.cursor_pos {
+        let _ = terminal.show_cursor();
+        let _ = terminal.set_cursor_position((cx, cy));
+    } else {
+        let _ = terminal.hide_cursor();
+    }
+    let _ = terminal.backend_mut().flush();
 
-    let _ = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
-    draw_res
+    sync_guard.finish()?;
+    Ok(())
 }
 
 /// Handles a single crossterm event, returning `(break_coalesce, state_changed)`.
@@ -992,11 +808,7 @@ pub async fn run_tui_with_theme(
         sync::spawn_vault_watcher(vault.clone(), storage.clone(), cfg.watch_poll_ms, events_tx);
 
     let (mut guard, mut terminal, graphics_caps) = TerminalGuard::enter(cfg.image_protocol)?;
-    #[cfg(windows)]
-    let orig_conin_mode = guard.orig_conin_mode;
-    #[cfg(not(windows))]
-    let orig_conin_mode = None;
-    install_panic_hook(guard.keyboard_enhanced, orig_conin_mode);
+    install_panic_hook(guard.keyboard_enhanced);
 
     let mut app = AppState::new(cfg.clone(), vault, storage, sync_ctrl);
     app.graphics_caps = graphics_caps;
@@ -1174,13 +986,7 @@ pub async fn run_tui_with_theme(
             {
                 reader.pause();
                 img_preview::refresh_cell_pixel_size(&mut app.graphics_caps);
-                if ui.hover.capture_enabled {
-                    win_console::enforce_windows_mouse_capture();
-                    let mut stdout = io::stdout();
-                    let _ = write_vt_mouse_enable(&mut stdout);
-                } else {
-                    win_console::enable_windows_quick_edit();
-                }
+                guard.set_mouse_capture(ui.hover.capture_enabled);
                 reader.resume();
             }
             #[cfg(not(windows))]
@@ -1385,18 +1191,33 @@ mod tests {
         ));
     }
 
-    #[cfg(windows)]
     #[test]
-    fn test_windows_mouse_capture_mode_bits() {
-        // 0x0098 = ENABLE_WINDOW_INPUT (0x0008) | ENABLE_MOUSE_INPUT (0x0010) | ENABLE_EXTENDED_FLAGS (0x0080)
-        assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE, 0x0098);
-        assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE & 0x0040, 0); // QuickEdit cleared
-        assert_eq!(win_console::TUI_MOUSE_CAPTURE_MODE & 0x0200, 0); // VTInput cleared
+    fn test_mark_rects_always_update_forces_diff_only_in_erased_rects() {
+        let area = Rect::new(0, 0, 10, 4);
+        let prev = Buffer::empty(area);
+        let mut next = Buffer::empty(area);
 
-        // 0x00C8 = ENABLE_WINDOW_INPUT (0x0008) | ENABLE_QUICK_EDIT_MODE (0x0040) | ENABLE_EXTENDED_FLAGS (0x0080)
-        assert_eq!(win_console::TUI_MOUSE_DISABLED_MODE, 0x00C8);
-        assert_eq!(win_console::TUI_MOUSE_DISABLED_MODE & 0x0010, 0); // Mouse input cleared
-        assert_ne!(win_console::TUI_MOUSE_DISABLED_MODE & 0x0040, 0); // QuickEdit restored
+        // Clipping an out-of-bounds rect must never panic and only mark cells inside the overlap.
+        mark_rects_always_update(&mut next, &[Rect::new(2, 1, 3, 2), Rect::new(8, 3, 10, 5)]);
+
+        let diff_coords: Vec<(u16, u16)> = prev
+            .diff(&next)
+            .into_iter()
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        assert_eq!(
+            diff_coords,
+            vec![
+                (2, 1),
+                (3, 1),
+                (4, 1),
+                (2, 2),
+                (3, 2),
+                (4, 2),
+                (8, 3),
+                (9, 3),
+            ]
+        );
     }
 
     #[test]
@@ -1542,7 +1363,7 @@ mod tests {
 
     #[tokio::test]
     async fn terminal_event_reader_try_recv_is_non_blocking_and_wakes_immediately() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         use std::time::Instant;
 
         let (tx, rx) = mpsc::unbounded_channel();

@@ -14,18 +14,18 @@ expression: rendered
    ▪ SQLite FTS5       │                                                                  │   Tracking release readine…
    ▪ Storage Engine    │                                                                  │ ▪ Storage Engine
  ▾ Projects (2)        │                                                                  │   Backed by SQLite WAL (bu…
-▎  ★ Q4 Architecture … │                  ● 2026-11-20 ⠤⠤⢄⣀⣀⣀                             │
-   ▪ Release Checklist │                          ⠣⡀  ● Storage Engine                    │ → Outgoing Links (4)
-                       │                           ⠘⢄   ⣀⠬⠛⠓⢤⣃⢸ ⠣⡀                        │ → Storage Engine
-                       │                            ⢈⣢⠒⠉   ⡰⠁ ⢹⠑⠢⢕⣄                       │ → Graph Layout
-                       │                         ⡠⠔⠊⠁ ⠑⡄  ⡜ ● Release Checklist           │ → MCP Agent Spec
-                       │                     ⣀⠤⠒⠉      ⠈⢆⣎⠤⠤⠔⠒⢺⠊⠉⢉⡠⠒⠱⡀                    │ → Release Checklist
-                       │                    ⠈⠉ ◉ Q4 Architecture R…  ⠘⢄                   │
-                       │               ○ SQLite FTS5 ⢀⠝⠉⠑⠚⢖⢤⠤⢎⣇⣀      ⠈⢢                  │
-                       │                            ⡠⠃  ⢀⠤⠊⢇  ⡇ ⠉⠉⠉⠒⠒⠢⠤⠤⣱⡀                │
-                       │                          ⢀⠜ ⣀⠤⠊⠁  ⠈⢆ ⡇    ○ Benchmarks           │ § Outline (2)
-                       │                         ⡠⣃⠔⠊       ⠈⢆⡇                           │ H1 Q4 Architecture RFC
-                       │                        ⠜⠊     ● Graph Layout                     │  H2 Core Pillars
+▎  ★ Q4 Architecture … │                  ● 2026-11-20 ⠤⣀⣀⣀⣀⣀                             │
+   ▪ Release Checklist │                         ⠈⢢⠈⠉ ● Storage Engine                    │ → Outgoing Links (4)
+                       │                           ⠑⡄   ⢈⠵⠲⠭⣀⡔⠁⡇⠘⢄                        │ → Storage Engine
+                       │                            ⢈⣢⠔⠊⠁  ⢀⠜⠉⢒⠧⢄⡈⢢                       │ → Graph Layout
+                       │                         ⣀⠤⠊⠁ ⠑⡄  ⢀ ● Release Checklist           │ → MCP Agent Spec
+                       │                     ⣀⠤⠒⠉      ⠈⢢⢠⢃⣀⣀⠤⢼⠔⠒⠒⣉⠭⠛⡅                    │ → Release Checklist
+                       │                    ⠈⠉ ◉ Q4 Architecture R…  ⠈⢆                   │
+                       │               ○ SQLite FTS5 ⠉⡩⠛⠒⠒⢧⠤⣤⣔⣹        ⠣⡀                 │
+                       │                            ⢀⠜  ⢀⡠⠒⢫  ⢸⠉⠉⠑⠒⠢⠤⠤⣀⣀⡑⡄                │
+                       │                           ⡰⠁⢀⠤⠒⠁  ⠈⢆ ⡇    ○ Benchmarks           │ § Outline (2)
+                       │                         ⡠⣊⠤⠊⠁      ⠈⢆⡇                           │ H1 Q4 Architecture RFC
+                       │                        ⠔⠋     ● Graph Layout                     │  H2 Core Pillars
                        │                ● MCP Agent Spec                                  │
                        │                                                                  │
                        │                                                                  │

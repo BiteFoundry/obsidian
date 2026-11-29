@@ -1,7 +1,8 @@
 //! Terminal keyboard & mouse event -> `Action` translation.
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+use bitefoundry_tui_chrome::{is_actionable_key, normalize_ime_key, printable_text_char};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 
 use crate::{
@@ -21,13 +22,21 @@ pub fn key_to_action(
     keymap: &KeyMap,
     text_input: bool,
 ) -> Option<Action> {
-    if key.kind == KeyEventKind::Release {
+    if !is_actionable_key(key) {
         return None;
     }
 
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+
+    // Normalize Korean 2-beolsik Hangul jamo to physical QWERTY keys in command mode and
+    // single-modifier shortcuts (Ctrl+X / Alt+X), NEVER during plain text typing or AltGr.
+    let key = if !text_input || (ctrl ^ alt) {
+        normalize_ime_key(key)
+    } else {
+        key
+    };
 
     // Always allow Ctrl+C / Ctrl+Q to trigger quit confirmation, even inside overlays.
     if ctrl
@@ -48,9 +57,9 @@ pub fn key_to_action(
     // Route overlay keys BEFORE the global keymap so modal shortcuts (`y`, `G`, `?`, `.`, `q`, etc.)
     // are never intercepted by workspace commands.
     if focus == Focus::Overlay {
-        if ctrl && key.code == KeyCode::Enter
-            || alt && key.code == KeyCode::Enter
-            || ctrl && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S'))
+        if (ctrl && !alt && key.code == KeyCode::Enter)
+            || (alt && !ctrl && key.code == KeyCode::Enter)
+            || (ctrl && !alt && matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')))
         {
             return Some(Action::OverlaySubmit);
         }
@@ -89,8 +98,7 @@ pub fn key_to_action(
             KeyCode::End => Some(Action::CursorEnd),
             KeyCode::PageUp => Some(Action::PageUp),
             KeyCode::PageDown => Some(Action::PageDown),
-            KeyCode::Char(ch) if !ctrl && !alt => Some(Action::Input(ch)),
-            _ => None,
+            _ => printable_text_char(key).map(Action::Input),
         };
     }
 
@@ -182,8 +190,7 @@ pub fn key_to_action(
             KeyCode::End => Some(Action::CursorEnd),
             KeyCode::PageUp => Some(Action::PageUp),
             KeyCode::PageDown => Some(Action::PageDown),
-            KeyCode::Char(ch) if !ctrl && !alt => Some(Action::Input(ch)),
-            _ => None,
+            _ => printable_text_char(key).map(Action::Input),
         };
     }
 
@@ -267,5 +274,133 @@ pub fn mouse_to_action(mouse: MouseEvent) -> Option<Action> {
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::crossterm::event::KeyEventKind;
+
+    use super::*;
+
+    #[test]
+    fn key_to_action_filters_release_and_accepts_repeat() {
+        let km = KeyMap;
+        let rel = KeyEvent::new_with_kind(
+            KeyCode::Char('j'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        );
+        assert_eq!(
+            key_to_action(rel, Focus::Canvas, CanvasMode::Note, &km, false),
+            None
+        );
+
+        let rep =
+            KeyEvent::new_with_kind(KeyCode::Char('j'), KeyModifiers::NONE, KeyEventKind::Repeat);
+        assert_eq!(
+            key_to_action(rep, Focus::Canvas, CanvasMode::Note, &km, false),
+            Some(Action::MoveDown)
+        );
+    }
+
+    #[test]
+    fn key_to_action_normalizes_korean_ime_in_command_mode_only() {
+        let km = KeyMap;
+
+        // Command mode: 2-beolsik Hangul jamo maps to physical QWERTY shortcuts
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅂ'), KeyModifiers::NONE),
+                Focus::Canvas,
+                CanvasMode::Note,
+                &km,
+                false,
+            ),
+            Some(Action::QuitConfirm)
+        );
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅓ'), KeyModifiers::NONE),
+                Focus::Canvas,
+                CanvasMode::Note,
+                &km,
+                false,
+            ),
+            Some(Action::MoveDown)
+        );
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅅ'), KeyModifiers::CONTROL),
+                Focus::Canvas,
+                CanvasMode::Note,
+                &km,
+                false,
+            ),
+            Some(Action::OpenOverlay(OverlayKind::ThemePicker))
+        );
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅡ'), KeyModifiers::ALT),
+                Focus::Canvas,
+                CanvasMode::Note,
+                &km,
+                true,
+            ),
+            Some(Action::ToggleMouseCapture)
+        );
+
+        // Text input: Hangul jamo & composed syllables are preserved verbatim
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('ㅂ'), KeyModifiers::NONE),
+                Focus::Canvas,
+                CanvasMode::Note,
+                &km,
+                true,
+            ),
+            Some(Action::Input('ㅂ'))
+        );
+        assert_eq!(
+            key_to_action(
+                KeyEvent::new(KeyCode::Char('한'), KeyModifiers::NONE),
+                Focus::Overlay,
+                CanvasMode::Note,
+                &km,
+                true,
+            ),
+            Some(Action::Input('한'))
+        );
+    }
+
+    #[test]
+    fn key_to_action_accepts_windows_altgr_symbols_in_text_inputs() {
+        let km = KeyMap;
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+
+        for ch in ['@', '€', '{', '}', '[', ']', '\\', ','] {
+            assert_eq!(
+                key_to_action(
+                    KeyEvent::new(KeyCode::Char(ch), altgr),
+                    Focus::Canvas,
+                    CanvasMode::Note,
+                    &km,
+                    true,
+                ),
+                Some(Action::Input(ch)),
+                "AltGr `{ch}` must type into inline editor"
+            );
+            assert_eq!(
+                key_to_action(
+                    KeyEvent::new(KeyCode::Char(ch), altgr),
+                    Focus::Overlay,
+                    CanvasMode::Note,
+                    &km,
+                    true,
+                ),
+                Some(Action::Input(ch)),
+                "AltGr `{ch}` must type into text overlay"
+            );
+        }
     }
 }

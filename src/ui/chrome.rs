@@ -5,35 +5,9 @@
 
 use std::path::Path;
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+pub use bitefoundry_tui_chrome::truncate_width;
 
 use crate::vault::fs::inline_image_cache_key;
-
-/// Truncates `s` to fit within `max_width` terminal display columns, appending `…` when trimmed.
-pub fn truncate_width(s: &str, max_width: usize) -> String {
-    if max_width == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut cur = 0usize;
-    for ch in s.chars() {
-        let w = ch.width().unwrap_or(0);
-        if cur + w > max_width {
-            if max_width >= 1 && !out.is_empty() {
-                while out.width() + 1 > max_width {
-                    if out.pop().is_none() {
-                        break;
-                    }
-                }
-                out.push('…');
-            }
-            break;
-        }
-        out.push(ch);
-        cur += w;
-    }
-    out
-}
 
 /// Computes a centered scroll offset so `selected` remains visible in a viewport of `visible` rows.
 pub fn selection_offset(selected: usize, visible: usize, total: usize) -> usize {
