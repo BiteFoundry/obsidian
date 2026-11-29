@@ -61,6 +61,7 @@ unicode-width = "0.2"
 url = "2"
 
 [dev-dependencies]
+insta = "1.49"
 tempfile = "3"
 
 [profile.ci]
