@@ -242,24 +242,27 @@ pub fn resolve_registered_vault(cfg: &AppConfig, spec: &str) -> Result<VaultProf
     );
 }
 
-/// Resolves a vault named by an untrusted request (HTTP `vault=` / MCP `vault` argument).
+/// Resolves a vault named by an untrusted request (HTTP `vault=` / MCP `vault` argument),
+/// optionally without a launch `default_vault`.
 ///
-/// Only the server's own launch vault (`default_vault`, matched by name, ID, or path) and
-/// registered or auto-discovered vaults are accepted. Every failure returns the same
-/// `vault_not_found` error so a remote caller cannot learn whether an arbitrary directory exists.
-pub fn resolve_request_vault(
+/// Only `default_vault` (when present, matched by name, ID, or path) and registered or
+/// auto-discovered vaults are accepted. Every failure returns the same `vault_not_found`
+/// error so a remote caller cannot learn whether an arbitrary directory exists.
+pub fn resolve_request_vault_optional(
     cfg: &AppConfig,
-    default_vault: &VaultProfile,
+    default_vault: Option<&VaultProfile>,
     spec: &str,
 ) -> Result<VaultProfile> {
     let needle = spec.trim();
     if !needle.is_empty() {
-        let is_default = default_vault.name.eq_ignore_ascii_case(needle)
-            || default_vault.display_name().eq_ignore_ascii_case(needle)
-            || default_vault.id.eq_ignore_ascii_case(needle)
-            || normalize_path_key(&default_vault.path) == normalize_path_key(Path::new(needle));
-        if is_default {
-            return Ok(default_vault.clone());
+        if let Some(dv) = default_vault {
+            let is_default = dv.name.eq_ignore_ascii_case(needle)
+                || dv.display_name().eq_ignore_ascii_case(needle)
+                || dv.id.eq_ignore_ascii_case(needle)
+                || normalize_path_key(&dv.path) == normalize_path_key(Path::new(needle));
+            if is_default {
+                return Ok(dv.clone());
+            }
         }
         if let Ok(found) = resolve_registered_vault(cfg, needle) {
             return Ok(found);
@@ -272,6 +275,19 @@ pub fn resolve_request_vault(
         ),
     )
     .into())
+}
+
+/// Resolves a vault named by an untrusted request (HTTP `vault=` / MCP `vault` argument).
+///
+/// Only the server's own launch vault (`default_vault`, matched by name, ID, or path) and
+/// registered or auto-discovered vaults are accepted. Every failure returns the same
+/// `vault_not_found` error so a remote caller cannot learn whether an arbitrary directory exists.
+pub fn resolve_request_vault(
+    cfg: &AppConfig,
+    default_vault: &VaultProfile,
+    spec: &str,
+) -> Result<VaultProfile> {
+    resolve_request_vault_optional(cfg, Some(default_vault), spec)
 }
 
 pub fn vault_from_dir(dir: &Path, custom_name: Option<&str>) -> VaultProfile {

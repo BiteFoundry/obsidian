@@ -34,8 +34,11 @@
 ## Quick Start
 
 ```bash
-# 1. Install the native CLI globally
-npm i -g @bitefoundry/obsidian
+# 1. Install the native binary (choose one — no Node.js required for brew/curl/PowerShell)
+brew install bitefoundry/tap/obsidian                       # macOS & Linux (Homebrew)
+curl -fsSL https://bitefoundry.dev/i | sh -s obsidian       # macOS & Linux (SHA256-verified)
+npm i -g @bitefoundry/obsidian                              # Windows / macOS / Linux (npm)
+# Windows PowerShell (no Node): & ([scriptblock]::Create((irm https://bitefoundry.dev/w))) obsidian
 
 # 2. Launch directly — auto-discovers your existing local Obsidian vaults!
 bitefoundry-obsidian
@@ -47,6 +50,8 @@ bitefoundry-obsidian alias install
 bitefoundry-obsidian init ~/Documents/SecondBrain
 bitefoundry-obsidian vaults list
 ```
+
+Docs & MCP guide: [bitefoundry.dev/obsidian](https://bitefoundry.dev/obsidian)
 
 ```sh
 bitefoundry-obsidian notes read "Roadmap" --json

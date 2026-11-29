@@ -109,9 +109,17 @@ pub async fn run(cli: Cli) -> Result<()> {
             serve::run_http_server_with_options(cfg, vault, storage, &bind, port, opts).await
         }
         Some(Commands::Mcp) => {
-            let vault = resolve_active_vault(&cfg, cli.vault.as_deref())?;
+            let vault = match cli
+                .vault
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(spec) => Some(resolve_active_vault(&cfg, Some(spec))?),
+                None => resolve_active_vault(&cfg, None).ok(),
+            };
             let storage = Storage::open_default()?;
-            let server = McpServer::new(cfg, vault, storage);
+            let server = McpServer::new_optional(cfg, vault, storage);
             server.run_stdio()
         }
         Some(Commands::Alias { action }) => shell_alias::cmd_alias(action, cli.json),
