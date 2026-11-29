@@ -84,7 +84,8 @@ jobs:
         with:
           tool: cargo-zigbuild
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 # zizmor: ignore[cache-poisoning] - tag-only release build
+      - name: Cache Rust build # zizmor: ignore[cache-poisoning] - tag-only release build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
 
@@ -236,9 +237,9 @@ jobs:
           test -f dist/obsidian-linux-x64/bin/bitefoundry-obsidian
           test -f dist/obsidian-linux-arm64/bin/bitefoundry-obsidian
 
-      - name: Ensure npm supports Trusted Publishing (>= 11.5.1) # zizmor: ignore[ad-hoc-installation] - fallback only if Node 24 npm < 11.5.1
+      - name: Ensure npm supports Trusted Publishing (>= 11.5.1)
         shell: bash
-        run: |
+        run: | # zizmor: ignore[ad-hoc-installation] - fallback only if Node 24 npm < 11.5.1
           set -euo pipefail
           npm_version=$(npm --version)
           echo "npm version: ${npm_version}"
