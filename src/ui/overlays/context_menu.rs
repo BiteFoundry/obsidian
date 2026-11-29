@@ -11,9 +11,9 @@ use ratatui::{
 use crate::ui::{
     action::Action,
     app::UiState,
+    chrome::selection_offset,
     hitmap::{HitMap, HitTarget},
     overlays::{OverlayKind, OverlayOutcome},
-    sidebar::selection_offset,
 };
 
 #[derive(Debug, Clone)]

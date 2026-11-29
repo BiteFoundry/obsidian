@@ -17,9 +17,8 @@ use crate::{
     models::BacklinkEntry,
     ui::{
         app::{AppState, Focus, UiState},
+        chrome::{selection_offset, truncate_width},
         hitmap::{HitMap, HitTarget},
-        sidebar::selection_offset,
-        truncate_width,
     },
 };
 

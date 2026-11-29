@@ -1412,7 +1412,7 @@ fn render_block_into(
             if ctx.app.cfg.inline_images {
                 if let Some(abs) = resolved_path {
                     let bg_rgb = crate::img_preview::color_to_rgb(theme.bg_canvas, (19, 19, 24));
-                    let cache_key = crate::ui::app::inline_preview_cache_key(
+                    let cache_key = crate::ui::chrome::inline_preview_cache_key(
                         abs,
                         bg_rgb,
                         ctx.app.graphics_caps.cell_px,

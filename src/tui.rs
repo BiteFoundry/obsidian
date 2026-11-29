@@ -900,10 +900,6 @@ fn handle_crossterm_event(
     }
 }
 
-pub async fn run_tui(cfg: AppConfig, vault: VaultProfile, storage: Storage) -> Result<()> {
-    run_tui_with_theme(cfg, vault, storage, None).await
-}
-
 pub async fn run_tui_with_theme(
     cfg: AppConfig,
     vault: VaultProfile,

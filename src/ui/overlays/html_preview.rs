@@ -38,10 +38,10 @@ use crate::{
     ui::{
         action::Action,
         app::{PendingPixelGraphic, UiState},
+        chrome::truncate_width,
         hitmap::{ButtonId, HitMap, HitTarget},
         overlays::{centered_rect, OverlayOutcome},
         theme::Theme,
-        truncate_width,
     },
     vault::{
         fs::{is_html_file_path, resolve_attachment_path},
@@ -427,11 +427,6 @@ impl HtmlPreviewOverlay {
             area.width.saturating_sub(4).max(24).min(area.width),
             area.height.saturating_sub(2).max(10).min(area.height),
         )
-    }
-
-    /// Directly activates a control at document-space `(line_index, col)` coordinates.
-    pub fn click_at_doc(&mut self, line_index: usize, col: u16) -> Vec<HtmlEffect> {
-        self.session.click_at(line_index, col)
     }
 
     /// Translates terminal screen coordinates `(col, row)` inside `last_content_rect`

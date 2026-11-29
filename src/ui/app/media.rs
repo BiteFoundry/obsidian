@@ -19,27 +19,12 @@ use crate::{
         },
         sidebar::{build_sidebar_entries, SidebarEntry},
     },
-    vault::fs::{inline_image_cache_key, resolve_attachment_path, safe_vault_path},
+    vault::fs::{resolve_attachment_path, safe_vault_path},
 };
 
 use super::{AppState, Focus, UiState};
 
-/// Builds a theme- and cell-pixel-aware cache key for inline halfblock note previews.
-pub fn inline_preview_cache_key(
-    abs_path: &std::path::Path,
-    bg_rgb: (u8, u8, u8),
-    cell_px: (u16, u16),
-) -> String {
-    format!(
-        "{}:{}_{}_{}:{}x{}",
-        inline_image_cache_key(abs_path),
-        bg_rgb.0,
-        bg_rgb.1,
-        bg_rgb.2,
-        cell_px.0,
-        cell_px.1
-    )
-}
+pub use crate::ui::chrome::inline_preview_cache_key;
 
 impl AppState {
     fn inline_image_content_width(ui: &UiState) -> u16 {

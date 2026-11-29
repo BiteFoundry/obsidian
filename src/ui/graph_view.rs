@@ -31,8 +31,8 @@ use crate::{
     models::{GraphData, GraphNode},
     ui::{
         app::{AppState, Focus, UiState},
+        chrome::truncate_width,
         hitmap::{ButtonId, HitMap, HitTarget},
-        truncate_width,
     },
 };
 

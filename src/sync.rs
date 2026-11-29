@@ -140,7 +140,7 @@ impl Default for WatcherOptions {
 
 #[derive(Clone)]
 pub struct SyncController {
-    focus_tx: watch::Sender<FocusTarget>,
+    _focus_tx: watch::Sender<FocusTarget>,
     cmd_tx: mpsc::UnboundedSender<SyncCommand>,
     rescan_flag: Arc<AtomicBool>,
     rescan_notify: Arc<Notify>,
@@ -153,16 +153,12 @@ impl SyncController {
         cmd_tx: mpsc::UnboundedSender<SyncCommand>,
     ) -> Self {
         Self {
-            focus_tx,
+            _focus_tx: focus_tx,
             cmd_tx,
             rescan_flag: Arc::new(AtomicBool::new(false)),
             rescan_notify: Arc::new(Notify::new()),
             has_live_worker: false,
         }
-    }
-
-    pub fn set_focus(&self, target: FocusTarget) {
-        let _ = self.focus_tx.send(target);
     }
 
     pub fn reindex_now(&self) {
@@ -173,10 +169,6 @@ impl SyncController {
     /// Returns `false` for disconnected/mock controllers created via `from_channels`.
     pub fn try_reindex_now(&self) -> bool {
         self.has_live_worker && self.cmd_tx.send(SyncCommand::ReindexNow).is_ok()
-    }
-
-    pub fn switch_vault(&self, vault: VaultProfile) {
-        let _ = self.cmd_tx.send(SyncCommand::SwitchVault { vault });
     }
 
     /// Queues an asynchronous vault switch when backed by a live background watcher task.
@@ -617,7 +609,7 @@ pub fn spawn_vault_watcher_with_options(
 
     (
         SyncController {
-            focus_tx,
+            _focus_tx: focus_tx,
             cmd_tx,
             rescan_flag,
             rescan_notify,
