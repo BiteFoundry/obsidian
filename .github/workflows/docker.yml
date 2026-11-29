@@ -1,7 +1,7 @@
 name: Docker image
 
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] - checks published tag only, builds from trusted master
     workflows: [Release]
     types: [completed]
   workflow_dispatch:
@@ -9,6 +9,10 @@ on:
       tag:
         description: "Release tag to publish (e.g. v0.4.2)"
         required: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions: {}
 
@@ -49,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
+      packages: write # push container image to GHCR
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
