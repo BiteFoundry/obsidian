@@ -312,14 +312,6 @@ impl AppConfig {
         write_atomic(path, raw.as_bytes())
     }
 
-    pub fn resolved_download_dir(&self) -> PathBuf {
-        if self.download_dir.trim().is_empty() {
-            default_download_dir()
-        } else {
-            expand_tilde(self.download_dir.trim())
-        }
-    }
-
     pub fn register_vault(&mut self, profile: VaultProfile, make_active: bool) -> Result<()> {
         let norm_new = normalize_path_key(&profile.path);
         if let Some(conflict) = self.vaults.iter().find(|v| {

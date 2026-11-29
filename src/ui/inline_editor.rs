@@ -918,7 +918,7 @@ impl InlineNoteEditor {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                crate::ui::truncate_width(
+                crate::ui::chrome::truncate_width(
                     status_str,
                     left_budget.saturating_sub(prefix_str.width()),
                 ),

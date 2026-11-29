@@ -20,9 +20,9 @@ use crate::{
     ui::{
         action::Action,
         app::{AppState, PendingPixelGraphic, UiState},
+        chrome::truncate_width,
         hitmap::{ButtonId, HitMap, HitTarget},
         overlays::{centered_rect, OverlayOutcome},
-        truncate_width,
     },
 };
 

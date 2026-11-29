@@ -19,8 +19,8 @@ use crate::{
     models::{NoteSummary, SidebarTab, TagCount},
     ui::{
         app::{AppState, Focus, UiState},
+        chrome::truncate_width,
         hitmap::{HitMap, HitTarget},
-        truncate_width,
     },
 };
 
@@ -137,14 +137,7 @@ pub fn nested_tag_counts(notes: &[NoteSummary]) -> Vec<TagCount> {
     out
 }
 
-pub fn selection_offset(selected: usize, visible: usize, total: usize) -> usize {
-    if visible == 0 || total <= visible {
-        return 0;
-    }
-    let half = visible / 2;
-    let max_off = total.saturating_sub(visible);
-    selected.saturating_sub(half).min(max_off)
-}
+pub use crate::ui::chrome::selection_offset;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SidebarTreeCacheKey {
