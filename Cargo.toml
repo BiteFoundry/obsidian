@@ -36,6 +36,7 @@ arboard = { version = "3", features = ["image-data"] }
 axum = "0.8"
 bitefoundry-html = { git = "https://github.com/BiteFoundry/bitefoundry-html", rev = "72273560cd5b689e66d37c81fc957e422855842d", default-features = false, features = ["serve"] }
 bitefoundry-media = { git = "https://github.com/BiteFoundry/bitefoundry-media", rev = "c76a11156aa0ea961c3b003aa27f08527b9a9cd0", default-features = false, features = ["serde"] }
+bitefoundry-runtime = { git = "https://github.com/BiteFoundry/bitefoundry-runtime", rev = "94c98e0de1d18e0829a0caa1493fad2f65a425a4" }
 bitefoundry-theme = { git = "https://github.com/BiteFoundry/bitefoundry-theme", rev = "ba588203022064ee83ed3303ffbba3dfc8b16868" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 clap = { version = "4", features = ["derive"] }
@@ -47,7 +48,6 @@ open = "5"
 percent-encoding = "2"
 rand = "0.8"
 ratatui = "0.29"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "gzip"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -59,10 +59,10 @@ tower-http = { version = "0.6", features = ["cors"] }
 tree-sitter = "0.26"
 tree-sitter-yaml = "0.7.2"
 unicode-width = "0.2"
-url = "2"
 
 [dev-dependencies]
 insta = "1.49"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "gzip"] }
 tempfile = "3"
 
 [profile.ci]
