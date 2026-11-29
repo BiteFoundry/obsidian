@@ -74,6 +74,42 @@ fn preview_dir() -> PathBuf {
     env_path_or("DEMO_PREVIEW_DIR", &["target", "demo-previews", "obsidian"])
 }
 
+fn is_light_mode() -> bool {
+    env::var("DEMO_THEME_MODE")
+        .map(|v| v.trim().eq_ignore_ascii_case("light"))
+        .unwrap_or(false)
+}
+
+fn demo_frames_out() -> Option<PathBuf> {
+    env::var_os("DEMO_FRAMES_OUT")
+        .filter(|v| !v.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
+}
+
+fn theme_rgb(c: Color, fallback: [u8; 3]) -> [u8; 3] {
+    match c {
+        Color::Rgb(r, g, b) => [r, g, b],
+        Color::Indexed(idx) => {
+            let (r, g, b) = xterm256_to_rgb(idx);
+            [r, g, b]
+        }
+        _ => fallback,
+    }
+}
+
+fn build_theme_picker_at(active_id: &str, preview_id: &str) -> bitefoundry_theme::ThemePickerState {
+    let catalog = bitefoundry_theme::discover_themes(&[]);
+    let mut picker = bitefoundry_theme::ThemePickerState::new(catalog, active_id);
+    if let Some(pos) = picker
+        .filtered
+        .iter()
+        .position(|&idx| picker.entries[idx].id == preview_id)
+    {
+        picker.selected = pos;
+    }
+    picker
+}
+
 fn color_to_json(c: Color) -> Value {
     match c {
         Color::Reset => Value::Null,
@@ -222,10 +258,22 @@ fn capture_frame(
         })
         .expect("draw frame");
     let rows = buffer_to_rows(terminal.backend().buffer(), WIDTH, HEIGHT);
+    let default_bg = if ui.theme.is_light {
+        [252, 251, 248]
+    } else {
+        [19, 19, 24]
+    };
+    let default_fg = if ui.theme.is_light {
+        [38, 36, 44]
+    } else {
+        [234, 234, 242]
+    };
     json!({
         "duration_ms": duration_ms,
         "caption": caption,
         "key_badge": key_badge,
+        "bg": theme_rgb(ui.theme.bg_canvas, default_bg),
+        "fg": theme_rgb(ui.theme.fg_primary, default_fg),
         "rows": rows,
     })
 }
@@ -422,10 +470,27 @@ fn main() {
         attachments_folder: None,
     };
 
+    let light_mode = is_light_mode();
+    let base_theme_id = if light_mode {
+        "warm-paper"
+    } else {
+        "obsidian-dark"
+    };
+    let base_tokens = if light_mode {
+        bitefoundry_theme::warm_paper()
+    } else {
+        bitefoundry_theme::obsidian_dark()
+    };
+
     let cfg = AppConfig {
         active_vault: vault.name.clone(),
         vaults: vec![vault.clone(), second_vault],
-        theme: ThemePreset::ObsidianDark,
+        theme: if light_mode {
+            ThemePreset::WarmPaper
+        } else {
+            ThemePreset::ObsidianDark
+        },
+        theme_name: Some(base_theme_id.into()),
         page_width: PageWidthMode::Centered,
         show_sidebar: true,
         show_inspector: true,
@@ -449,7 +514,7 @@ fn main() {
 
     let mut app = AppState::new(cfg.clone(), vault.clone(), storage, sync_ctrl);
     let mut ui = UiState::from_config(&cfg);
-    ui.theme = Theme::obsidian_dark();
+    ui.theme = Theme::from_tokens(&base_tokens);
     app.reload_from_storage(&mut ui);
     app.open_note(&mut ui, "Projects/Q4 Architecture RFC.md", false);
     ui.focus = Focus::Canvas;
@@ -544,29 +609,81 @@ fn main() {
         "u · Links",
     ));
 
-    // Frame 8: Settings (Ctrl+,) theme switcher
+    // Frame 8: Settings (Ctrl+,)
     ui.close_overlay();
-    let mut settings = SettingsOverlay::from_state(&app, &ui);
-    settings.theme = ThemePreset::Catppuccin;
-    ui.theme = Theme::catppuccin();
+    let settings = SettingsOverlay::from_state(&app, &ui);
     ui.open_overlay(Overlay::Settings(settings));
     frames.push(capture_frame(
         &app,
         &mut ui,
-        2100,
-        "Settings (Ctrl+,) — 5 curated palettes: Obsidian Dark, Catppuccin, Tokyo Night, Nord, Warm Paper",
+        1700,
+        "Settings (Ctrl+,) — 14 built-in themes, custom .toml themes & inline image protocol",
         "Ctrl+,",
     ));
+    ui.close_overlay();
+
+    // Frames 9–11: Live-Preview Theme Picker (Ctrl+T / T) cycling across palettes live
+    let theme_steps: &[(&str, &str, &str)] = if light_mode {
+        &[
+            ("warm-paper", "Warm Paper", "Ctrl+T · Warm Paper"),
+            (
+                "catppuccin-latte",
+                "Catppuccin Latte",
+                "↓ · Catppuccin Latte",
+            ),
+            ("gruvbox-light", "Gruvbox Light", "↓ · Gruvbox Light"),
+        ]
+    } else {
+        &[
+            (
+                "catppuccin-mocha",
+                "Catppuccin Mocha",
+                "Ctrl+T · Catppuccin Mocha",
+            ),
+            ("tokyo-night", "Tokyo Night", "↓ · Tokyo Night"),
+            ("gruvbox-dark", "Gruvbox Dark", "↓ · Gruvbox Dark"),
+        ]
+    };
+
+    for (theme_id, label, badge) in theme_steps {
+        let tokens = bitefoundry_theme::builtin_theme(theme_id).expect("builtin theme");
+        ui.theme = Theme::from_tokens(&tokens);
+        let picker = build_theme_picker_at(base_theme_id, theme_id);
+        ui.open_overlay(Overlay::ThemePicker(Box::new(picker)));
+        frames.push(capture_frame(
+            &app,
+            &mut ui,
+            1000,
+            &format!("Live-Preview Theme Picker (Ctrl+T) — {label} (14 built-in + custom .toml)"),
+            badge,
+        ));
+    }
+    ui.close_overlay();
 
     let spec = json!({
         "title": "obsidian — Acme Second Brain",
-        "badge": "@bitefoundry/obsidian v0.1.0",
+        "badge": format!("@bitefoundry/obsidian v{}", env!("CARGO_PKG_VERSION")),
+        "mode": if light_mode { "light" } else { "dark" },
         "width": WIDTH,
         "height": HEIGHT,
-        "bg": [19, 19, 24],
-        "fg": [234, 234, 242],
+        "bg": theme_rgb(base_tokens.bg_canvas, if light_mode { [252, 251, 248] } else { [19, 19, 24] }),
+        "fg": theme_rgb(base_tokens.fg_primary, if light_mode { [38, 36, 44] } else { [234, 234, 242] }),
         "frames": frames,
     });
+
+    if let Some(out_json) = demo_frames_out() {
+        if let Some(parent) = out_json.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&out_json, serde_json::to_vec(&spec).unwrap()).expect("write frames json");
+        println!(
+            "Wrote {} frames ({}) to {}",
+            frames.len(),
+            if light_mode { "light" } else { "dark" },
+            out_json.display()
+        );
+        return;
+    }
 
     let tmp_json = tmp.path().join("obsidian_demo_frames.json");
     fs::write(&tmp_json, serde_json::to_vec(&spec).unwrap()).expect("write frames json");
