@@ -1,10 +1,10 @@
 use super::tx::compute_removed_paths;
 use super::*;
-use std::{collections::HashSet, fs, path::Path, time::Instant};
-use rusqlite::params;
 use crate::models::TaskFilter;
 use crate::vault::fs::file_mtime_and_size;
 use crate::vault::vault_from_dir;
+use rusqlite::params;
+use std::{collections::HashSet, fs, path::Path, time::Instant};
 
 #[test]
 fn backlinks_keep_first_link_order_and_context_for_matching_titles() {
@@ -13,9 +13,18 @@ fn backlinks_keep_first_link_order_and_context_for_matching_titles() {
     fs::create_dir(root.join("A")).unwrap();
     fs::create_dir(root.join("B")).unwrap();
     for (path, body) in [
-        ("Target.md", "---\naliases: [Destination]\n---\n# Target\n\n[[Target]]\n"),
-        ("A/Same.md", "See ![[Destination#First|Destination]].\n\n[[Target#Second]]\n\n[[Target#Second]]\n"),
-        ("B/Same.md", "See [[Target#Third|Target]].\n\n![[Destination#Fourth]]\n"),
+        (
+            "Target.md",
+            "---\naliases: [Destination]\n---\n# Target\n\n[[Target]]\n",
+        ),
+        (
+            "A/Same.md",
+            "See ![[Destination#First|Destination]].\n\n[[Target#Second]]\n\n[[Target#Second]]\n",
+        ),
+        (
+            "B/Same.md",
+            "See [[Target#Third|Target]].\n\n![[Destination#Fourth]]\n",
+        ),
         ("later.md", "See [[Target]].\n"),
     ] {
         fs::write(root.join(path), body).unwrap();
@@ -467,9 +476,7 @@ fn obs05_permission_denied_dir_keeps_rows_and_bookmark() {
     let _restore = Restore(locked.clone());
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::read_dir(&locked).is_ok() {
-        eprintln!(
-            "obs05_permission_denied_dir_keeps_rows_and_bookmark: skipped (running as root)"
-        );
+        eprintln!("obs05_permission_denied_dir_keeps_rows_and_bookmark: skipped (running as root)");
         return;
     }
 
@@ -534,10 +541,7 @@ fn obs05_deleted_dir_is_still_pruned() {
     assert_eq!(notes[0].rel_path, "Open.md");
 }
 
-fn obs12_link_snapshot(
-    storage: &Storage,
-    vault_id: &str,
-) -> Vec<(String, String, Option<String>)> {
+fn obs12_link_snapshot(storage: &Storage, vault_id: &str) -> Vec<(String, String, Option<String>)> {
     let conn = storage.conn.lock().unwrap();
     let mut stmt = conn
         .prepare(
@@ -861,7 +865,10 @@ fn upsert_single_note_reresolves_wikilinks_on_new_and_changed_aliases() {
     storage.sync_vault(&vault).unwrap();
 
     let links0 = storage.get_outgoing_links(&vault, "Source.md").unwrap();
-    assert_eq!(links0[0].target_resolved_path.as_deref(), Some("TargetA.md"));
+    assert_eq!(
+        links0[0].target_resolved_path.as_deref(),
+        Some("TargetA.md")
+    );
     assert_eq!(links0[1].target_resolved_path, None);
 
     // 1. New note created with alias `CodenameBeta` AND conflicting alias `CodenameAlpha`:

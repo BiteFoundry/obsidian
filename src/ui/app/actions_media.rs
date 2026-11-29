@@ -151,7 +151,8 @@ impl AppState {
                 // Target the actual item under the right-click cursor so actions like
                 // "Move Note to .trash/" or "Edit" operate on the right-clicked note/block.
                 match ui.last_hitmap.hit(row, col) {
-                    Some(HitTarget::SidebarRow(idx)) | Some(HitTarget::SidebarTaskCheckbox(idx)) => {
+                    Some(HitTarget::SidebarRow(idx))
+                    | Some(HitTarget::SidebarTaskCheckbox(idx)) => {
                         if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
                             return;
                         }
@@ -222,7 +223,9 @@ impl AppState {
                 )));
             }
             Action::OpenContextMenuKeyboard => {
-                ui.open_overlay(Overlay::ContextMenu(ContextMenuOverlay::default_menu(14, 4)));
+                ui.open_overlay(Overlay::ContextMenu(ContextMenuOverlay::default_menu(
+                    14, 4,
+                )));
             }
             Action::CloseOverlay => ui.close_overlay(),
 

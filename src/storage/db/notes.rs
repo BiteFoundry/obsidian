@@ -8,9 +8,7 @@ use std::{
 use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::{
-    search::escape_like_pattern, tx::decode_utf8_lossy, Storage, VaultPathsAndAliases,
-};
+use super::{search::escape_like_pattern, tx::decode_utf8_lossy, Storage, VaultPathsAndAliases};
 use crate::{
     config::VaultProfile,
     models::{
@@ -54,30 +52,29 @@ impl Storage {
         let (in_counts, out_counts) = load_degree_maps(&conn, vault_id)?;
         let folder_norm = normalize_folder_filter(folder);
 
-        let raw_rows: Vec<RawNoteRow> =
-            if let Some(ref flt) = folder_norm {
-                let prefix_like = format!("{}/%", escape_like_pattern(flt));
-                let mut stmt = conn.prepare_cached(
-                    "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
+        let raw_rows: Vec<RawNoteRow> = if let Some(ref flt) = folder_norm {
+            let prefix_like = format!("{}/%", escape_like_pattern(flt));
+            let mut stmt = conn.prepare_cached(
+                "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
                             mtime_ms, size_bytes, is_bookmarked
                      FROM notes
                      WHERE vault_id = ?1
                        AND (LOWER(folder) = ?2 OR LOWER(folder) LIKE ?3 ESCAPE '\\')
                      ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC",
-                )?;
-                let rows = stmt.query_map(params![vault_id, flt, prefix_like], map_note_row)?;
-                rows.collect::<std::result::Result<Vec<_>, _>>()?
-            } else {
-                let mut stmt = conn.prepare_cached(
-                    "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
+            )?;
+            let rows = stmt.query_map(params![vault_id, flt, prefix_like], map_note_row)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        } else {
+            let mut stmt = conn.prepare_cached(
+                "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
                             mtime_ms, size_bytes, is_bookmarked
                      FROM notes
                      WHERE vault_id = ?1
                      ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC",
-                )?;
-                let rows = stmt.query_map(params![vault_id], map_note_row)?;
-                rows.collect::<std::result::Result<Vec<_>, _>>()?
-            };
+            )?;
+            let rows = stmt.query_map(params![vault_id], map_note_row)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
 
         let mut out = Vec::with_capacity(raw_rows.len());
         for (
@@ -169,12 +166,11 @@ impl Storage {
             None => -1,
         };
 
-        let raw_rows: Vec<RawNoteRow> =
-            match (folder_norm.as_deref(), after.as_ref()) {
-                (Some(flt), Some((cf, ct, cp))) => {
-                    let prefix_like = format!("{}/%", escape_like_pattern(flt));
-                    let mut stmt = conn.prepare_cached(
-                        "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
+        let raw_rows: Vec<RawNoteRow> = match (folder_norm.as_deref(), after.as_ref()) {
+            (Some(flt), Some((cf, ct, cp))) => {
+                let prefix_like = format!("{}/%", escape_like_pattern(flt));
+                let mut stmt = conn.prepare_cached(
+                    "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
                                 mtime_ms, size_bytes, is_bookmarked
                          FROM notes
                          WHERE vault_id = ?1
@@ -182,59 +178,57 @@ impl Storage {
                            AND (LOWER(folder), LOWER(title), rel_path) > (?4, ?5, ?6)
                          ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC
                          LIMIT ?7",
-                    )?;
-                    let rows = stmt.query_map(
-                        params![vault_id, flt, prefix_like, cf, ct, cp, fetch_limit],
-                        map_note_row,
-                    )?;
-                    rows.collect::<std::result::Result<Vec<_>, _>>()?
-                }
-                (Some(flt), None) => {
-                    let prefix_like = format!("{}/%", escape_like_pattern(flt));
-                    let mut stmt = conn.prepare_cached(
-                        "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
+                )?;
+                let rows = stmt.query_map(
+                    params![vault_id, flt, prefix_like, cf, ct, cp, fetch_limit],
+                    map_note_row,
+                )?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            }
+            (Some(flt), None) => {
+                let prefix_like = format!("{}/%", escape_like_pattern(flt));
+                let mut stmt = conn.prepare_cached(
+                    "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
                                 mtime_ms, size_bytes, is_bookmarked
                          FROM notes
                          WHERE vault_id = ?1
                            AND (LOWER(folder) = ?2 OR LOWER(folder) LIKE ?3 ESCAPE '\\')
                          ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC
                          LIMIT ?4",
-                    )?;
-                    let rows = stmt.query_map(
-                        params![vault_id, flt, prefix_like, fetch_limit],
-                        map_note_row,
-                    )?;
-                    rows.collect::<std::result::Result<Vec<_>, _>>()?
-                }
-                (None, Some((cf, ct, cp))) => {
-                    let mut stmt = conn.prepare_cached(
-                        "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
+                )?;
+                let rows = stmt.query_map(
+                    params![vault_id, flt, prefix_like, fetch_limit],
+                    map_note_row,
+                )?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            }
+            (None, Some((cf, ct, cp))) => {
+                let mut stmt = conn.prepare_cached(
+                    "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
                                 mtime_ms, size_bytes, is_bookmarked
                          FROM notes
                          WHERE vault_id = ?1
                            AND (LOWER(folder), LOWER(title), rel_path) > (?2, ?3, ?4)
                          ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC
                          LIMIT ?5",
-                    )?;
-                    let rows = stmt.query_map(
-                        params![vault_id, cf, ct, cp, fetch_limit],
-                        map_note_row,
-                    )?;
-                    rows.collect::<std::result::Result<Vec<_>, _>>()?
-                }
-                (None, None) => {
-                    let mut stmt = conn.prepare_cached(
-                        "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
+                )?;
+                let rows =
+                    stmt.query_map(params![vault_id, cf, ct, cp, fetch_limit], map_note_row)?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            }
+            (None, None) => {
+                let mut stmt = conn.prepare_cached(
+                    "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
                                 mtime_ms, size_bytes, is_bookmarked
                          FROM notes
                          WHERE vault_id = ?1
                          ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC
                          LIMIT ?2",
-                    )?;
-                    let rows = stmt.query_map(params![vault_id, fetch_limit], map_note_row)?;
-                    rows.collect::<std::result::Result<Vec<_>, _>>()?
-                }
-            };
+                )?;
+                let rows = stmt.query_map(params![vault_id, fetch_limit], map_note_row)?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            }
+        };
 
         let (mut page_rows, has_more) = match limit {
             Some(lim) if raw_rows.len() > lim => {
@@ -678,7 +672,10 @@ pub(super) fn parse_task_cursor(raw: &str) -> Result<(bool, String, String, usiz
     Ok((checked, note_title, note_path.to_string(), line_no))
 }
 
-pub(super) fn load_tags_map(conn: &Connection, vault_id: &str) -> Result<HashMap<String, Vec<String>>> {
+pub(super) fn load_tags_map(
+    conn: &Connection,
+    vault_id: &str,
+) -> Result<HashMap<String, Vec<String>>> {
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
     let mut stmt = conn
         .prepare_cached("SELECT note_path, tag FROM tags WHERE vault_id = ?1 ORDER BY tag ASC")?;
@@ -747,4 +744,3 @@ pub(super) fn load_degree_maps(
     }
     Ok((in_deg, out_deg))
 }
-

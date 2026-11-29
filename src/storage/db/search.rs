@@ -87,8 +87,7 @@ impl Storage {
         // Trigram FTS5 requires >= 3 characters per token; only fall back to LIKE directly
         // when the query has `< 3`-char tokens (or contains literal LIKE-wildcard chars with CJK
         // that trigram still matches verbatim).
-        let has_short_token =
-            tokens.is_empty() || tokens.iter().any(|tok| tok.chars().count() < 3);
+        let has_short_token = tokens.is_empty() || tokens.iter().any(|tok| tok.chars().count() < 3);
 
         if !has_short_token {
             let fts_query = build_trigram_fts5_query(&tokens);
@@ -406,4 +405,3 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     }
     out
 }
-

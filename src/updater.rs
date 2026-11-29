@@ -1150,7 +1150,11 @@ mod tests {
             // Replacing through the resolved path updates the real binary while keeping the symlink intact.
             replace_executable_at(&resolved, b"UPDATED-REAL-BIN").unwrap();
             assert_eq!(std::fs::read(&real_exe).unwrap(), b"UPDATED-REAL-BIN");
-            assert!(link_exe.symlink_metadata().unwrap().file_type().is_symlink());
+            assert!(link_exe
+                .symlink_metadata()
+                .unwrap()
+                .file_type()
+                .is_symlink());
 
             // Pre-existing `.new` symlink must still be refused.
             let decoy = tmp.path().join("decoy");

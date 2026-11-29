@@ -27,7 +27,11 @@ impl AppState {
     pub(super) fn dispatch_note_action(&mut self, action: Action, ui: &mut UiState) {
         match action {
             Action::ToggleBookmark => {
-                if let Some(rp) = self.active_note.as_ref().map(|d| d.summary.rel_path.clone()) {
+                if let Some(rp) = self
+                    .active_note
+                    .as_ref()
+                    .map(|d| d.summary.rel_path.clone())
+                {
                     if let Ok(bm) = self.storage.toggle_bookmark(&self.active_vault.id, &rp) {
                         if let Some(detail) = self.active_note.as_mut() {
                             if detail.summary.rel_path == rp {
@@ -350,8 +354,10 @@ impl AppState {
                         .unwrap_or("attachment.bin");
                     match save_vault_attachment(&self.active_vault, fname, &bytes) {
                         Ok((saved_name, _)) => {
-                            if let Some(rp) =
-                                self.active_note.as_ref().map(|d| d.summary.rel_path.clone())
+                            if let Some(rp) = self
+                                .active_note
+                                .as_ref()
+                                .map(|d| d.summary.rel_path.clone())
                             {
                                 if let Ok(abs) = safe_vault_path(&self.active_vault.path, &rp) {
                                     let _ = append_to_note(&abs, &format!("\n![[{saved_name}]]"));
@@ -382,8 +388,10 @@ impl AppState {
                         };
                         match save_vault_attachment(&self.active_vault, &name, &bytes) {
                             Ok((saved_name, _)) => {
-                                if let Some(rp) =
-                                    self.active_note.as_ref().map(|d| d.summary.rel_path.clone())
+                                if let Some(rp) = self
+                                    .active_note
+                                    .as_ref()
+                                    .map(|d| d.summary.rel_path.clone())
                                 {
                                     if let Ok(abs) = safe_vault_path(&self.active_vault.path, &rp) {
                                         let _ =

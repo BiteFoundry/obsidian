@@ -11,9 +11,7 @@ use crate::{
     storage::Storage,
     tui,
     vault::{
-        fs::{
-            append_to_note, create_note, ensure_daily_note, move_note_to_trash, safe_vault_path,
-        },
+        fs::{append_to_note, create_note, ensure_daily_note, move_note_to_trash, safe_vault_path},
         resolve_active_vault,
     },
 };
@@ -102,9 +100,7 @@ pub(super) fn handle_notes(
                         n.outgoing_count
                     );
                 }
-                if let Some(next_cursor) =
-                    page.next_cursor.as_deref().filter(|_| page.has_more)
-                {
+                if let Some(next_cursor) = page.next_cursor.as_deref().filter(|_| page.has_more) {
                     eprintln!(
                         "More results available. Continue with --cursor {:?}",
                         sanitize_terminal_inline(next_cursor)
@@ -225,7 +221,10 @@ pub(super) fn handle_notes(
                     )?
                 );
             } else {
-                println!("Edited and reindexed {}", sanitize_terminal_inline(&rel_path));
+                println!(
+                    "Edited and reindexed {}",
+                    sanitize_terminal_inline(&rel_path)
+                );
             }
             Ok(())
         }

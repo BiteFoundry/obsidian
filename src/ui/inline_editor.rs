@@ -479,11 +479,7 @@ impl InlineNoteEditor {
                 self.composer.set_cursor(text.len());
                 return;
             }
-            let ch_len = text[pos..]
-                .chars()
-                .next()
-                .map(char::len_utf8)
-                .unwrap_or(1);
+            let ch_len = text[pos..].chars().next().map(char::len_utf8).unwrap_or(1);
             pos += ch_len;
             if pos > info.end {
                 if let Some(next_info) = ctx.get(line_idx + 1) {
@@ -520,7 +516,8 @@ impl InlineNoteEditor {
                 InlineEditEvent::TextChanged
             }
             Action::Backspace => {
-                if self.mode == EditorMode::Rendered && self.try_unwrap_block_prefix_on_backspace() {
+                if self.mode == EditorMode::Rendered && self.try_unwrap_block_prefix_on_backspace()
+                {
                     self.follow_cursor = true;
                     self.mark_dirty();
                     return InlineEditEvent::TextChanged;
@@ -2029,8 +2026,8 @@ fn parse_live_inline_segments(
             if let Some(rel_end) = slice[i + 1..].find('*') {
                 let inner_start = i + 1;
                 let inner_end = inner_start + rel_end;
-                let last_ok = rel_end > 0
-                    && !matches!(bytes.get(inner_end - 1), Some(b' ') | Some(b'\t'));
+                let last_ok =
+                    rel_end > 0 && !matches!(bytes.get(inner_end - 1), Some(b' ') | Some(b'\t'));
                 if last_ok {
                     flush_plain(out, plain_start, i);
                     out.push(LiveSeg {
@@ -2065,8 +2062,8 @@ fn parse_live_inline_segments(
                     .chars()
                     .next()
                     .is_none_or(|c| !c.is_alphanumeric());
-                let last_ok = rel_end > 0
-                    && !matches!(bytes.get(inner_end - 1), Some(b' ') | Some(b'\t'));
+                let last_ok =
+                    rel_end > 0 && !matches!(bytes.get(inner_end - 1), Some(b' ') | Some(b'\t'));
                 if last_ok && after_ok {
                     flush_plain(out, plain_start, i);
                     out.push(LiveSeg {
@@ -2879,10 +2876,7 @@ mod tests {
         // CursorHome on "- [ ] Task" lands at start of visible content ("Task"), not before "- [ ] "
         ed.composer.set_cursor(md.len());
         ed.handle_edit_action(&Action::CursorHome);
-        assert_eq!(
-            &ed.composer.text()[ed.composer.cursor()..],
-            "Task"
-        );
+        assert_eq!(&ed.composer.text()[ed.composer.cursor()..], "Task");
         assert_eq!(render_cursor(&mut ed, &mut terminal, &mut hitmap), (2, 3));
     }
 

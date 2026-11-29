@@ -559,10 +559,9 @@ async fn handle_search(
     let limit = q.limit.unwrap_or(25).clamp(1, 200);
     let storage = state.serve.storage.clone();
     let q_for_task = query.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        storage.search_notes(&vault.id, &q_for_task, limit)
-    })
-    .await;
+    let res =
+        tokio::task::spawn_blocking(move || storage.search_notes(&vault.id, &q_for_task, limit))
+            .await;
     match res {
         Ok(Ok(hits)) => {
             Json(json!({ "ok": true, "query": query, "count": hits.len(), "results": hits }))
@@ -593,10 +592,8 @@ async fn handle_list_notes(
     };
     let storage = state.serve.storage.clone();
     let folder = q.folder;
-    let res = tokio::task::spawn_blocking(move || {
-        storage.list_notes(&vault.id, folder.as_deref())
-    })
-    .await;
+    let res =
+        tokio::task::spawn_blocking(move || storage.list_notes(&vault.id, folder.as_deref())).await;
     match res {
         Ok(Ok(notes)) => {
             Json(json!({ "ok": true, "count": notes.len(), "notes": notes })).into_response()

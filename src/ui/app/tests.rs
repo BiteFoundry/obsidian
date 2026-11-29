@@ -3,7 +3,6 @@ use ratatui::{backend::TestBackend, Terminal};
 use tokio::sync::{mpsc, watch};
 
 use super::*;
-use std::fs;
 use crate::{
     config::AppConfig,
     models::{CoreEvent, IndexStats, NoteBlock, SidebarTab},
@@ -24,6 +23,7 @@ use crate::{
     ui::{self, event::key_to_action},
     vault::vault_from_dir,
 };
+use std::fs;
 
 fn make_valid_png_bytes() -> Vec<u8> {
     let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([120, 80, 240, 255]));
@@ -197,7 +197,9 @@ fn p1_inspector_scroll_windowing_and_clickable_outline() {
     let tmp = tempfile::tempdir().unwrap();
     let mut md = String::from("# Doc\n\n");
     for i in 1..=12 {
-        md.push_str(&format!("## Heading {i}\n\nParagraph {i} with [[Link{i}]].\n\n"));
+        md.push_str(&format!(
+            "## Heading {i}\n\nParagraph {i} with [[Link{i}]].\n\n"
+        ));
     }
     fs::write(tmp.path().join("Doc.md"), &md).unwrap();
     let (mut app, mut ui) = make_harness(tmp.path(), "InspectorVault");
@@ -261,7 +263,11 @@ fn p1_inspector_scroll_windowing_and_clickable_outline() {
 fn p1_indented_task_checkbox_and_missing_image_index_alignment() {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir_all(tmp.path().join("Attachments")).unwrap();
-    fs::write(tmp.path().join("Attachments/real.png"), make_valid_png_bytes()).unwrap();
+    fs::write(
+        tmp.path().join("Attachments/real.png"),
+        make_valid_png_bytes(),
+    )
+    .unwrap();
     fs::write(
         tmp.path().join("TasksAndImages.md"),
         "# TasksAndImages\n\n    - [ ] Indented task\n\n![[missing.png]]\n\n![[real.png]]\n",
@@ -349,7 +355,12 @@ fn p1_switch_vault_resets_state_and_core_event_ignores_other_vault() {
         total_notes: 999,
         ..IndexStats::default()
     };
-    app.handle_core_event(CoreEvent::VaultIndexed { stats: foreign_stats }, &mut ui);
+    app.handle_core_event(
+        CoreEvent::VaultIndexed {
+            stats: foreign_stats,
+        },
+        &mut ui,
+    );
     assert!(app.last_index_stats.is_none());
 
     // SwitchVault clears filters, collapsed folders, and resets selections/scroll!
@@ -368,7 +379,11 @@ fn p1_switch_vault_resets_state_and_core_event_ignores_other_vault() {
 fn p1_image_settings_preserve_cell_px_and_populate_inline_cache() {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir_all(tmp.path().join("Attachments")).unwrap();
-    fs::write(tmp.path().join("Attachments/pic.png"), make_valid_png_bytes()).unwrap();
+    fs::write(
+        tmp.path().join("Attachments/pic.png"),
+        make_valid_png_bytes(),
+    )
+    .unwrap();
     fs::write(tmp.path().join("Pic.md"), "# Pic\n\n![[pic.png]]\n").unwrap();
 
     let (mut app, mut ui) = make_harness(tmp.path(), "ImgSettingsVault");
@@ -440,7 +455,11 @@ fn p1_inline_editor_focus_switch_and_backlink_bookmark_freshness() {
 fn p1_overlay_mouse_wheel_help_clamp_and_pane_paging() {
     let tmp = tempfile::tempdir().unwrap();
     for i in 0..15 {
-        fs::write(tmp.path().join(format!("N{i:02}.md")), format!("# N{i:02}\n")).unwrap();
+        fs::write(
+            tmp.path().join(format!("N{i:02}.md")),
+            format!("# N{i:02}\n"),
+        )
+        .unwrap();
     }
     let (mut app, mut ui) = make_harness(tmp.path(), "ScrollVault");
 
@@ -718,8 +737,7 @@ fn test_ctrl_m_toggles_live_preview_and_source_mode() {
 }
 
 #[test]
-fn test_click_rendered_note_line_and_enter_launch_live_preview_without_breaking_direct_actions()
-{
+fn test_click_rendered_note_line_and_enter_launch_live_preview_without_breaking_direct_actions() {
     use crate::ui::inline_editor::EditorMode;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -728,7 +746,11 @@ fn test_click_rendered_note_line_and_enter_launch_live_preview_without_breaking_
         "# ClickNote\n\nPlain editable paragraph line\n\n- [ ] Direct toggle task\n\nSee [[TargetNote]] link\n",
     )
     .unwrap();
-    fs::write(tmp.path().join("TargetNote.md"), "# TargetNote\n\nLinked!\n").unwrap();
+    fs::write(
+        tmp.path().join("TargetNote.md"),
+        "# TargetNote\n\nLinked!\n",
+    )
+    .unwrap();
 
     let (mut app, mut ui) = make_harness(tmp.path(), "ClickVault");
     app.open_note(&mut ui, "ClickNote.md", false);
@@ -764,7 +786,10 @@ fn test_click_rendered_note_line_and_enter_launch_live_preview_without_breaking_
     assert_eq!(ed.mode, EditorMode::Rendered);
     let (ln, col) = ed.cursor_line_col();
     assert_eq!(ln, 3, "cursor must land on paragraph source line 3");
-    assert!(col >= 5, "cursor col should land near clicked column, got {col}");
+    assert!(
+        col >= 5,
+        "cursor col should land near clicked column, got {col}"
+    );
 
     // Esc cleanly exits inline edit back to Canvas navigation
     app.dispatch(Action::FinishInlineEdit, &mut ui);
@@ -833,7 +858,9 @@ fn test_esc_after_live_edit_keeps_typed_text_visible_across_long_notes_frontmatt
     for i in 1..=25 {
         long_md.push_str(&format!("Paragraph line {i}\n\n"));
     }
-    long_md.push_str("- Parent item\n  - Nested child\n\n  Continuation paragraph after nested list\n");
+    long_md.push_str(
+        "- Parent item\n  - Nested child\n\n  Continuation paragraph after nested list\n",
+    );
     fs::write(tmp.path().join("Long.md"), &long_md).unwrap();
 
     let (mut app, mut ui) = make_harness(tmp.path(), "LongVault");
@@ -843,7 +870,10 @@ fn test_esc_after_live_edit_keeps_typed_text_visible_across_long_notes_frontmatt
     let body_start_line = {
         let detail = app.active_note.as_ref().unwrap();
         assert!(
-            detail.parsed.body_plain.contains("Continuation paragraph after nested list"),
+            detail
+                .parsed
+                .body_plain
+                .contains("Continuation paragraph after nested list"),
             "continuation paragraph after nested list must not be dropped"
         );
         detail.parsed.body_start_line
@@ -863,7 +893,10 @@ fn test_esc_after_live_edit_keeps_typed_text_visible_across_long_notes_frontmatt
     if let Some(ref mut ed) = ui.inline_editor {
         ed.composer.move_doc_end(false);
     }
-    app.dispatch(Action::Paste("\n\nTypedAtBottomVisibleOnEsc".into()), &mut ui);
+    app.dispatch(
+        Action::Paste("\n\nTypedAtBottomVisibleOnEsc".into()),
+        &mut ui,
+    );
     app.dispatch(Action::FinishInlineEdit, &mut ui);
     assert!(ui.inline_editor.is_none());
     assert!(ui.canvas_follow_selected);
@@ -948,8 +981,7 @@ fn p0_space_in_files_sidebar_toggles_folder_and_never_writes_open_notes_task() {
     )
     .expect("Space maps to an action");
     assert_eq!(space, Action::ToggleSelectedTask);
-    let task_checked =
-        |app: &AppState| app.active_note.as_ref().unwrap().parsed.tasks[0].checked;
+    let task_checked = |app: &AppState| app.active_note.as_ref().unwrap().parsed.tasks[0].checked;
 
     // Space on a folder row collapses, then re-expands, that folder only.
     app.dispatch(space.clone(), &mut ui);

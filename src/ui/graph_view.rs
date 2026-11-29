@@ -719,11 +719,7 @@ pub fn compute_graph_layout(graph: &GraphData) -> HashMap<String, (f64, f64)> {
     } else {
         Vec::new()
     };
-    let mut next_node = if use_grid {
-        vec![-1i32; n]
-    } else {
-        Vec::new()
-    };
+    let mut next_node = if use_grid { vec![-1i32; n] } else { Vec::new() };
 
     #[derive(Clone, Copy)]
     struct RepParams {
@@ -786,10 +782,10 @@ pub fn compute_graph_layout(graph: &GraphData) -> HashMap<String, (f64, f64)> {
             cell_head.fill(-1);
             // Insert in reverse so each cell's linked list iterates in ascending node index order.
             for i in (0..n).rev() {
-                let cx = (((xs[i] - 0.08) * inv_cell_x) as isize).clamp(0, grid_w as isize - 1)
-                    as usize;
-                let cy = (((ys[i] - 0.08) * inv_cell_y) as isize).clamp(0, grid_h as isize - 1)
-                    as usize;
+                let cx =
+                    (((xs[i] - 0.08) * inv_cell_x) as isize).clamp(0, grid_w as isize - 1) as usize;
+                let cy =
+                    (((ys[i] - 0.08) * inv_cell_y) as isize).clamp(0, grid_h as isize - 1) as usize;
                 let cell = cy * grid_w + cx;
                 next_node[i] = cell_head[cell];
                 cell_head[cell] = i as i32;

@@ -206,10 +206,7 @@ impl McpServer {
                         if exists {
                             let _ = self.storage.sync_vault(&v);
                         }
-                        let active = self
-                            .default_vault
-                            .as_ref()
-                            .is_some_and(|dv| v.id == dv.id);
+                        let active = self.default_vault.as_ref().is_some_and(|dv| v.id == dv.id);
                         let count = self.storage.note_count(&v.id).unwrap_or(0);
                         VaultSummary {
                             id: v.id,
@@ -1172,12 +1169,7 @@ impl ToolAnnotations {
     }
 }
 
-fn tool(
-    name: &str,
-    description: &str,
-    annotations: ToolAnnotations,
-    input_schema: Value,
-) -> Value {
+fn tool(name: &str, description: &str, annotations: ToolAnnotations, input_schema: Value) -> Value {
     json!({
         "name": name,
         "description": description,
@@ -1207,7 +1199,11 @@ mod tests {
             "---\nzeta: 42\nalpha: draft\nowner:\n  name: alice\naliases:\n  - TAlias\ntags:\n  - design\n---\n\n# Overview\n\nSee [[Other]] and [Docs](https://example.com/docs).\n![[Attachments/diagram.png]]\n\n- [ ] Ship fix\n- [x] Write test\n",
         )
         .unwrap();
-        fs::write(root.join("Other.md"), "# Other\n\nLinks back to [[Target]].\n").unwrap();
+        fs::write(
+            root.join("Other.md"),
+            "# Other\n\nLinks back to [[Target]].\n",
+        )
+        .unwrap();
         fs::write(root.join("Plain.md"), "# Plain\n\nNo frontmatter here.\n").unwrap();
 
         let vault = vault_from_dir(&root, Some("TestVault"));
@@ -1352,7 +1348,10 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(init["result"]["protocolVersion"], PROTOCOL_VERSION);
-        assert_eq!(init["result"]["serverInfo"]["name"], "@bitefoundry/obsidian");
+        assert_eq!(
+            init["result"]["serverInfo"]["name"],
+            "@bitefoundry/obsidian"
+        );
 
         let ping = mcp
             .handle_rpc(&json!({
@@ -1382,9 +1381,12 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(list_vaults["result"]["isError"], false);
-        let vaults_payload: Value =
-            serde_json::from_str(list_vaults["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let vaults_payload: Value = serde_json::from_str(
+            list_vaults["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         let vaults = vaults_payload["vaults"].as_array().unwrap();
         assert!(
             vaults.iter().all(|v| v["active"] == false),
@@ -1478,7 +1480,9 @@ mod tests {
                 "tool '{name}' missing boolean readOnlyHint"
             );
             assert!(
-                ann.get("destructiveHint").and_then(Value::as_bool).is_some(),
+                ann.get("destructiveHint")
+                    .and_then(Value::as_bool)
+                    .is_some(),
                 "tool '{name}' missing boolean destructiveHint"
             );
             assert!(

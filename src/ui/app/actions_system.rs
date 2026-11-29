@@ -62,7 +62,6 @@ impl AppState {
                 }
             }
 
-
             Action::SwitchVault(vault_id) => {
                 if let Some(next) = self.vaults.iter().find(|v| v.id == vault_id).cloned() {
                     if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {

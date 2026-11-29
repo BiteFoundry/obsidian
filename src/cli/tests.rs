@@ -285,8 +285,7 @@ fn preserves_known_flags_missing_values_help_equals_and_positional_separator() {
             "--help",
         ][..],
     ] {
-        let err =
-            parse(help_argv).expect_err(&format!("expected DisplayHelp for {help_argv:?}"));
+        let err = parse(help_argv).expect_err(&format!("expected DisplayHelp for {help_argv:?}"));
         assert_eq!(
             err.kind(),
             ErrorKind::DisplayHelp,

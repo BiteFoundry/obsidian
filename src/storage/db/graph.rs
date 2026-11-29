@@ -5,7 +5,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use anyhow::Result;
 use rusqlite::params;
 
-use super::{notes::load_tags_map, search::{extract_context_snippet, first_line_preview}, Storage};
+use super::{
+    notes::load_tags_map,
+    search::{extract_context_snippet, first_line_preview},
+    Storage,
+};
 use crate::{
     config::VaultProfile,
     models::{

@@ -2,12 +2,7 @@
 
 use std::fs;
 
-use obsidian_cli::{
-    config::AppConfig,
-    mcp::McpServer,
-    storage::Storage,
-    vault::vault_from_dir,
-};
+use obsidian_cli::{config::AppConfig, mcp::McpServer, storage::Storage, vault::vault_from_dir};
 use serde_json::Value;
 
 pub(crate) fn seed_vault(root: &std::path::Path) {
@@ -78,7 +73,10 @@ Supports [[RFC-042]] and Korean 검색 메모.
     .unwrap();
 }
 
-pub(crate) fn isolated_cli(test_root: &std::path::Path, vault: &std::path::Path) -> std::process::Command {
+pub(crate) fn isolated_cli(
+    test_root: &std::path::Path,
+    vault: &std::path::Path,
+) -> std::process::Command {
     let mut command = isolated_cli_base(test_root);
     command.arg("--vault").arg(vault);
     command
@@ -92,7 +90,6 @@ pub(crate) fn isolated_cli_base(test_root: &std::path::Path) -> std::process::Co
         .env("OBSIDIAN_APP_CONFIG_PATH", test_root.join("obsidian.json"));
     command
 }
-
 
 pub(crate) fn plan_mcp_server(root: &std::path::Path) -> McpServer {
     let vault = vault_from_dir(root, Some("PlanVault"));
@@ -109,7 +106,9 @@ pub(crate) fn plan_json_keys(v: &Value) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-pub(crate) fn plan_snapshot_dir(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+pub(crate) fn plan_snapshot_dir(
+    root: &std::path::Path,
+) -> std::collections::BTreeMap<String, Vec<u8>> {
     fn walk(
         base: &std::path::Path,
         dir: &std::path::Path,
@@ -161,4 +160,3 @@ pub(crate) fn seed_plan_paging_vault(root: &std::path::Path) {
     )
     .unwrap();
 }
-

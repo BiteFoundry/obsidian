@@ -718,7 +718,10 @@ fn register_native_watcher(vault_root: &Path) -> Option<NativeWatchBinding> {
     )
     .ok()?;
 
-    if watcher.watch(&watch_root, RecursiveMode::Recursive).is_err() {
+    if watcher
+        .watch(&watch_root, RecursiveMode::Recursive)
+        .is_err()
+    {
         return None;
     }
 
@@ -1707,8 +1710,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_native_watcher_suppresses_same_connection_self_write_echo_but_emits_cross_process_write()
-    {
+    async fn test_native_watcher_suppresses_same_connection_self_write_echo_but_emits_cross_process_write(
+    ) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("EchoVault");
         fs::create_dir_all(&root).unwrap();

@@ -803,14 +803,8 @@ fn render_block_into(
             let preview_w = width
                 .saturating_sub(prefix_w + 2)
                 .clamp(1, u16::MAX as usize) as u16;
-            let rendered_html = bitefoundry_html::render_dom(
-                &doc,
-                preview_w,
-                &html_theme,
-                None,
-                None,
-                show_hrefs,
-            );
+            let rendered_html =
+                bitefoundry_html::render_dom(&doc, preview_w, &html_theme, None, None, show_hrefs);
             let mut non_blank: Vec<Line<'static>> = rendered_html
                 .lines
                 .into_iter()
@@ -1086,10 +1080,7 @@ fn render_block_into(
             let marker = format!("{pad}  • ");
             let cont_spaces = " ".repeat(UnicodeWidthStr::width(marker.as_str()));
             let mut first_pfx = outer_prefix.to_vec();
-            first_pfx.push(Span::styled(
-                marker,
-                Style::default().fg(theme.accent_soft),
-            ));
+            first_pfx.push(Span::styled(marker, Style::default().fg(theme.accent_soft)));
             let mut cont_pfx = outer_prefix.to_vec();
             cont_pfx.push(Span::raw(cont_spaces));
 
@@ -1126,10 +1117,7 @@ fn render_block_into(
             let marker = format!("{pad}  {number}. ");
             let cont_spaces = " ".repeat(UnicodeWidthStr::width(marker.as_str()));
             let mut first_pfx = outer_prefix.to_vec();
-            first_pfx.push(Span::styled(
-                marker,
-                Style::default().fg(theme.accent_soft),
-            ));
+            first_pfx.push(Span::styled(marker, Style::default().fg(theme.accent_soft)));
             let mut cont_pfx = outer_prefix.to_vec();
             cont_pfx.push(Span::raw(cont_spaces));
 
@@ -1667,11 +1655,7 @@ mod tests {
         models::{CalloutKind, NoteDetail, NoteSummary},
         storage::Storage,
         sync::{FocusTarget, SyncCommand, SyncController},
-        vault::{
-            fs::toggle_task_at_line_verified,
-            parser::parse_markdown,
-            vault_from_dir,
-        },
+        vault::{fs::toggle_task_at_line_verified, parser::parse_markdown, vault_from_dir},
     };
 
     fn render_note_lines(md: &str, title: &str, width: usize) -> (NoteDetail, Vec<RenderedLine>) {
@@ -1807,7 +1791,9 @@ mod tests {
         if let NoteBlock::Table { rows, .. } = table {
             let cell0 = &rows[0][0];
             assert!(
-                cell0.iter().any(|s| matches!(s, InlineSpan::Bold { text } if text == "Bold")),
+                cell0
+                    .iter()
+                    .any(|s| matches!(s, InlineSpan::Bold { text } if text == "Bold")),
                 "expected Bold span in table cell, got: {cell0:?}"
             );
             assert!(
@@ -1817,7 +1803,9 @@ mod tests {
                 "expected Wikilink span in table cell, got: {cell0:?}"
             );
             assert!(
-                cell0.iter().any(|s| matches!(s, InlineSpan::Code { text } if text == "code")),
+                cell0
+                    .iter()
+                    .any(|s| matches!(s, InlineSpan::Code { text } if text == "code")),
                 "expected Code span in table cell, got: {cell0:?}"
             );
         }
@@ -1827,7 +1815,15 @@ mod tests {
             .parsed
             .blocks
             .iter()
-            .find(|b| matches!(b, NoteBlock::Callout { callout_kind: CalloutKind::Note, .. }))
+            .find(|b| {
+                matches!(
+                    b,
+                    NoteBlock::Callout {
+                        callout_kind: CalloutKind::Note,
+                        ..
+                    }
+                )
+            })
             .expect("expected outer Note callout");
         if let NoteBlock::Callout { body_blocks, .. } = outer_callout {
             assert!(
@@ -1913,13 +1909,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let note_file = tmp.path().join("TrackC.md");
         std::fs::write(&note_file, md).unwrap();
-        let now_checked = toggle_task_at_line_verified(
-            &note_file,
-            task.line_no,
-            Some(&task.text),
-            Some(false),
-        )
-        .expect("toggle_task_at_line_verified must succeed with exact 1-based line_no");
+        let now_checked =
+            toggle_task_at_line_verified(&note_file, task.line_no, Some(&task.text), Some(false))
+                .expect("toggle_task_at_line_verified must succeed with exact 1-based line_no");
         assert!(now_checked);
         let updated = std::fs::read_to_string(&note_file).unwrap();
         assert!(updated.contains("- [x] Verify exact line_no toggle"));
@@ -1947,8 +1939,20 @@ mod tests {
                 !ch.is_whitespace()
                     && !matches!(
                         ch,
-                        '┃' | '│' | '▎' | '┌' | '┬' | '┐' | '├' | '┼' | '┤' | '└' | '┴' | '┘'
-                            | '╭' | '╰' | '─'
+                        '┃' | '│'
+                            | '▎'
+                            | '┌'
+                            | '┬'
+                            | '┐'
+                            | '├'
+                            | '┼'
+                            | '┤'
+                            | '└'
+                            | '┴'
+                            | '┘'
+                            | '╭'
+                            | '╰'
+                            | '─'
                     )
             })
             .collect()
@@ -2112,8 +2116,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::write(root.join("ParityNote.md"), md).unwrap();
-        std::fs::write(root.join("Backlinker.md"), "# Backlinker\n\nLinks to [[ParityNote]]!\n")
-            .unwrap();
+        std::fs::write(
+            root.join("Backlinker.md"),
+            "# Backlinker\n\nLinks to [[ParityNote]]!\n",
+        )
+        .unwrap();
 
         let vault = vault_from_dir(root, Some("ParityVault"));
         let mut cfg = AppConfig::default();

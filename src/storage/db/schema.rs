@@ -153,8 +153,7 @@ impl Storage {
 
         if cur_ver < CURRENT_INDEX_VERSION || needs_fts_rebuild {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let tx_ver =
-                tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+            let tx_ver = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
             let tx_fts_sql: Option<String> = tx
                 .query_row(
                     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notes_fts'",
@@ -197,8 +196,8 @@ impl Storage {
                             ), '')
                      FROM notes n",
                 )?;
-                let existing_rows: Vec<(i64, String, String, String, String, String, String)> = stmt
-                    .query_map([], |r| {
+                let existing_rows: Vec<(i64, String, String, String, String, String, String)> =
+                    stmt.query_map([], |r| {
                         Ok((
                             r.get(0)?,
                             r.get(1)?,
@@ -217,7 +216,8 @@ impl Storage {
                         "INSERT INTO notes_fts (rowid, vault_id, rel_path, title, rel_path_text, aliases, tags, body_plain)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     )?;
-                    for (rowid, vid, rp, title, aliases_json, body_plain, tags_text) in existing_rows
+                    for (rowid, vid, rp, title, aliases_json, body_plain, tags_text) in
+                        existing_rows
                     {
                         let aliases_text = if aliases_json == "[]" {
                             String::new()
