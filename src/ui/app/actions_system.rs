@@ -69,7 +69,7 @@ impl AppState {
                     self.active_vault = next.clone();
                     self.cfg.active_vault = next.name.clone();
                     let _ = self.cfg.save();
-                    self.active_note = None;
+                    self.set_active_note(None);
                     self.graph = GraphData::default();
                     self.history.clear();
                     self.preview_cache.clear();

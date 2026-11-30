@@ -240,7 +240,7 @@ impl AppState {
                         .load_note_detail(&self.active_vault, &note_path)
                     {
                         self.cache_inline_images(&detail, ui);
-                        self.active_note = Some(detail);
+                        self.set_active_note(Some(detail));
                     } else {
                         self.apply_live_inline_parse(ui);
                     }

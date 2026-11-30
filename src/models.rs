@@ -107,7 +107,7 @@ impl CalloutKind {
 }
 
 /// Horizontal column alignment inside a Markdown table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TableAlignment {
     #[default]
@@ -117,7 +117,7 @@ pub enum TableAlignment {
 }
 
 /// Inline formatted span inside a Markdown paragraph, heading, list item, table cell, or callout.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InlineSpan {
     Text {
@@ -221,7 +221,7 @@ impl InlineSpan {
 }
 
 /// Parsed Obsidian-flavored Markdown block for rich TUI canvas rendering & interaction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NoteBlock {
     Heading {

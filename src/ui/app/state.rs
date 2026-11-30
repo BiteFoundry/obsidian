@@ -94,6 +94,7 @@ pub struct AppState {
     pub last_index_stats: Option<IndexStats>,
     pub pending_external_editor: Option<PathBuf>,
     pub(crate) data_gen: u64,
+    pub active_note_epoch: u64,
 }
 
 pub struct UiState {
@@ -154,7 +155,7 @@ pub struct UiState {
     pub pending_mouse_capture_sync: Option<bool>,
     pub pending_osc52: Option<String>,
     pub(crate) sidebar_tree_cache: RefCell<Option<SidebarTreeCache>>,
-    pub(crate) canvas_lines_cache: RefCell<Option<CanvasLinesCache>>,
+    pub(crate) canvas_lines_cache: RefCell<CanvasLinesCache>,
 }
 
 impl UiState {
@@ -226,7 +227,7 @@ impl UiState {
             pending_mouse_capture_sync: None,
             pending_osc52: None,
             sidebar_tree_cache: RefCell::new(None),
-            canvas_lines_cache: RefCell::new(None),
+            canvas_lines_cache: RefCell::new(CanvasLinesCache::default()),
         }
     }
 
@@ -301,11 +302,24 @@ impl AppState {
             last_index_stats: None,
             pending_external_editor: None,
             data_gen: 0,
+            active_note_epoch: 0,
         }
     }
 
     #[inline]
     pub(crate) fn bump_data_gen(&mut self) {
         self.data_gen = self.data_gen.wrapping_add(1);
+    }
+
+    pub fn set_active_note(&mut self, detail: Option<NoteDetail>) {
+        let changed = self
+            .active_note
+            .as_ref()
+            .map(|d| d.summary.rel_path.as_str())
+            != detail.as_ref().map(|d| d.summary.rel_path.as_str());
+        self.active_note = detail;
+        if changed {
+            self.active_note_epoch = self.active_note_epoch.wrapping_add(1);
+        }
     }
 }

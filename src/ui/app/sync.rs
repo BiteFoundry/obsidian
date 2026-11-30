@@ -95,7 +95,7 @@ impl AppState {
                         self.storage.load_note_detail(&self.active_vault, &ed_path)
                     {
                         self.cache_inline_images(&detail, ui);
-                        self.active_note = Some(detail);
+                        self.set_active_note(Some(detail));
                     }
                 }
                 EditorDiskState::Modified { text, hash } => {
@@ -107,7 +107,7 @@ impl AppState {
                             self.storage.load_note_detail(&self.active_vault, &ed_path)
                         {
                             self.cache_inline_images(&detail, ui);
-                            self.active_note = Some(detail);
+                            self.set_active_note(Some(detail));
                         } else {
                             self.apply_live_inline_parse(ui);
                         }
@@ -174,28 +174,28 @@ impl AppState {
         if let Some(rp) = current_path {
             if let Ok(detail) = self.storage.load_note_detail(&self.active_vault, &rp) {
                 self.cache_inline_images(&detail, ui);
-                self.active_note = Some(detail);
+                self.set_active_note(Some(detail));
             } else if let Some(first) = self.notes.first() {
                 let first_rp = first.rel_path.clone();
                 if let Ok(detail) = self.storage.load_note_detail(&self.active_vault, &first_rp) {
                     self.cache_inline_images(&detail, ui);
-                    self.active_note = Some(detail);
+                    self.set_active_note(Some(detail));
                 } else {
-                    self.active_note = None;
+                    self.set_active_note(None);
                 }
                 ui.canvas_scroll = 0;
                 ui.canvas_selected_block = 0;
                 ui.canvas_follow_selected = true;
                 ui.inspector_selected = 0;
             } else {
-                self.active_note = None;
+                self.set_active_note(None);
                 ui.canvas_scroll = 0;
                 ui.canvas_selected_block = 0;
                 ui.canvas_follow_selected = true;
                 ui.inspector_selected = 0;
             }
         } else {
-            self.active_note = None;
+            self.set_active_note(None);
             ui.canvas_scroll = 0;
             ui.canvas_selected_block = 0;
             ui.canvas_follow_selected = true;

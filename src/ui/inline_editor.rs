@@ -241,7 +241,20 @@ impl InlineNoteEditor {
     }
 
     pub fn mark_error(&mut self, err: impl Into<String>) {
+        self.dirty_since = None;
         self.save_status = InlineSaveStatus::Error(err.into());
+    }
+
+    pub fn next_autosave_deadline(&self) -> Option<Instant> {
+        if self.dirty
+            && self.external_conflict.is_none()
+            && !matches!(self.save_status, InlineSaveStatus::Error(_))
+        {
+            self.dirty_since
+                .map(|t| t + Duration::from_millis(INLINE_AUTOSAVE_DEBOUNCE_MS))
+        } else {
+            None
+        }
     }
 
     pub fn is_autosave_due(&self) -> bool {
