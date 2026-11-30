@@ -7,32 +7,32 @@ expression: rendered
  Files (8)             │ [★ Mark] [w Wide] [a Append] [n New] [✎ Edit] [u Links]          │ ▪ 2026-11-20
  ▾ Daily Notes (1)     │ [h Hrefs] [v Img] [H: HTML]                                      │   Review Q4 Architecture R…
    ▪ 2026-11-20  ╭ Obsidian Keybindings · j/k Scroll · Esc Close ──────────────────────────────[✕ Esc]╮out
- ▾ Engineering (5│  Workspace & Navigation                                                            │stic radial + F…
+ ▾ Engineering (5│  Workspace & Go (g)                                                                │stic radial + F…
    ▪ Benchmarks  │    Ctrl+O / Ctrl+K / Ctrl+P  Quick Switcher & Command Palette                      │ Spec
-   ▪ Graph Layout│    Ctrl+S                    Vault Switcher (auto-discovered & registered vaults)  │yped JSON-RPC 2…
-   ▪ MCP Agent Sp│    [ / Ctrl+B                Toggle Left Sidebar                                   │hecklist
-   ▪ SQLite FTS5 │    1 2 3 4 5                 Sidebar tabs: Files · Tags · Bookmarks · Outline · Tas│release readine…
-   ▪ Storage Engi│    B                         Toggle Right Inspector (Backlinks & Outgoing Links)   │ngine
- ▾ Projects (2)  │    Tab / Shift+Tab           Cycle focus across Sidebar, Canvas, and Inspector     │ SQLite WAL (bu…
-▎  ★ Q4 Architect│    Backspace / Alt+Left      Navigate back in note history                         │
-   ▪ Release Chec│    ← / → / Space             Files tree: collapse or go to parent / expand, enter o│Links (4)
-                 │                                                                                    │ngine
-                 │  Obsidian Note Canvas & Knowledge Graph                                            │out
-                 │    G                         Toggle Interactive Knowledge Graph View (Braille Canva│ Spec
-                 │    l / +/- / 0,r / [/]       In Graph View: Scope, Zoom, Reset, Hop Depth          │hecklist
-                 │    D                         Open or create Today's Daily Note                     │
-                 │    Space / x                 Toggle live Markdown checkbox right in the .md file   │
-                 │    Enter                     Follow [[wikilink]], open note, or jump to heading    │
-                 │    a / n                     Quick Append / New Note                               │2)
-                 │    e / Ctrl+E                Inline live edit in pane / Open in external $EDITOR   │tecture RFC
-                 │    b / w / h                 Toggle Bookmark / Centered-Full Width / Inline Hrefs  │llars
+   ▪ Graph Layout│    z                         Toggle Pane Zoom (Esc unzoom)                         │yped JSON-RPC 2…
+   ▪ MCP Agent Sp│    g s                       Go to Sidebar / Files                                 │hecklist
+   ▪ SQLite FTS5 │    g n                       Go to Note canvas                                     │release readine…
+   ▪ Storage Engi│    g r                       Go to Knowledge Graph view                            │ngine
+ ▾ Projects (2)  │    g b                       Go to Backlinks / Outline                             │ SQLite WAL (bu…
+▎  ★ Q4 Architect│    g g                       Jump to top                                           │
+   ▪ Release Chec│    G                         Jump to bottom                                        │Links (4)
+                 │    Ctrl+S                    Switch Vault (discovered & registered)                │ngine
+                 │    [ / Ctrl+B                Toggle Left Sidebar                                   │out
+                 │    1 2 3 4 5                 Sidebar tabs: Files · Tags · Bookmarks · Outline · Tas│ Spec
+                 │    B                         Toggle Right Inspector (Backlinks & Outgoing)         │hecklist
+                 │    Tab / Shift+Tab           Cycle focus across Sidebar, Canvas, and Inspector     │
+                 │    Backspace / Alt+Left      Navigate back in note history                         │
+                 │    J                         Scroll note preview down 3 lines (from Sidebar)       │
+                 │    K                         Scroll note preview up 3 lines (from Sidebar)         │2)
+                 │    Ctrl+D                    Scroll note preview half-page down (from Sidebar)     │tecture RFC
+                 │    Ctrl+U                    Scroll note preview half-page up (from Sidebar)       │llars
                  │                                                                                    │
-                 │  Media, Links & System                                                             │
-                 │    u                         Link Extractor overlay (wikilinks & external URLs)    │
-                 │    v / Alt+V                 HD Image Preview modal (Kitty/iTerm2/Sixel/Halfblock) │
-                 │    H                         Interactive HTML Preview modal (QuickJS, m Raw, o Brow│
-                 │    Ctrl+V / Ctrl+F           Paste clipboard PNG / File Picker (z zoxide jump)     │re #knowledge-g…
-                 │    y / X                     Copy code or note Markdown / Move note to .trash/     │─────────────────
+                 │  Notes, Yank (y) & Graph                                                           │
+                 │    y m                       Copy note Markdown / code block                       │
+                 │    y y                       Copy note Markdown (quick)                            │
+                 │    y p                       Copy vault path / [[wikilink]]                        │
+                 │    y i                       Copy note title / ID                                  │re #knowledge-g…
+                 │    g r                       Toggle Knowledge Graph View (Braille Canvas)          │─────────────────
                  ╰────────────────────────────────────────────────────────────────────────────────────╯s
                        │                                                                  │  Words: 66  Tags: 3
                        │                                                                  │  In: 5  Out: 4  Tasks: 1/3

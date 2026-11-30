@@ -546,7 +546,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
                 ..
             } => {
                 let indent = "  ".repeat(tree_indent_levels(*depth, w));
-                let arrow = if *expanded { "▾" } else { "▸" };
+                let arrow = if *expanded {
+                    ui.icons.folder_open
+                } else {
+                    ui.icons.folder
+                };
                 let count_suffix = format!(" ({count})");
                 let count_w = UnicodeWidthStr::width(count_suffix.as_str());
                 let avail = w.saturating_sub(1 + indent.len() + 2 + count_w);
@@ -570,13 +574,27 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
             } => {
                 let indent = "  ".repeat(tree_indent_levels(*depth, w));
                 let marker = if is_active_note {
-                    "▎"
+                    if ui.icons.is_ascii() {
+                        "|"
+                    } else {
+                        "▎"
+                    }
                 } else if is_sel && focused {
-                    "▸"
+                    ui.icons.chevron_right
                 } else {
                     " "
                 };
-                let icon = if *is_bookmarked { "★ " } else { "▪ " };
+                let icon = if *is_bookmarked {
+                    if ui.icons.is_ascii() {
+                        "* "
+                    } else {
+                        "★ "
+                    }
+                } else if ui.icons.is_ascii() {
+                    "- "
+                } else {
+                    "▪ "
+                };
                 let avail = w.saturating_sub(indent.len() + 4);
                 Line::from(vec![
                     Span::styled(

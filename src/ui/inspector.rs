@@ -109,7 +109,7 @@ pub fn draw(
         cont: &stat_cont,
     };
     let mut stats_lines: Vec<Line<'static>> = vec![Line::from(Span::styled(
-        truncate_width(" ◈ Note Stats", w),
+        truncate_width(&format!(" {} Note Stats", ui.icons.comment), w),
         Style::default()
             .fg(theme.accent)
             .add_modifier(Modifier::BOLD),

@@ -26,6 +26,10 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "NAME")]
     pub theme: Option<String>,
 
+    /// Use pure 7-bit ASCII glyphs instead of Unicode icons (also enabled by BITEFOUNDRY_ASCII=1 or TERM=dumb).
+    #[arg(long, global = true)]
+    pub no_nerd_fonts: bool,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
@@ -68,6 +72,12 @@ pub enum Commands {
         /// With --json, embed the full note detail instead of the compact note object.
         #[arg(long)]
         full: bool,
+        /// Render the daily note with styled ANSI formatting using the terminal's color tier (honors NO_COLOR).
+        #[arg(short = 'p', long = "print")]
+        print: bool,
+        /// Pipe rendered output through $PAGER (implies --print when not --json).
+        #[arg(long)]
+        pager: bool,
     },
     /// List incoming linked mentions (backlinks) to a note.
     Backlinks {
@@ -209,7 +219,7 @@ pub enum NotesCmd {
         #[arg(long, conflicts_with_all = ["limit", "cursor"])]
         all: bool,
     },
-    /// Read raw Markdown, or add --json for a compact object (--full for all metadata).
+    /// Read raw Markdown, styled ANSI (-p/--print), or add --json for a compact object (--full for all metadata).
     Read {
         note: String,
         /// With --json, return the compact note object. This is the default; kept for compatibility.
@@ -218,6 +228,12 @@ pub enum NotesCmd {
         /// With --json, return summary, parsed, backlinks, outgoing_links, and images.
         #[arg(long, conflicts_with = "compact")]
         full: bool,
+        /// Render the note with styled ANSI formatting using the terminal's color tier (honors NO_COLOR).
+        #[arg(short = 'p', long = "print")]
+        print: bool,
+        /// Pipe rendered output through $PAGER (implies --print when not --json).
+        #[arg(long)]
+        pager: bool,
     },
     /// Create a new note atomically.
     Create {

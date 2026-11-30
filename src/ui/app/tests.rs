@@ -152,8 +152,14 @@ fn p0_right_click_sidebar_row_targets_clicked_note_not_active_note() {
     app.dispatch(Action::OpenContextMenu { col: 5, row: 5 }, &mut ui);
     assert!(matches!(ui.overlay, Some(Overlay::Confirm(_))));
 
-    // Confirm trash -> Beta is trashed, Alpha survives!
+    // Muscle-memory Enter / lowercase 'y' are ignored on destructive delete confirm!
+    app.dispatch(Action::Activate, &mut ui);
     app.dispatch(Action::Input('y'), &mut ui);
+    assert!(matches!(ui.overlay, Some(Overlay::Confirm(_))));
+    assert!(tmp.path().join("Beta.md").is_file());
+
+    // Confirm trash with Shift+Y -> Beta is trashed, Alpha survives!
+    app.dispatch(Action::Input('Y'), &mut ui);
     assert!(tmp.path().join("Alpha.md").is_file());
     assert!(!tmp.path().join("Beta.md").exists());
 }
@@ -1856,4 +1862,353 @@ fn wave_m1_alt_m_toggles_mouse_capture_and_clears_hover() {
         .toasts
         .latest()
         .is_some_and(|t| t.message.contains("Mouse capture ON")));
+}
+
+fn render_text(app: &AppState, ui: &mut UiState, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|f| {
+            let _ = ui::draw(f, app, ui);
+        })
+        .unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect()
+}
+
+#[test]
+fn wave_s2_pane_zoom_korean_ime_esc_unzoom_and_text_input_guard() {
+    use crate::ui::event::resolve_key_with_leader;
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Alpha.md"), "# Alpha\n\nBody text.\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "ZoomVault");
+    app.open_note(&mut ui, "Alpha.md", false);
+    ui.show_sidebar = true;
+    ui.show_inspector = true;
+    ui.focus = Focus::Canvas;
+
+    let normal_map = draw_frame(&app, &mut ui, 120, 34);
+    assert!(normal_map
+        .region_of(HitTarget::Pane(Focus::Sidebar))
+        .is_some());
+    assert!(normal_map
+        .region_of(HitTarget::Pane(Focus::Inspector))
+        .is_some());
+    let normal_canvas_w = ui.last_canvas_pane_area.width;
+
+    // `z` zooms active Note pane -> hides Sidebar & Inspector, expands Canvas, shows ZOOM + [z] Unzoom.
+    let act_z = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(act_z, Some(Action::ToggleZoom));
+    app.dispatch(act_z.unwrap(), &mut ui);
+    assert_eq!(ui.zoomed_pane, Some(Focus::Canvas));
+
+    let zoomed_map = draw_frame(&app, &mut ui, 120, 34);
+    assert!(zoomed_map
+        .region_of(HitTarget::Pane(Focus::Sidebar))
+        .is_none());
+    assert!(zoomed_map
+        .region_of(HitTarget::Pane(Focus::Inspector))
+        .is_none());
+    assert!(ui.last_canvas_pane_area.width > normal_canvas_w);
+    let zoomed_text = render_text(&app, &mut ui, 120, 34);
+    assert!(zoomed_text.contains("ZOOM"), "text:\n{zoomed_text}");
+    assert!(zoomed_text.contains("[z] Unzoom"), "text:\n{zoomed_text}");
+
+    // `Esc` unzooms when no overlay/leader/editor is active.
+    let act_esc = resolve_key_with_leader(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut ui);
+    assert_eq!(act_esc, Some(Action::ToggleZoom));
+    app.dispatch(act_esc.unwrap(), &mut ui);
+    assert_eq!(ui.zoomed_pane, None);
+
+    // Korean 2-beolsik `ㅋ` maps to `z` -> toggles zoom on Graph pane too, and `Esc` unzooms BEFORE exiting Graph!
+    app.dispatch(Action::ToggleGraphView, &mut ui);
+    assert_eq!(ui.canvas_mode, CanvasMode::Graph);
+    let act_ko = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅋ'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(act_ko, Some(Action::ToggleZoom));
+    app.dispatch(act_ko.unwrap(), &mut ui);
+    assert_eq!(ui.zoomed_pane, Some(Focus::Canvas));
+
+    let esc_unzoom_graph =
+        resolve_key_with_leader(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut ui);
+    assert_eq!(esc_unzoom_graph, Some(Action::ToggleZoom));
+    app.dispatch(esc_unzoom_graph.unwrap(), &mut ui);
+    assert_eq!(ui.zoomed_pane, None);
+    assert_eq!(ui.canvas_mode, CanvasMode::Graph);
+
+    // Second `Esc` (when unzoomed) exits Graph view back to Note mode.
+    let esc_exit_graph =
+        resolve_key_with_leader(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut ui);
+    assert_eq!(esc_exit_graph, Some(Action::ToggleGraphView));
+    app.dispatch(esc_exit_graph.unwrap(), &mut ui);
+    assert_eq!(ui.canvas_mode, CanvasMode::Note);
+
+    // While typing in inline editor, `z` types literal `'z'` and does NOT toggle zoom!
+    app.dispatch(Action::OpenNoteEditor, &mut ui);
+    assert!(ui.is_text_input_active());
+    let typing_z = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(typing_z, Some(Action::Input('z')));
+    assert_eq!(ui.zoomed_pane, None);
+}
+
+#[test]
+fn wave_s2_sidebar_list_focus_preview_scroll_and_korean_ime() {
+    use crate::ui::event::resolve_key_with_leader;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut long_note = String::from("# LongNote\n\n");
+    for i in 1..=60 {
+        long_note.push_str(&format!(
+            "Paragraph line number {i} for preview scrolling.\n\n"
+        ));
+    }
+    fs::write(tmp.path().join("LongNote.md"), &long_note).unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "PreviewScrollVault");
+    app.open_note(&mut ui, "LongNote.md", false);
+    draw_frame(&app, &mut ui, 120, 34);
+
+    // Focus Sidebar (Files tab): Shift+J (+3), Shift+K (-3), Ctrl+D (+half-page), Ctrl+U (-half-page)
+    // scroll note preview directly without moving focus off Sidebar!
+    ui.focus = Focus::Sidebar;
+    ui.sidebar_tab = SidebarTab::Files;
+    ui.canvas_scroll = 0;
+
+    let act_j = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT),
+        &mut ui,
+    );
+    assert_eq!(act_j, Some(Action::PreviewScrollDown));
+    app.dispatch(act_j.unwrap(), &mut ui);
+    assert_eq!(ui.focus, Focus::Sidebar);
+    assert_eq!(ui.canvas_scroll, 3);
+    assert!(!ui.canvas_follow_selected);
+
+    // Korean 2-beolsik Shift+ㅓ -> 'J' (+3) and Shift+ㅏ -> 'K' (-3)
+    let act_ko_j = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅓ'), KeyModifiers::SHIFT),
+        &mut ui,
+    );
+    assert_eq!(act_ko_j, Some(Action::PreviewScrollDown));
+    app.dispatch(act_ko_j.unwrap(), &mut ui);
+    assert_eq!(ui.canvas_scroll, 6);
+
+    let act_ko_k = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅏ'), KeyModifiers::SHIFT),
+        &mut ui,
+    );
+    assert_eq!(act_ko_k, Some(Action::PreviewScrollUp));
+    app.dispatch(act_ko_k.unwrap(), &mut ui);
+    assert_eq!(ui.canvas_scroll, 3);
+    assert_eq!(ui.focus, Focus::Sidebar);
+
+    // Outline tab + Ctrl+D / Ctrl+U (and Korean Ctrl+ㅇ / Ctrl+ㅕ)
+    ui.sidebar_tab = SidebarTab::Outline;
+    let act_cd = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅇ'), KeyModifiers::CONTROL),
+        &mut ui,
+    );
+    assert_eq!(act_cd, Some(Action::PreviewScrollHalfPageDown));
+    app.dispatch(act_cd.unwrap(), &mut ui);
+    assert_eq!(ui.focus, Focus::Sidebar);
+    assert!(ui.canvas_scroll > 10, "scroll={}", ui.canvas_scroll);
+
+    let after_down = ui.canvas_scroll;
+    let act_cu = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅕ'), KeyModifiers::CONTROL),
+        &mut ui,
+    );
+    assert_eq!(act_cu, Some(Action::PreviewScrollHalfPageUp));
+    app.dispatch(act_cu.unwrap(), &mut ui);
+    assert_eq!(ui.focus, Focus::Sidebar);
+    assert!(ui.canvas_scroll < after_down);
+}
+
+#[test]
+fn wave_s2_which_key_leader_chords_g_and_y_and_ssot_registry() {
+    use crate::ui::action::{ObsidianActionScope, OBSIDIAN_ACTIONS};
+    use crate::ui::event::resolve_key_with_leader;
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("Alpha.md"),
+        "# Alpha\n\nSee [[Beta]].\n\nLine 2.\n\nLine 3.\n",
+    )
+    .unwrap();
+    fs::write(tmp.path().join("Beta.md"), "# Beta\n\nTarget.\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "LeaderVault");
+    app.open_note(&mut ui, "Alpha.md", false);
+
+    // SSOT check: registry exposes help groups, palette items, and leader chords for `g` and `y`.
+    assert!(!OBSIDIAN_ACTIONS.help_groups().is_empty());
+    assert!(OBSIDIAN_ACTIONS.is_leader('g', ObsidianActionScope::Canvas));
+    assert!(OBSIDIAN_ACTIONS.is_leader('y', ObsidianActionScope::Canvas));
+
+    // Pressing `g` activates leader state and renders docked `which-key` popup (`g · Go`).
+    let start_g = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(start_g, Some(Action::StartLeader('g')));
+    app.dispatch(start_g.unwrap(), &mut ui);
+    assert_eq!(ui.leader.map(|l| l.leader), Some('g'));
+
+    let popup_text = render_text(&app, &mut ui, 120, 34);
+    assert!(popup_text.contains("g · Go"), "text:\n{popup_text}");
+    assert!(
+        popup_text.contains("Go to Sidebar / Files"),
+        "text:\n{popup_text}"
+    );
+    assert!(popup_text.contains("[Esc] Cancel"), "text:\n{popup_text}");
+
+    // `gs` focuses Sidebar/Files
+    let chord_s = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(chord_s, Some(Action::LeaderChord('s')));
+    app.dispatch(chord_s.unwrap(), &mut ui);
+    assert!(ui.leader.is_none());
+    assert_eq!(ui.focus, Focus::Sidebar);
+    assert_eq!(ui.sidebar_tab, SidebarTab::Files);
+
+    // `gr` opens Knowledge Graph view
+    app.dispatch(Action::StartLeader('g'), &mut ui);
+    app.dispatch(Action::LeaderChord('r'), &mut ui);
+    assert_eq!(ui.canvas_mode, CanvasMode::Graph);
+    assert_eq!(ui.focus, Focus::Canvas);
+
+    // `gn` returns to Note canvas
+    app.dispatch(Action::StartLeader('g'), &mut ui);
+    app.dispatch(Action::LeaderChord('n'), &mut ui);
+    assert_eq!(ui.canvas_mode, CanvasMode::Note);
+    assert_eq!(ui.focus, Focus::Canvas);
+
+    // `gb` focuses Backlinks / Inspector
+    app.dispatch(Action::StartLeader('g'), &mut ui);
+    app.dispatch(Action::LeaderChord('b'), &mut ui);
+    assert_eq!(ui.focus, Focus::Inspector);
+    assert!(ui.show_inspector);
+
+    // `G` jumps to bottom, `gg` jumps back to top
+    ui.focus = Focus::Canvas;
+    let act_big_g = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT),
+        &mut ui,
+    );
+    assert_eq!(act_big_g, Some(Action::JumpBottom));
+    app.dispatch(act_big_g.unwrap(), &mut ui);
+    assert!(ui.canvas_selected_block > 0);
+
+    app.dispatch(Action::StartLeader('g'), &mut ui);
+    app.dispatch(Action::LeaderChord('g'), &mut ui);
+    assert_eq!(ui.canvas_selected_block, 0);
+    assert_eq!(ui.canvas_scroll, 0);
+
+    // `y` leader (`yp`, `yi`, `ym`, `yy`) + Esc cancel + Korean IME `ㅛ` -> `y`
+    let start_y_ko = resolve_key_with_leader(
+        KeyEvent::new(KeyCode::Char('ㅛ'), KeyModifiers::NONE),
+        &mut ui,
+    );
+    assert_eq!(start_y_ko, Some(Action::StartLeader('y')));
+    app.dispatch(start_y_ko.unwrap(), &mut ui);
+    let y_popup = render_text(&app, &mut ui, 120, 34);
+    assert!(y_popup.contains("y · Yank"), "text:\n{y_popup}");
+
+    // Esc cancels leader cleanly
+    let cancel = resolve_key_with_leader(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut ui);
+    assert_eq!(cancel, Some(Action::CancelLeader));
+    app.dispatch(cancel.unwrap(), &mut ui);
+    assert!(ui.leader.is_none());
+
+    // `yp` copies vault path (and emits OSC 52 + toast)
+    app.dispatch(Action::StartLeader('y'), &mut ui);
+    app.dispatch(Action::LeaderChord('p'), &mut ui);
+    assert!(ui.pending_osc52.take().is_some());
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.contains("Alpha.md")));
+
+    // `yi` copies note title/ID
+    app.dispatch(Action::StartLeader('y'), &mut ui);
+    app.dispatch(Action::LeaderChord('i'), &mut ui);
+    assert!(ui.pending_osc52.take().is_some());
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.contains("Alpha")));
+
+    // `ym` & `yy` copy note Markdown
+    for ch in ['m', 'y'] {
+        app.dispatch(Action::StartLeader('y'), &mut ui);
+        app.dispatch(Action::LeaderChord(ch), &mut ui);
+        assert!(ui.pending_osc52.take().is_some());
+    }
+}
+
+#[test]
+fn wave_s2_color_tiers_and_ascii_icons_matrix_render_cleanly() {
+    use bitefoundry_tui_chrome::ASCII_ICONS;
+
+    use crate::ui::theme::Theme;
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("Notes")).unwrap();
+    fs::write(
+        tmp.path().join("Notes/Matrix.md"),
+        "# Matrix\n\nBody text with [[Missing]].\n",
+    )
+    .unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "MatrixVault");
+    app.open_note(&mut ui, "Notes/Matrix.md", false);
+
+    let tiers = [
+        ("TrueColor", Theme::obsidian_dark()),
+        ("Ansi256", Theme::ansi256()),
+        ("Ansi16", Theme::ansi16()),
+        ("NoColor", Theme::no_color()),
+    ];
+
+    for (name, theme) in tiers {
+        ui.theme = theme;
+        ui.icons = ASCII_ICONS;
+        ui.zoomed_pane = Some(Focus::Canvas);
+        let text = render_text(&app, &mut ui, 100, 28);
+        assert!(
+            text.contains("[S]"),
+            "{name} ASCII top bar must use [S]:\n{text}"
+        );
+        assert!(
+            text.contains("[Z] ZOOM"),
+            "{name} ASCII zoom badge must use [Z] ZOOM:\n{text}"
+        );
+        assert!(
+            text.contains("[z] Unzoom"),
+            "{name} status bar must show [z] Unzoom:\n{text}"
+        );
+        assert!(
+            text.contains("R 1 notes |"),
+            "{name} ASCII status bar must avoid Unicode arrows:\n{text}"
+        );
+
+        ui.zoomed_pane = None;
+        let unzoomed = render_text(&app, &mut ui, 100, 28);
+        assert!(
+            unzoomed.contains("# Note Stats"),
+            "{name} ASCII inspector stats must use # Note Stats:\n{unzoomed}"
+        );
+    }
 }

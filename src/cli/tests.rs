@@ -20,13 +20,13 @@ fn parses_hyphen_values_across_free_text_commands() {
         assert!(daily.json);
         assert!(matches!(
             daily.command,
-            Some(Commands::Daily { date: None, append: Some(ref s), full: false }) if s == sample
+            Some(Commands::Daily { date: None, append: Some(ref s), full: false, .. }) if s == sample
         ));
 
         let daily_eq = parse(&["daily", &format!("--append={sample}")]).unwrap();
         assert!(matches!(
             daily_eq.command,
-            Some(Commands::Daily { date: None, append: Some(ref s), full: false }) if s == sample
+            Some(Commands::Daily { date: None, append: Some(ref s), full: false, .. }) if s == sample
         ));
 
         let created_body =
@@ -364,4 +364,112 @@ fn parses_global_theme_flag_for_tui_and_subcommands() {
     let with_subcmd = parse(&["notes", "list", "--theme", "dracula", "--json"]).unwrap();
     assert_eq!(with_subcmd.theme.as_deref(), Some("dracula"));
     assert!(with_subcmd.json);
+}
+
+#[test]
+fn parses_print_pager_and_no_nerd_fonts_flags_cleanly() {
+    let tui_ascii = parse(&["--no-nerd-fonts"]).unwrap();
+    assert!(tui_ascii.no_nerd_fonts);
+    assert!(tui_ascii.command.is_none());
+
+    let read_short = parse(&["notes", "read", "Welcome.md", "-p"]).unwrap();
+    assert!(!read_short.no_nerd_fonts);
+    assert!(matches!(
+        read_short.command,
+        Some(Commands::Notes {
+            action: NotesCmd::Read {
+                ref note,
+                print: true,
+                pager: false,
+                ..
+            }
+        }) if note == "Welcome.md"
+    ));
+
+    let read_pager = parse(&[
+        "--no-nerd-fonts",
+        "notes",
+        "read",
+        "Welcome.md",
+        "--print",
+        "--pager",
+    ])
+    .unwrap();
+    assert!(read_pager.no_nerd_fonts);
+    assert!(matches!(
+        read_pager.command,
+        Some(Commands::Notes {
+            action: NotesCmd::Read {
+                ref note,
+                print: true,
+                pager: true,
+                ..
+            }
+        }) if note == "Welcome.md"
+    ));
+
+    let daily_print = parse(&["daily", "-p", "--pager"]).unwrap();
+    assert!(matches!(
+        daily_print.command,
+        Some(Commands::Daily {
+            print: true,
+            pager: true,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn ansi_print_mode_emits_truecolor_sgr_and_zero_esc_bytes_for_no_color() {
+    use bitefoundry_theme::TerminalColorTier;
+    use bitefoundry_tui_chrome::{lines_to_ansi_string, ASCII_ICONS, UNICODE_ICONS};
+
+    use crate::{
+        models::{NoteDetail, NoteSummary},
+        ui::{note_view::render_note_print_lines, theme::Theme},
+        vault::parser::parse_markdown,
+    };
+
+    let md = "---\ntags: [rust, tui]\n---\n\n# Architecture\n\n> [!tip] Fast\n> Styled **bold** and `code` with [[Target]].\n\n- [x] Shipped\n- [ ] Next\n";
+    let parsed = parse_markdown("Projects/Architecture.md", "Architecture", md);
+    let detail = NoteDetail {
+        summary: NoteSummary {
+            rel_path: "Projects/Architecture.md".into(),
+            title: "Architecture".into(),
+            tags: vec!["rust".into(), "tui".into()],
+            word_count: 14,
+            is_bookmarked: true,
+            ..Default::default()
+        },
+        raw_markdown: md.to_string(),
+        parsed,
+        backlinks: Vec::new(),
+        outgoing_links: Vec::new(),
+        images: Vec::new(),
+    };
+
+    let tc_lines = render_note_print_lines(&detail, &Theme::obsidian_dark(), UNICODE_ICONS, 80);
+    let tc_ansi = lines_to_ansi_string(&tc_lines, TerminalColorTier::TrueColor);
+    assert!(tc_ansi.contains("\x1b["), "TrueColor must emit SGR escapes");
+    assert!(tc_ansi.contains("38;2;"), "TrueColor must emit RGB escapes");
+    assert!(tc_ansi.contains("Architecture"));
+    assert!(tc_ansi.contains("Shipped"));
+
+    let a256_ansi = lines_to_ansi_string(&tc_lines, TerminalColorTier::Ansi256);
+    assert!(a256_ansi.contains("38;5;"));
+    assert!(!a256_ansi.contains("38;2;"));
+
+    let a16_ansi = lines_to_ansi_string(&tc_lines, TerminalColorTier::Ansi16);
+    assert!(!a16_ansi.contains("38;2;"));
+    assert!(!a16_ansi.contains("38;5;"));
+
+    let nc_lines = render_note_print_lines(&detail, &Theme::no_color(), ASCII_ICONS, 80);
+    let nc_plain = lines_to_ansi_string(&nc_lines, TerminalColorTier::NoColor);
+    assert!(
+        !nc_plain.as_bytes().contains(&0x1b),
+        "NoColor output MUST emit 0 ESC bytes: {nc_plain:?}"
+    );
+    assert!(nc_plain.contains("Architecture"));
+    assert!(nc_plain.contains("[x]"));
+    assert!(nc_plain.contains("[ ]"));
 }

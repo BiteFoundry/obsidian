@@ -1,8 +1,15 @@
-//! Navigation, focus, sidebar/inspector, and graph view action handlers.
+//! Navigation, focus, pane zoom, preview scroll, leader chords, sidebar/inspector, and graph view action handlers.
+
+use std::time::Instant;
+
+use bitefoundry_tui_chrome::LeaderState;
 
 use crate::{
     models::{NoteBlock, SidebarTab},
-    ui::{action::Action, sidebar::build_sidebar_entries},
+    ui::{
+        action::{Action, ObsidianActionScope, OBSIDIAN_ACTIONS},
+        sidebar::build_sidebar_entries,
+    },
 };
 
 use super::{AppState, CanvasMode, Focus, UiState};
@@ -236,13 +243,114 @@ impl AppState {
                 }
             }
 
+            Action::ToggleZoom => {
+                if ui.zoomed_pane.is_some() {
+                    ui.zoomed_pane = None;
+                } else {
+                    ui.zoomed_pane = Some(Focus::Canvas);
+                    ui.focus = Focus::Canvas;
+                }
+            }
+
+            Action::PreviewScrollDown => {
+                ui.canvas_follow_selected = false;
+                ui.canvas_scroll = ui.canvas_scroll.saturating_add(3);
+            }
+            Action::PreviewScrollUp => {
+                ui.canvas_follow_selected = false;
+                ui.canvas_scroll = ui.canvas_scroll.saturating_sub(3);
+            }
+            Action::PreviewScrollHalfPageDown => {
+                let viewport_h = if ui.last_note_content_area.height > 0 {
+                    ui.last_note_content_area.height as usize
+                } else {
+                    ui.term_height.saturating_sub(2) as usize
+                };
+                let step = (viewport_h / 2).max(5);
+                ui.canvas_follow_selected = false;
+                ui.canvas_scroll = ui.canvas_scroll.saturating_add(step);
+            }
+            Action::PreviewScrollHalfPageUp => {
+                let viewport_h = if ui.last_note_content_area.height > 0 {
+                    ui.last_note_content_area.height as usize
+                } else {
+                    ui.term_height.saturating_sub(2) as usize
+                };
+                let step = (viewport_h / 2).max(5);
+                ui.canvas_follow_selected = false;
+                ui.canvas_scroll = ui.canvas_scroll.saturating_sub(step);
+            }
+
+            Action::StartLeader(ch) => {
+                let scope = ObsidianActionScope::from_ui(ui.focus, ui.canvas_mode);
+                if OBSIDIAN_ACTIONS.is_leader(ch, scope) {
+                    ui.leader = Some(LeaderState::new(ch, Instant::now()));
+                }
+            }
+            Action::CancelLeader => {
+                ui.leader = None;
+            }
+            Action::LeaderChord(ch) => {
+                let Some(leader) = ui.leader.take() else {
+                    return;
+                };
+                let scope = ObsidianActionScope::from_ui(ui.focus, ui.canvas_mode);
+                if let Some(id) = OBSIDIAN_ACTIONS.resolve_leader_chord(
+                    leader.leader,
+                    ch.to_ascii_lowercase(),
+                    scope,
+                ) {
+                    self.dispatch_core(id.to_action(), ui);
+                } else {
+                    ui.toasts
+                        .info(format!("Unknown shortcut: {} {ch}", leader.leader));
+                }
+            }
+
+            Action::GoSidebar => {
+                if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
+                    return;
+                }
+                ui.zoomed_pane = None;
+                ui.show_sidebar = true;
+                ui.sidebar_tab = SidebarTab::Files;
+                ui.focus = Focus::Sidebar;
+                self.clamp_selections(ui);
+            }
+            Action::GoNote => {
+                ui.canvas_mode = CanvasMode::Note;
+                ui.focus = Focus::Canvas;
+            }
+            Action::GoGraph => {
+                if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
+                    return;
+                }
+                if ui.canvas_mode != CanvasMode::Graph {
+                    self.refresh_graph(ui);
+                    ui.graph_selected = 0;
+                    ui.canvas_mode = CanvasMode::Graph;
+                }
+                ui.focus = Focus::Canvas;
+            }
+            Action::GoBacklinks => {
+                if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
+                    return;
+                }
+                ui.zoomed_pane = None;
+                ui.show_inspector = true;
+                ui.focus = Focus::Inspector;
+                self.clamp_selections(ui);
+            }
+
             Action::ToggleSidebar => {
+                ui.zoomed_pane = None;
                 ui.show_sidebar = !ui.show_sidebar;
                 if !ui.show_sidebar && ui.focus == Focus::Sidebar {
                     ui.focus = Focus::Canvas;
                 }
             }
             Action::ToggleInspector => {
+                ui.zoomed_pane = None;
                 ui.show_inspector = !ui.show_inspector;
                 if !ui.show_inspector && ui.focus == Focus::Inspector {
                     ui.focus = Focus::Canvas;
@@ -257,6 +365,7 @@ impl AppState {
                 if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
                     return;
                 }
+                ui.zoomed_pane = None;
                 ui.sidebar_tab = tab;
                 ui.sidebar_selected = 0;
                 ui.show_sidebar = true;
@@ -264,7 +373,9 @@ impl AppState {
                 self.clamp_selections(ui);
             }
             Action::ClearTagFilter => {
-                if ui.active_tag_filter.is_some() {
+                if ui.zoomed_pane.is_some() {
+                    ui.zoomed_pane = None;
+                } else if ui.active_tag_filter.is_some() {
                     ui.active_tag_filter = None;
                     ui.sidebar_selected = 0;
                     self.clamp_selections(ui);

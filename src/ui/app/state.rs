@@ -8,6 +8,7 @@ use std::{
 
 use bitefoundry_html::NativeHtmlServer;
 use bitefoundry_theme::ThemePickerLayout;
+use bitefoundry_tui_chrome::{IconSet, LeaderState};
 use bitefoundry_tui_mouse::{
     ClickTracker, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
 };
@@ -107,6 +108,9 @@ pub struct UiState {
     pub focus: Focus,
     pub prev_focus: Focus,
     pub canvas_mode: CanvasMode,
+    pub zoomed_pane: Option<Focus>,
+    pub leader: Option<LeaderState>,
+    pub icons: IconSet,
     pub show_sidebar: bool,
     pub show_inspector: bool,
     pub page_width: PageWidthMode,
@@ -164,6 +168,26 @@ impl UiState {
     }
 
     pub fn from_config_with_theme(cfg: &AppConfig, cli_theme_override: Option<&str>) -> Self {
+        Self::from_config_with_theme_and_icons(cfg, cli_theme_override, IconSet::unicode())
+    }
+
+    pub fn from_config_with_options(
+        cfg: &AppConfig,
+        cli_theme_override: Option<&str>,
+        no_nerd_fonts: bool,
+    ) -> Self {
+        Self::from_config_with_theme_and_icons(
+            cfg,
+            cli_theme_override,
+            IconSet::resolve(no_nerd_fonts),
+        )
+    }
+
+    pub fn from_config_with_theme_and_icons(
+        cfg: &AppConfig,
+        cli_theme_override: Option<&str>,
+        icons: IconSet,
+    ) -> Self {
         let session_theme_override = cli_theme_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -181,6 +205,9 @@ impl UiState {
             focus: Focus::Canvas,
             prev_focus: Focus::Canvas,
             canvas_mode: CanvasMode::Note,
+            zoomed_pane: None,
+            leader: None,
+            icons,
             show_sidebar: cfg.show_sidebar,
             show_inspector: cfg.show_inspector,
             page_width: cfg.page_width,
@@ -235,6 +262,7 @@ impl UiState {
         if self.focus != Focus::Overlay {
             self.prev_focus = self.focus;
         }
+        self.leader = None;
         self.drag_selection.clear();
         self.divider_drag.cancel();
         self.scrollbar_drag.cancel();

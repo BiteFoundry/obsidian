@@ -26,7 +26,8 @@ pub async fn run(cli: Cli) -> Result<()> {
         None => {
             let vault = resolve_active_vault(&cfg, cli.vault.as_deref())?;
             let storage = Storage::open_default()?;
-            tui::run_tui_with_theme(cfg, vault, storage, cli.theme.as_deref()).await
+            tui::run_tui_with_options(cfg, vault, storage, cli.theme.as_deref(), cli.no_nerd_fonts)
+                .await
         }
         Some(Commands::Vaults { action }) => {
             vaults::handle_vaults(&cfg, cli.vault.as_deref(), cli.json, action)
@@ -36,12 +37,32 @@ pub async fn run(cli: Cli) -> Result<()> {
         Some(Commands::Search { query, limit }) => {
             query::handle_search(&cfg, cli.vault.as_deref(), cli.json, query, limit)
         }
-        Some(Commands::Notes { action }) => {
-            notes::handle_notes(&cfg, cli.vault.as_deref(), cli.json, action)
-        }
-        Some(Commands::Daily { date, append, full }) => {
-            notes::handle_daily(&cfg, cli.vault.as_deref(), cli.json, date, append, full)
-        }
+        Some(Commands::Notes { action }) => notes::handle_notes(
+            &cfg,
+            cli.vault.as_deref(),
+            cli.json,
+            cli.theme.as_deref(),
+            cli.no_nerd_fonts,
+            action,
+        ),
+        Some(Commands::Daily {
+            date,
+            append,
+            full,
+            print,
+            pager,
+        }) => notes::handle_daily(
+            &cfg,
+            cli.vault.as_deref(),
+            cli.json,
+            cli.theme.as_deref(),
+            cli.no_nerd_fonts,
+            date,
+            append,
+            full,
+            print,
+            pager,
+        ),
         Some(Commands::Backlinks { note }) => {
             query::handle_backlinks(&cfg, cli.vault.as_deref(), cli.json, note)
         }

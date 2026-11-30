@@ -1,6 +1,10 @@
 //! Terminal keyboard & mouse event -> `Action` translation.
 
-use bitefoundry_tui_chrome::{is_actionable_key, normalize_ime_key, printable_text_char};
+use std::time::Instant;
+
+use bitefoundry_tui_chrome::{
+    is_actionable_key, normalize_ime_key, printable_text_char, WHICH_KEY_TIMEOUT,
+};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -9,11 +13,63 @@ use crate::{
     models::SidebarTab,
     ui::{
         action::Action,
-        app::{CanvasMode, Focus},
+        app::{CanvasMode, Focus, UiState},
         keymap::{KeyCommand, KeyMap},
         overlays::OverlayKind,
     },
 };
+
+/// Leader- and zoom-aware key event resolver that handles active `which-key` leader states
+/// (including expiry, `Esc` cancel, and Korean 2-beolsik IME chord normalization) and `Esc`
+/// unzoom before falling back to [`key_to_action`].
+pub fn resolve_key_with_leader(key: KeyEvent, ui: &mut UiState) -> Option<Action> {
+    if !is_actionable_key(key) {
+        return None;
+    }
+
+    let text_input = ui.is_text_input_active();
+    let now = Instant::now();
+    if let Some(leader) = ui.leader {
+        if leader.is_expired(now, WHICH_KEY_TIMEOUT) || ui.overlay.is_some() || text_input {
+            ui.leader = None;
+        } else {
+            let norm = normalize_ime_key(key);
+            if norm.code == KeyCode::Esc {
+                return Some(Action::CancelLeader);
+            }
+            if matches!(norm.code, KeyCode::Char('c' | 'C' | 'q' | 'Q'))
+                && norm.modifiers.contains(KeyModifiers::CONTROL)
+                && !norm.modifiers.contains(KeyModifiers::ALT)
+            {
+                ui.leader = None;
+                return Some(Action::QuitConfirm);
+            }
+            let has_ctrl_or_alt = norm
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            if !has_ctrl_or_alt {
+                if let KeyCode::Char(ch) = norm.code {
+                    return Some(Action::LeaderChord(ch));
+                }
+            }
+            // Non-chord key dismisses the pending leader and falls through normally.
+            ui.leader = None;
+        }
+    }
+
+    // `Esc` exits pane zoom before exiting Graph View or clearing filters when no overlay,
+    // leader, or inline text editor is active.
+    if ui.overlay.is_none() && !text_input && ui.zoomed_pane.is_some() && key.code == KeyCode::Esc {
+        return Some(Action::ToggleZoom);
+    }
+
+    let effective_focus = if ui.overlay.is_some() {
+        Focus::Overlay
+    } else {
+        ui.focus
+    };
+    key_to_action(key, effective_focus, ui.canvas_mode, &ui.keymap, text_input)
+}
 
 pub fn key_to_action(
     key: KeyEvent,
@@ -102,18 +158,39 @@ pub fn key_to_action(
         };
     }
 
+    // S2.2 List-focus preview scroll: from Sidebar/Inspector panes, `Shift+J`/`Shift+K` (+3/-3)
+    // and `Ctrl+D`/`Ctrl+U` (+half-page/-half-page) scroll the note preview directly without
+    // moving focus (including Korean 2-beolsik IME via `normalize_ime_key` above).
+    if matches!(focus, Focus::Sidebar | Focus::Inspector) && !text_input {
+        if ctrl && !alt {
+            match key.code {
+                KeyCode::Char('d') | KeyCode::Char('D') => {
+                    return Some(Action::PreviewScrollHalfPageDown);
+                }
+                KeyCode::Char('u') | KeyCode::Char('U') => {
+                    return Some(Action::PreviewScrollHalfPageUp);
+                }
+                _ => {}
+            }
+        }
+        if !ctrl && !alt {
+            match key.code {
+                KeyCode::Char('J') => return Some(Action::PreviewScrollDown),
+                KeyCode::Char('K') => return Some(Action::PreviewScrollUp),
+                _ => {}
+            }
+        }
+    }
+
     // Graph View specific shortcuts when viewing Knowledge Graph in Canvas.
     // Handled before global keymap so `r` resets the graph view (instead of RefreshAll)
     // and `[` / `]` adjust hop depth cleanly without clashing with zoom (`+`/`-`).
+    // `z`/`Z` fall through to global pane zoom (`ToggleZoom`).
     if canvas_mode == CanvasMode::Graph && focus == Focus::Canvas && !text_input && !ctrl && !alt {
         match key.code {
             KeyCode::Char('l') | KeyCode::Char('L') => return Some(Action::ToggleGraphScope),
-            KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Char('z') => {
-                return Some(Action::GraphZoomIn);
-            }
-            KeyCode::Char('-') | KeyCode::Char('_') | KeyCode::Char('Z') => {
-                return Some(Action::GraphZoomOut);
-            }
+            KeyCode::Char('+') | KeyCode::Char('=') => return Some(Action::GraphZoomIn),
+            KeyCode::Char('-') | KeyCode::Char('_') => return Some(Action::GraphZoomOut),
             KeyCode::Char(']') => return Some(Action::GraphDepthInc),
             KeyCode::Char('[') => return Some(Action::GraphDepthDec),
             KeyCode::Char('r') | KeyCode::Char('R') | KeyCode::Char('0') => {
@@ -133,9 +210,12 @@ pub fn key_to_action(
             KeyCommand::ThemePicker => Action::OpenOverlay(OverlayKind::ThemePicker),
             KeyCommand::Help => Action::OpenOverlay(OverlayKind::Help),
             KeyCommand::Refresh => Action::RefreshAll,
+            KeyCommand::ToggleZoom => Action::ToggleZoom,
             KeyCommand::ToggleSidebar => Action::ToggleSidebar,
             KeyCommand::ToggleInspector => Action::ToggleInspector,
             KeyCommand::ToggleGraph => Action::ToggleGraphView,
+            KeyCommand::JumpBottom => Action::JumpBottom,
+            KeyCommand::StartLeader(ch) => Action::StartLeader(ch),
             KeyCommand::OpenDaily => Action::OpenDailyNote,
             KeyCommand::ToggleWidth => Action::TogglePageWidth,
             KeyCommand::ToggleBookmark => Action::ToggleBookmark,
@@ -215,7 +295,7 @@ pub fn key_to_action(
         KeyCode::Right => Some(Action::MoveRight),
         KeyCode::PageUp => Some(Action::PageUp),
         KeyCode::PageDown => Some(Action::PageDown),
-        KeyCode::Home | KeyCode::Char('g') => Some(Action::JumpTop),
+        KeyCode::Home => Some(Action::JumpTop),
         KeyCode::End => Some(Action::JumpBottom),
         KeyCode::Enter => Some(Action::Activate),
         KeyCode::Char(' ') | KeyCode::Char('x') => Some(Action::ToggleSelectedTask),

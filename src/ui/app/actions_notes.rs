@@ -303,10 +303,25 @@ impl AppState {
 
             Action::ConfirmDeleteNote => {
                 if let Some(d) = &self.active_note {
-                    ui.open_overlay(Overlay::Confirm(ConfirmOverlay::new(
-                        "Move Note to .trash/",
-                        format!("Move '{}' to .trash/?", d.summary.rel_path),
-                        "Move to Trash",
+                    ui.open_overlay(Overlay::Confirm(ConfirmOverlay::destructive(
+                        "Delete Note",
+                        "Move this note to .trash/ and remove it from the active vault index.",
+                        vec![
+                            ("Note".to_string(), d.summary.title.clone()),
+                            ("Path".to_string(), d.summary.rel_path.clone()),
+                            (
+                                "Vault".to_string(),
+                                self.active_vault.display_name().to_string(),
+                            ),
+                            (
+                                "Backlinks".to_string(),
+                                format!("{} incoming link(s)", d.backlinks.len()),
+                            ),
+                            (
+                                "Action".to_string(),
+                                "Move note file to .trash/".to_string(),
+                            ),
+                        ],
                         Action::DeleteActiveNoteConfirmed,
                     )));
                 }

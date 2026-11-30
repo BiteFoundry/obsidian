@@ -11,11 +11,11 @@ use ratatui::{
 };
 
 use crate::ui::{
-    action::Action,
+    action::{Action, OBSIDIAN_ACTIONS},
     app::{AppState, UiState},
     chrome::{selection_offset, truncate_width},
     hitmap::{HitMap, HitTarget},
-    overlays::{centered_rect, OverlayKind, OverlayOutcome},
+    overlays::{centered_rect, OverlayOutcome},
 };
 
 #[derive(Debug, Clone)]
@@ -91,63 +91,23 @@ impl QuickSwitcherOverlay {
             }
         }
 
-        let commands = vec![
-            ("Open Knowledge Graph View", "G", Action::ToggleGraphView),
-            ("Open Today's Daily Note", "D", Action::OpenDailyNote),
-            ("Interactive HTML Preview", "H", Action::OpenHtmlPreview),
-            ("Create New Note", "n", Action::OpenNewNoteModal),
-            ("Edit Active Note in Terminal", "e", Action::OpenNoteEditor),
-            (
-                "Edit Active Note in External $EDITOR",
-                "Ctrl+E",
-                Action::RequestExternalEditor,
-            ),
-            ("Quick Append to Active Note", "a", Action::OpenQuickAppend),
-            (
-                "Toggle Right Inspector (Backlinks)",
-                "B",
-                Action::ToggleInspector,
-            ),
-            ("Toggle Left Sidebar", "[", Action::ToggleSidebar),
-            (
-                "Switch Vault",
-                "Ctrl+S",
-                Action::OpenOverlay(OverlayKind::VaultSwitcher),
-            ),
-            (
-                "Theme: Switch Theme (14+ & Custom)",
-                "Ctrl+T",
-                Action::OpenOverlay(OverlayKind::ThemePicker),
-            ),
-            (
-                "Settings & Themes (5 Palettes)",
-                "Ctrl+,",
-                Action::OpenOverlay(OverlayKind::Settings),
-            ),
-            (
-                "Extract Links from Active Note",
-                "u",
-                Action::OpenLinkExtractor,
-            ),
-            (
-                "Attach Local File (zoxide)",
-                "Ctrl+F",
-                Action::OpenFilePicker,
-            ),
-            ("Reindex Vault Now", "r", Action::RefreshAll),
-            (
-                "Keyboard Shortcuts Help",
-                "?",
-                Action::OpenOverlay(OverlayKind::Help),
-            ),
-        ];
-
-        for (label, shortcut, action) in commands {
-            if command_only || needle.is_empty() || label.to_ascii_lowercase().contains(&needle) {
+        for desc in OBSIDIAN_ACTIONS.all() {
+            if !desc.id.show_in_palette() {
+                continue;
+            }
+            let shortcut = desc.keys.join(" ");
+            let label_low = desc.label.to_ascii_lowercase();
+            let key_low = shortcut.to_ascii_lowercase();
+            let chord_low = desc.keys.concat().to_ascii_lowercase();
+            if needle.is_empty()
+                || label_low.contains(&needle)
+                || key_low.contains(&needle)
+                || chord_low.contains(&needle)
+            {
                 out.push(SwitcherItem::Command {
-                    label: label.to_string(),
-                    shortcut: shortcut.to_string(),
-                    action,
+                    label: desc.label.to_string(),
+                    shortcut,
+                    action: desc.id.to_action(),
                 });
             }
         }
@@ -261,7 +221,7 @@ impl QuickSwitcherOverlay {
         let input_rect = Rect::new(inner.x, inner.y, inner.width, 1);
         let prompt_line = Line::from(vec![
             Span::styled(
-                " ⌕ ",
+                format!(" {} ", ui.icons.search),
                 Style::default()
                     .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
@@ -315,6 +275,11 @@ impl QuickSwitcherOverlay {
                 Style::default().bg(theme.bg_elevated)
             };
 
+            let sel_marker = if is_sel {
+                format!(" {} ", ui.icons.chevron_right)
+            } else {
+                "   ".to_string()
+            };
             let line = match item {
                 SwitcherItem::Note {
                     title,
@@ -325,7 +290,7 @@ impl QuickSwitcherOverlay {
                 } => {
                     let mut spans = vec![
                         Span::styled(
-                            if is_sel { " ▸ " } else { "   " },
+                            sel_marker,
                             Style::default()
                                 .fg(theme.accent)
                                 .add_modifier(Modifier::BOLD),
@@ -362,7 +327,7 @@ impl QuickSwitcherOverlay {
                 SwitcherItem::HtmlFile { title, folder, .. } => {
                     let mut spans = vec![
                         Span::styled(
-                            if is_sel { " ▸ " } else { "   " },
+                            sel_marker,
                             Style::default()
                                 .fg(theme.accent)
                                 .add_modifier(Modifier::BOLD),
@@ -392,7 +357,7 @@ impl QuickSwitcherOverlay {
                     label, shortcut, ..
                 } => Line::from(vec![
                     Span::styled(
-                        if is_sel { " ▸ " } else { "   " },
+                        sel_marker,
                         Style::default()
                             .fg(theme.accent)
                             .add_modifier(Modifier::BOLD),

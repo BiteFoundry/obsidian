@@ -167,6 +167,18 @@ impl AppState {
             | Action::MoveRight
             | Action::MoveLeft
             | Action::NavigateBack
+            | Action::ToggleZoom
+            | Action::PreviewScrollDown
+            | Action::PreviewScrollUp
+            | Action::PreviewScrollHalfPageDown
+            | Action::PreviewScrollHalfPageUp
+            | Action::StartLeader(_)
+            | Action::LeaderChord(_)
+            | Action::CancelLeader
+            | Action::GoSidebar
+            | Action::GoNote
+            | Action::GoGraph
+            | Action::GoBacklinks
             | Action::ToggleSidebar
             | Action::ToggleInspector
             | Action::TogglePageWidth
@@ -217,6 +229,8 @@ impl AppState {
             | Action::OpenUrl(_)
             | Action::CopyUrlToClipboard(_)
             | Action::CopySelectionOrMarkdown
+            | Action::YankNotePath
+            | Action::YankNoteId
             | Action::OpenOverlay(_)
             | Action::OpenContextMenu { .. }
             | Action::OpenContextMenuKeyboard
