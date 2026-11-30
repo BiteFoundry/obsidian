@@ -5,13 +5,13 @@
 # seconds and match the published release artifact.
 #
 # Examples:
-#   docker run -i --rm -v ~/MyVault:/data/vault ghcr.io/bitefoundry/obsidian:0.4.12
+#   docker run -i --rm -v ~/MyVault:/data/vault ghcr.io/bitefoundry/obsidian:0.6.0
 #
 #   docker run -i --rm -v ~/MyVault:/vault -e OBSIDIAN_VAULT=/vault \
-#     ghcr.io/bitefoundry/obsidian:0.4.12
+#     ghcr.io/bitefoundry/obsidian:0.6.0
 FROM debian:bookworm-slim
 
-ARG OBSIDIAN_VERSION=0.4.12
+ARG OBSIDIAN_VERSION=0.6.0
 ARG TARGETARCH
 
 LABEL org.opencontainers.image.title="obsidian" \
