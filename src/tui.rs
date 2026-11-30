@@ -4,26 +4,25 @@
 
 use std::{
     borrow::Cow,
+    collections::VecDeque,
     io::{self, BufWriter, Stdout, Write},
     path::Path,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::Duration,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 
 use anyhow::Result;
 use bitefoundry_tui_chrome::{
-    is_safe_terminal_area, restore_terminal_best_effort, SyncGuard,
-    TerminalGuard as ChromeTerminalGuard,
+    coalesce_pushed_event, earliest_deadline, is_safe_terminal_area, restore_terminal_best_effort,
+    EventReader, FramePacer, SyncGuard, TerminalGuard as ChromeTerminalGuard, BATCH_EVENT_CAP,
+    BATCH_TIME_CAP,
 };
 use ratatui::{
     backend::CrosstermBackend,
     buffer::{Buffer, CellDiffOption},
     crossterm::{
         event::{
-            Event as CrosstermEvent, KeyboardEnhancementFlags, MouseEventKind,
+            Event as CrosstermEvent, KeyboardEnhancementFlags, MouseEvent, MouseEventKind,
             PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
         },
         execute,
@@ -309,113 +308,71 @@ fn install_panic_hook(keyboard_enhanced: bool) {
     }));
 }
 
-const EVENT_READER_POLL: Duration = Duration::from_millis(25);
-const MAX_COALESCED_EVENTS: usize = 32;
+const GRAPH_PHYSICS_INTERVAL: Duration = Duration::from_millis(33);
 
-enum ReaderMsg {
-    Event(CrosstermEvent),
-    Eof,
+fn is_graph_animating(ui: &UiState) -> bool {
+    ui.canvas_mode == ui::app::CanvasMode::Graph && ui.graph_sim.is_active()
 }
 
-/// Lock-free terminal event reader backed by a dedicated OS thread and Tokio unbounded channel.
-///
-/// Avoids `crossterm::event::EventStream` polling stalls and Windows `INTERNAL_EVENT_READER`
-/// contention while allowing clean pause/resume around external `$EDITOR` and Windows VT probes.
-struct TerminalEventReader {
-    rx: mpsc::UnboundedReceiver<ReaderMsg>,
-    tx: mpsc::UnboundedSender<ReaderMsg>,
-    stop: Arc<AtomicBool>,
-    handle: Option<std::thread::JoinHandle<()>>,
+fn next_ui_deadline(_app: &AppState, ui: &UiState, now: Instant) -> Option<Instant> {
+    let physics = is_graph_animating(ui).then(|| now + GRAPH_PHYSICS_INTERVAL);
+    let autosave = ui
+        .inline_editor
+        .as_ref()
+        .and_then(|ed| ed.next_autosave_deadline());
+    earliest_deadline(
+        earliest_deadline(physics, autosave),
+        ui.toasts.next_expiry(),
+    )
 }
 
-impl TerminalEventReader {
-    fn start() -> Self {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut reader = Self {
-            rx,
-            tx,
-            stop,
-            handle: None,
-        };
-        reader.resume();
-        reader
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LayoutSnapshot {
+    overlay: Option<std::mem::Discriminant<Overlay>>,
+    focus: ui::app::Focus,
+    canvas_mode: ui::app::CanvasMode,
+    show_sidebar: bool,
+    show_inspector: bool,
+    sidebar_tab: crate::models::SidebarTab,
+    inline_editor_open: bool,
+    page_width: crate::config::PageWidthMode,
+    active_note_epoch: u64,
+    sidebar_width_override: Option<u16>,
+    inspector_width_override: Option<u16>,
+    term_size: (u16, u16),
+}
 
-    #[cfg(test)]
-    fn from_channel(
-        tx: mpsc::UnboundedSender<ReaderMsg>,
-        rx: mpsc::UnboundedReceiver<ReaderMsg>,
-    ) -> Self {
+impl LayoutSnapshot {
+    fn capture(app: &AppState, ui: &UiState) -> Self {
         Self {
-            rx,
-            tx,
-            stop: Arc::new(AtomicBool::new(true)),
-            handle: None,
-        }
-    }
-
-    fn resume(&mut self) {
-        if self.handle.is_some() {
-            return;
-        }
-        self.stop.store(false, Ordering::Release);
-        let stop = self.stop.clone();
-        let tx = self.tx.clone();
-        self.handle = std::thread::Builder::new()
-            .name("tui-event-reader".to_string())
-            .spawn(move || {
-                while !stop.load(Ordering::Acquire) {
-                    match ratatui::crossterm::event::poll(EVENT_READER_POLL) {
-                        Ok(true) => match ratatui::crossterm::event::read() {
-                            Ok(ev) => {
-                                if tx.send(ReaderMsg::Event(ev)).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => {
-                                let _ = tx.send(ReaderMsg::Eof);
-                                break;
-                            }
-                        },
-                        Ok(false) => continue,
-                        Err(_) => {
-                            let _ = tx.send(ReaderMsg::Eof);
-                            break;
-                        }
-                    }
-                }
-            })
-            .ok();
-    }
-
-    fn pause(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
-
-    async fn recv(&mut self) -> Option<CrosstermEvent> {
-        match self.rx.recv().await {
-            Some(ReaderMsg::Event(ev)) => Some(ev),
-            Some(ReaderMsg::Eof) | None => None,
-        }
-    }
-
-    fn try_recv(&mut self) -> std::result::Result<CrosstermEvent, mpsc::error::TryRecvError> {
-        match self.rx.try_recv() {
-            Ok(ReaderMsg::Event(ev)) => Ok(ev),
-            Ok(ReaderMsg::Eof) => Err(mpsc::error::TryRecvError::Disconnected),
-            Err(err) => Err(err),
+            overlay: ui.overlay.as_ref().map(std::mem::discriminant),
+            focus: ui.focus,
+            canvas_mode: ui.canvas_mode,
+            show_sidebar: ui.show_sidebar,
+            show_inspector: ui.show_inspector,
+            sidebar_tab: ui.sidebar_tab,
+            inline_editor_open: ui.inline_editor.is_some(),
+            page_width: ui.page_width,
+            active_note_epoch: app.active_note_epoch,
+            sidebar_width_override: ui.sidebar_width_override,
+            inspector_width_override: ui.inspector_width_override,
+            term_size: (ui.term_width, ui.term_height),
         }
     }
 }
 
-impl Drop for TerminalEventReader {
-    fn drop(&mut self) {
-        self.pause();
-    }
+fn event_invalidates_hitmap(ev: &CrosstermEvent) -> bool {
+    matches!(
+        ev,
+        CrosstermEvent::Resize(_, _)
+            | CrosstermEvent::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(_)
+                    | MouseEventKind::Up(_)
+                    | MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollDown,
+                ..
+            })
+    )
 }
 
 /// Forces Ratatui 0.30's buffer diff engine to re-emit every cell overlapping previously erased
@@ -824,16 +781,40 @@ pub async fn run_tui_with_theme(
             .warning("config.toml could not be parsed: using defaults, settings will not be saved");
     }
 
-    let mut reader = TerminalEventReader::start();
-    let mut tick = tokio::time::interval(Duration::from_millis(100));
-    let mut physics_tick = tokio::time::interval(Duration::from_millis(33));
-    physics_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    draw_frame(&mut terminal, &mut app, &mut ui, &mut guard)?;
 
-    let mut redraw = true;
+    let (term_ev_tx, mut term_ev_rx) = mpsc::unbounded_channel::<CrosstermEvent>();
+    let event_reader = EventReader::spawn(move |ev| term_ev_tx.send(ev).is_ok())?;
+    let mut pacer = FramePacer::default();
+    pacer.mark_rendered(Instant::now());
+
+    let mut dirty = false;
+    let mut force_immediate_draw = false;
+    let mut pending_resize: Option<(u16, u16)> = None;
+    let mut next_physics_at: Option<Instant> = None;
+    let mut term_backlog: VecDeque<CrosstermEvent> = VecDeque::new();
+
     loop {
+        if let Some((w, h)) = pending_resize.take() {
+            #[cfg(windows)]
+            {
+                event_reader.pause();
+                img_preview::refresh_cell_pixel_size(&mut app.graphics_caps);
+                guard.set_mouse_capture(ui.hover.capture_enabled);
+                event_reader.resume();
+            }
+            #[cfg(not(windows))]
+            {
+                img_preview::refresh_cell_pixel_size(&mut app.graphics_caps);
+            }
+            handle_terminal_resize(&mut app, &mut ui, w, h);
+            dirty = true;
+            force_immediate_draw = true;
+        }
+
         if let Some(enabled) = ui.pending_mouse_capture_sync.take() {
             guard.set_mouse_capture(enabled);
-            redraw = true;
+            dirty = true;
         }
         if let Some(osc52_seq) = ui.pending_osc52.take() {
             let mut stdout = io::stdout();
@@ -841,28 +822,21 @@ pub async fn run_tui_with_theme(
             let _ = stdout.flush();
         }
 
-        if redraw {
-            draw_frame(&mut terminal, &mut app, &mut ui, &mut guard)?;
-        }
-
-        if ui.should_quit {
-            break;
-        }
-
         // Handle pending native localhost HTML serving & browser launch (`o` inside HtmlPreview)
         if let Some((title, html)) = app.pending_html_serve.take() {
             let _ = app.serve_html_and_open(&title, &html, &mut ui, true).await;
-            redraw = true;
+            dirty = true;
+            force_immediate_draw = true;
             continue;
         }
 
         // Handle external `$EDITOR` launch cleanly (pause reader -> restore terminal -> edit -> re-enter -> resume reader)
         if let Some(edit_path) = app.pending_external_editor.take() {
-            reader.pause();
+            event_reader.pause();
             guard.restore();
             let edit_res = launch_external_editor(&edit_path);
             terminal = guard.resume_after_editor()?;
-            reader.resume();
+            event_reader.resume();
             let sync_res = edit_res.and_then(|()| {
                 let canon_root = std::fs::canonicalize(&app.active_vault.path).ok();
                 if let Some(rel) = crate::vault::fs::rel_path_in_vault(
@@ -884,120 +858,241 @@ pub async fn run_tui_with_theme(
                 }
                 Err(e) => ui.toasts.error(format!("Editor failed: {e}")),
             }
-            redraw = true;
+            dirty = true;
+            force_immediate_draw = true;
             continue;
         }
 
-        let graph_animating =
-            ui.canvas_mode == ui::app::CanvasMode::Graph && ui.graph_sim.is_active();
+        if dirty {
+            let now = Instant::now();
+            if force_immediate_draw || pacer.next_render_delay(now).is_none() {
+                draw_frame(&mut terminal, &mut app, &mut ui, &mut guard)?;
+                pacer.mark_rendered(Instant::now());
+                dirty = false;
+                force_immediate_draw = false;
+            }
+        }
 
-        let mut resized_to: Option<(u16, u16)> = None;
+        if ui.should_quit {
+            break;
+        }
+
         let mut reader_eof = false;
-        redraw = tokio::select! {
-            _ = physics_tick.tick(), if graph_animating => {
-                app.dispatch(ui::action::Action::GraphTick, &mut ui);
-                true
+        let mut need_redraw_before_coalesce = false;
+        if term_backlog.is_empty() {
+            let now = Instant::now();
+            if !is_graph_animating(&ui) {
+                next_physics_at = None;
+            } else if next_physics_at.is_none() {
+                next_physics_at = Some(now + GRAPH_PHYSICS_INTERVAL);
             }
-            _ = tick.tick() => {
-                let toast_expired = ui.toasts.prune();
-                app.tick_inline_autosave(&mut ui) || toast_expired
-            }
-            Some(core_ev) = events_rx.recv() => {
-                app.handle_core_event(core_ev, &mut ui);
-                true
-            }
-            maybe_ev = reader.recv() => {
-                let mut any_changed = false;
-                match maybe_ev {
-                    Some(ev) => {
-                        let mut pending_move: Option<CrosstermEvent> = None;
-                        let mut break_coalesce = false;
-                        if matches!(
-                            ev,
-                            CrosstermEvent::Mouse(m) if m.kind == MouseEventKind::Moved
-                        ) {
-                            pending_move = Some(ev);
-                        } else {
-                            let (brk, changed) =
-                                handle_crossterm_event(ev, &mut app, &mut ui, &mut resized_to);
-                            break_coalesce = brk;
-                            any_changed |= changed;
+            let ui_deadline = if let Some(phys_at) = next_physics_at {
+                let autosave = ui
+                    .inline_editor
+                    .as_ref()
+                    .and_then(|ed| ed.next_autosave_deadline());
+                earliest_deadline(
+                    earliest_deadline(Some(phys_at), autosave),
+                    ui.toasts.next_expiry(),
+                )
+            } else {
+                next_ui_deadline(&app, &ui, now)
+            };
+            let render_deadline = if dirty {
+                pacer.next_render_deadline(now)
+            } else {
+                None
+            };
+            let wake_deadline = earliest_deadline(ui_deadline, render_deadline);
+
+            tokio::select! {
+                () = async {
+                    match wake_deadline {
+                        Some(deadline) => {
+                            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
                         }
-                        let mut drained = 0usize;
-                        while !break_coalesce
-                            && drained < MAX_COALESCED_EVENTS
-                            && !ui.should_quit
-                            && app.pending_external_editor.is_none()
-                            && app.pending_html_serve.is_none()
-                        {
-                            match reader.try_recv() {
-                                Ok(next_ev) => {
-                                    drained += 1;
-                                    if matches!(
-                                        next_ev,
-                                        CrosstermEvent::Mouse(m) if m.kind == MouseEventKind::Moved
-                                    ) {
-                                        pending_move = Some(next_ev);
-                                        continue;
-                                    }
-                                    if let Some(mv) = pending_move.take() {
-                                        let (_, mv_changed) = handle_crossterm_event(
-                                            mv,
-                                            &mut app,
-                                            &mut ui,
-                                            &mut resized_to,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    let tick_now = Instant::now();
+                    let before_toasts = ui.toasts.len();
+                    ui.toasts.tick(tick_now);
+                    if ui.toasts.len() != before_toasts {
+                        dirty = true;
+                    }
+                    if app.tick_inline_autosave(&mut ui) {
+                        dirty = true;
+                    }
+                    if is_graph_animating(&ui) {
+                        if next_physics_at.is_none_or(|at| tick_now >= at) {
+                            app.dispatch(ui::action::Action::GraphTick, &mut ui);
+                            dirty = true;
+                            next_physics_at = is_graph_animating(&ui)
+                                .then(|| tick_now + GRAPH_PHYSICS_INTERVAL);
+                        }
+                    } else {
+                        next_physics_at = None;
+                    }
+                }
+                Some(core_ev) = events_rx.recv() => {
+                    let before = LayoutSnapshot::capture(&app, &ui);
+                    app.handle_core_event(core_ev, &mut ui);
+                    dirty = true;
+                    if LayoutSnapshot::capture(&app, &ui) != before {
+                        need_redraw_before_coalesce = true;
+                    }
+                }
+                maybe_ev = term_ev_rx.recv() => {
+                    match maybe_ev {
+                        Some(ev) => {
+                            let mut coalesced = Vec::with_capacity(1);
+                            coalesce_pushed_event(&mut coalesced, ev);
+                            while matches!(
+                                coalesced.last(),
+                                Some(CrosstermEvent::Mouse(MouseEvent {
+                                    kind: MouseEventKind::Moved,
+                                    ..
+                                }))
+                            ) {
+                                match term_ev_rx.try_recv() {
+                                    Ok(next_ev) => {
+                                        let is_moved = matches!(
+                                            next_ev,
+                                            CrosstermEvent::Mouse(MouseEvent {
+                                                kind: MouseEventKind::Moved,
+                                                ..
+                                            })
                                         );
-                                        any_changed |= mv_changed;
+                                        coalesce_pushed_event(&mut coalesced, next_ev);
+                                        if !is_moved {
+                                            break;
+                                        }
                                     }
-                                    let (brk, changed) = handle_crossterm_event(
-                                        next_ev,
-                                        &mut app,
-                                        &mut ui,
-                                        &mut resized_to,
-                                    );
-                                    break_coalesce = brk;
-                                    any_changed |= changed;
-                                }
-                                Err(mpsc::error::TryRecvError::Empty) => break,
-                                Err(mpsc::error::TryRecvError::Disconnected) => {
-                                    reader_eof = true;
-                                    break;
+                                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                                        reader_eof = true;
+                                        break;
+                                    }
+                                    Err(mpsc::error::TryRecvError::Empty) => break,
                                 }
                             }
+                            term_backlog.extend(coalesced);
                         }
-                        if let Some(mv) = pending_move.take() {
-                            let (_, mv_changed) =
-                                handle_crossterm_event(mv, &mut app, &mut ui, &mut resized_to);
-                            any_changed |= mv_changed;
-                        }
+                        None => reader_eof = true,
                     }
-                    None => reader_eof = true,
                 }
-                any_changed
             }
-        };
-
+        }
         if reader_eof {
             break;
         }
 
-        if let Some((w, h)) = resized_to {
-            #[cfg(windows)]
-            {
-                reader.pause();
-                img_preview::refresh_cell_pixel_size(&mut app.graphics_caps);
-                guard.set_mouse_capture(ui.hover.capture_enabled);
-                reader.resume();
+        if let Some(ev) = term_backlog.pop_front() {
+            let invalidates = event_invalidates_hitmap(&ev);
+            let before = LayoutSnapshot::capture(&app, &ui);
+            let (brk, changed) = handle_crossterm_event(ev, &mut app, &mut ui, &mut pending_resize);
+            dirty |= changed;
+            if brk || invalidates || LayoutSnapshot::capture(&app, &ui) != before {
+                need_redraw_before_coalesce = true;
             }
-            #[cfg(not(windows))]
-            {
-                img_preview::refresh_cell_pixel_size(&mut app.graphics_caps);
+        }
+        if ui.should_quit {
+            break;
+        }
+
+        // Dual-bounded event draining (BATCH_EVENT_CAP = 4096, BATCH_TIME_CAP = 16ms) with
+        // hover-storm coalescing, stopping immediately after clicks, wheel scrolls, resizes,
+        // or any layout/overlay/mode change so subsequent clicks hit-test a fresh hitmap.
+        let batch_start = Instant::now();
+        let mut drained = 0usize;
+        while drained < BATCH_EVENT_CAP
+            && batch_start.elapsed() < BATCH_TIME_CAP
+            && !ui.should_quit
+            && app.pending_external_editor.is_none()
+            && app.pending_html_serve.is_none()
+            && !need_redraw_before_coalesce
+        {
+            let mut progressed = false;
+            while drained < BATCH_EVENT_CAP && batch_start.elapsed() < BATCH_TIME_CAP {
+                match events_rx.try_recv() {
+                    Ok(core_ev) => {
+                        let before = LayoutSnapshot::capture(&app, &ui);
+                        app.handle_core_event(core_ev, &mut ui);
+                        dirty = true;
+                        drained += 1;
+                        progressed = true;
+                        if LayoutSnapshot::capture(&app, &ui) != before {
+                            need_redraw_before_coalesce = true;
+                            break;
+                        }
+                    }
+                    Err(mpsc::error::TryRecvError::Empty)
+                    | Err(mpsc::error::TryRecvError::Disconnected) => break,
+                }
             }
-            handle_terminal_resize(&mut app, &mut ui, w, h);
+            if need_redraw_before_coalesce {
+                break;
+            }
+            if term_backlog.is_empty() {
+                let mut coalesced: Vec<CrosstermEvent> = Vec::new();
+                while drained < BATCH_EVENT_CAP && batch_start.elapsed() < BATCH_TIME_CAP {
+                    match term_ev_rx.try_recv() {
+                        Ok(ev) => {
+                            let stops_pull = event_invalidates_hitmap(&ev);
+                            coalesce_pushed_event(&mut coalesced, ev);
+                            drained += 1;
+                            progressed = true;
+                            if stops_pull {
+                                break;
+                            }
+                        }
+                        Err(mpsc::error::TryRecvError::Disconnected) => {
+                            reader_eof = true;
+                            break;
+                        }
+                        Err(mpsc::error::TryRecvError::Empty) => break,
+                    }
+                }
+                term_backlog.extend(coalesced);
+            }
+            while let Some(ev) = term_backlog.pop_front() {
+                if ui.should_quit
+                    || app.pending_external_editor.is_some()
+                    || app.pending_html_serve.is_some()
+                {
+                    term_backlog.push_front(ev);
+                    break;
+                }
+                let invalidates = event_invalidates_hitmap(&ev);
+                let before = LayoutSnapshot::capture(&app, &ui);
+                progressed = true;
+                let (brk, changed) =
+                    handle_crossterm_event(ev, &mut app, &mut ui, &mut pending_resize);
+                dirty |= changed;
+                if ui.should_quit {
+                    break;
+                }
+                if brk || invalidates || LayoutSnapshot::capture(&app, &ui) != before {
+                    need_redraw_before_coalesce = true;
+                    break;
+                }
+                if batch_start.elapsed() >= BATCH_TIME_CAP {
+                    break;
+                }
+            }
+            if reader_eof || ui.should_quit || need_redraw_before_coalesce || !progressed {
+                break;
+            }
+        }
+        if need_redraw_before_coalesce {
+            force_immediate_draw = true;
+        }
+        if reader_eof || ui.should_quit {
+            break;
         }
     }
 
-    reader.pause();
+    event_reader.pause();
+    drop(event_reader);
     app.html_server.shutdown();
     Ok(())
 }
@@ -1362,17 +1457,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn terminal_event_reader_try_recv_is_non_blocking_and_wakes_immediately() {
+    async fn event_reader_channel_try_recv_is_non_blocking_and_wakes_immediately() {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        use std::time::Instant;
 
-        let (tx, rx) = mpsc::unbounded_channel();
-        let mut reader = TerminalEventReader::from_channel(tx.clone(), rx);
+        let (tx, mut rx) = mpsc::unbounded_channel::<CrosstermEvent>();
 
         // Empty queue returns immediately without blocking.
         let t0 = Instant::now();
         assert!(matches!(
-            reader.try_recv(),
+            rx.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
         assert!(t0.elapsed() < Duration::from_millis(5));
@@ -1381,13 +1474,13 @@ mod tests {
         let tx_bg = tx.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(5)).await;
-            let _ = tx_bg.send(ReaderMsg::Event(CrosstermEvent::Key(KeyEvent::new(
+            let _ = tx_bg.send(CrosstermEvent::Key(KeyEvent::new(
                 KeyCode::Char('a'),
                 KeyModifiers::NONE,
-            ))));
+            )));
         });
         let t1 = Instant::now();
-        let ev = tokio::time::timeout(Duration::from_millis(100), reader.recv())
+        let ev = tokio::time::timeout(Duration::from_millis(100), rx.recv())
             .await
             .expect("recv must wake immediately");
         assert!(matches!(
@@ -1401,14 +1494,14 @@ mod tests {
 
         // Subsequent try_recv does not poison future async recv wakers.
         assert!(matches!(
-            reader.try_recv(),
+            rx.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
-        let _ = tx.send(ReaderMsg::Event(CrosstermEvent::Key(KeyEvent::new(
+        let _ = tx.send(CrosstermEvent::Key(KeyEvent::new(
             KeyCode::Char('b'),
             KeyModifiers::NONE,
-        ))));
-        let ev2 = tokio::time::timeout(Duration::from_millis(50), reader.recv())
+        )));
+        let ev2 = tokio::time::timeout(Duration::from_millis(50), rx.recv())
             .await
             .expect("second recv must wake immediately after try_recv");
         assert!(matches!(
@@ -1419,8 +1512,165 @@ mod tests {
             }))
         ));
 
-        // Explicit EOF reports clean termination even while sender handle exists.
-        let _ = tx.send(ReaderMsg::Eof);
-        assert!(reader.recv().await.is_none());
+        // Dropping all senders reports clean EOF.
+        drop(tx);
+        assert!(rx.recv().await.is_none());
+    }
+
+    #[test]
+    fn next_ui_deadline_returns_none_when_idle_and_earliest_when_active() {
+        use crate::{
+            sync::{FocusTarget, SyncCommand, SyncController},
+            ui::inline_editor::{InlineNoteEditor, INLINE_AUTOSAVE_DEBOUNCE_MS},
+            vault::vault_from_dir,
+        };
+        use tokio::sync::{mpsc, watch};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = vault_from_dir(tmp.path(), Some("DeadlineVault"));
+        let cfg = AppConfig {
+            load_failed: true,
+            ..AppConfig::default()
+        };
+        let storage = Storage::open_in_memory().unwrap();
+        let (focus_tx, _focus_rx) = watch::channel(FocusTarget::default());
+        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel::<SyncCommand>();
+        let sync_ctrl = SyncController::from_channels(focus_tx, cmd_tx);
+        let app = AppState::new(cfg.clone(), vault, storage, sync_ctrl);
+        let mut ui = UiState::from_config(&cfg);
+        let now = Instant::now();
+
+        // Completely idle: Note mode, no toast, no dirty inline editor -> None (0 wakeups/sec).
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
+
+        // Graph mode with settled physics -> still None!
+        ui.canvas_mode = ui::app::CanvasMode::Graph;
+        assert!(!ui.graph_sim.is_active());
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
+
+        // Graph mode with active physics settling -> 33ms conditional physics deadline.
+        ui.graph_sim.energy = 0.5;
+        ui.graph_sim.settle_frames = 0;
+        assert!(ui.graph_sim.is_active());
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(now + GRAPH_PHYSICS_INTERVAL)
+        );
+
+        // Switching back to Note mode immediately silences graph physics ticks.
+        ui.canvas_mode = ui::app::CanvasMode::Note;
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
+
+        // Settled graph_sim back in Graph mode -> None.
+        ui.graph_sim.energy = 0.0;
+        ui.canvas_mode = ui::app::CanvasMode::Graph;
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
+        ui.canvas_mode = ui::app::CanvasMode::Note;
+
+        // Active toast while idle -> exact toast expiry deadline.
+        let toast_expiry = now + Duration::from_secs(4);
+        ui.toasts.push(crate::ui::toast::Toast {
+            message: "Saved".to_string(),
+            kind: crate::ui::toast::ToastKind::Success,
+            created: now,
+            ttl: Duration::from_secs(4),
+        });
+        assert_eq!(next_ui_deadline(&app, &ui, now), Some(toast_expiry));
+
+        // Dirty inline editor autosave (250ms) wins over 4s toast.
+        let mut ed = InlineNoteEditor::new("Note.md", "Note", "hello", 0);
+        ed.mark_dirty();
+        ed.dirty_since = Some(now);
+        ui.inline_editor = Some(ed);
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(now + Duration::from_millis(INLINE_AUTOSAVE_DEBOUNCE_MS))
+        );
+
+        // Active graph physics (33ms) wins over 250ms autosave and 4s toast.
+        ui.canvas_mode = ui::app::CanvasMode::Graph;
+        ui.graph_sim.energy = 0.5;
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(now + GRAPH_PHYSICS_INTERVAL)
+        );
+
+        // Toast expiring sooner than 33ms wins over graph physics.
+        let soon_expiry = now + Duration::from_millis(12);
+        ui.toasts.push(crate::ui::toast::Toast {
+            message: "Soon".to_string(),
+            kind: crate::ui::toast::ToastKind::Info,
+            created: now,
+            ttl: Duration::from_millis(12),
+        });
+        assert_eq!(next_ui_deadline(&app, &ui, now), Some(soon_expiry));
+    }
+
+    #[test]
+    fn layout_snapshot_is_copy_and_tracks_active_note_epoch() {
+        use crate::{
+            sync::{FocusTarget, SyncCommand, SyncController},
+            vault::vault_from_dir,
+        };
+        use tokio::sync::{mpsc, watch};
+
+        fn assert_copy<T: Copy>() {}
+        assert_copy::<LayoutSnapshot>();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = vault_from_dir(tmp.path(), Some("SnapshotVault"));
+        let cfg = AppConfig {
+            load_failed: true,
+            ..AppConfig::default()
+        };
+        let storage = Storage::open_in_memory().unwrap();
+        let (focus_tx, _focus_rx) = watch::channel(FocusTarget::default());
+        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel::<SyncCommand>();
+        let sync_ctrl = SyncController::from_channels(focus_tx, cmd_tx);
+        let mut app = AppState::new(cfg.clone(), vault, storage, sync_ctrl);
+        let ui = UiState::from_config(&cfg);
+
+        let snap1 = LayoutSnapshot::capture(&app, &ui);
+        let snap1_copy = snap1;
+        assert_eq!(snap1, snap1_copy);
+
+        let note_a = NoteDetail {
+            summary: NoteSummary {
+                rel_path: "Alpha.md".into(),
+                title: "Alpha".into(),
+                ..Default::default()
+            },
+            raw_markdown: String::new(),
+            parsed: ParsedNote::default(),
+            backlinks: Vec::new(),
+            outgoing_links: Vec::new(),
+            images: Vec::new(),
+        };
+        let note_b = NoteDetail {
+            summary: NoteSummary {
+                rel_path: "Beta.md".into(),
+                title: "Beta".into(),
+                ..Default::default()
+            },
+            raw_markdown: String::new(),
+            parsed: ParsedNote::default(),
+            backlinks: Vec::new(),
+            outgoing_links: Vec::new(),
+            images: Vec::new(),
+        };
+
+        app.set_active_note(Some(note_a.clone()));
+        let snap2 = LayoutSnapshot::capture(&app, &ui);
+        assert_ne!(snap1, snap2);
+        assert_eq!(snap2.active_note_epoch, snap1.active_note_epoch + 1);
+
+        // Reloading the exact same note does not spuriously bump the epoch.
+        app.set_active_note(Some(note_a));
+        assert_eq!(LayoutSnapshot::capture(&app, &ui), snap2);
+
+        app.set_active_note(Some(note_b));
+        let snap3 = LayoutSnapshot::capture(&app, &ui);
+        assert_ne!(snap2, snap3);
+        assert_eq!(snap3.active_note_epoch, snap2.active_note_epoch + 1);
     }
 }

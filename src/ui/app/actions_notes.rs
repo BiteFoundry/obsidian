@@ -317,7 +317,7 @@ impl AppState {
                     let rp = d.summary.rel_path.clone();
                     match move_note_to_trash(&self.active_vault.path, &rp) {
                         Ok(_) => {
-                            self.active_note = None;
+                            self.set_active_note(None);
                             ui.canvas_scroll = 0;
                             ui.canvas_selected_block = 0;
                             ui.canvas_follow_selected = true;

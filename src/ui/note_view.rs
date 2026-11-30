@@ -8,7 +8,10 @@
 //!   styled wrapped Markdown Tables (`bitefoundry_html::layout::render_wrapped_table`),
 //!   sanitized `HtmlEmbed` cards (`[H: HTML]`), Math, Footnotes, Blockquotes, and Dividers.
 
-use std::rc::Rc;
+use std::{
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
 
 use bitefoundry_html::{
     render_wrapped_table, wrap_styled_spans, TableAlign, TableBorder, TableSpec, WrapPrefix,
@@ -21,6 +24,8 @@ use ratatui::{
     widgets::{Block, Paragraph, Wrap},
     Frame,
 };
+use rustc_hash::{FxHashMap, FxHasher};
+use smallvec::{smallvec, SmallVec};
 use unicode_width::UnicodeWidthStr;
 
 pub use crate::ui::inline_editor::{EditorMode, InlineNoteEditor, InlineSaveStatus};
@@ -36,6 +41,19 @@ use crate::{
     },
 };
 
+const MAX_NOTE_CACHE_ENTRIES: usize = 64;
+const MAX_BLOCK_CACHE_ENTRIES: usize = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectLineKind {
+    None,
+    /// Top-level `Task` first line whose leading span ends with `"  "` (swapped to `"▸ "`).
+    TaskFirstLine,
+    /// Top-level `HtmlEmbed` body line whose leading span is `"  "` (swapped to accent `"▎ "`).
+    HtmlEmbedBody,
+}
+
+#[derive(Debug, Clone)]
 struct RenderedLine {
     line: Line<'static>,
     block_idx: Option<usize>,
@@ -43,12 +61,14 @@ struct RenderedLine {
     has_wikilink: bool,
     image_idx: Option<usize>,
     html_pill: Option<(u16, u16, usize)>,
-    action_pills: Vec<(u16, u16, ButtonId)>,
+    action_pills: SmallVec<[(u16, u16, ButtonId); 2]>,
     bg_override: Option<Color>,
+    preserve_bg_on_select: bool,
+    select_kind: SelectLineKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CanvasLinesCacheKey {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct NoteBaseCacheKey {
     data_gen: u64,
     rel_path: String,
     mtime_ms: i64,
@@ -57,8 +77,6 @@ struct CanvasLinesCacheKey {
     raw_len: usize,
     images_len: usize,
     width: usize,
-    selected_block: usize,
-    focused: bool,
     page_width: PageWidthMode,
     show_inline_hrefs: bool,
     inline_images: bool,
@@ -68,21 +86,233 @@ struct CanvasLinesCacheKey {
     theme_key: (Color, Color, Color),
 }
 
-pub(crate) struct CanvasLinesCache {
-    key: CanvasLinesCacheKey,
-    lines: Rc<Vec<RenderedLine>>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct BlockRenderKey {
+    block_hash: u64,
+    env_sig: u64,
+    width: u16,
+    block_idx: u32,
+    image_counter: u32,
+    flags: u8,
 }
 
-fn cached_canvas_lines(
+#[derive(Clone)]
+struct CachedCanvasNote {
+    lines: Arc<[RenderedLine]>,
+    block_ranges: Arc<[(usize, usize)]>,
+    body_start: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct CanvasLinesCache {
+    notes: FxHashMap<NoteBaseCacheKey, (u64, u64, CachedCanvasNote)>,
+    blocks: FxHashMap<BlockRenderKey, (u64, u64, Arc<[RenderedLine]>)>,
+    frame_clock: u64,
+    access_seq: u64,
+    #[cfg(test)]
+    note_builds: usize,
+    #[cfg(test)]
+    block_builds: usize,
+    #[cfg(test)]
+    block_hits: usize,
+}
+
+impl CanvasLinesCache {
+    fn bump_frame(&mut self) -> u64 {
+        self.frame_clock = self.frame_clock.wrapping_add(1);
+        self.frame_clock
+    }
+
+    fn next_seq(&mut self) -> u64 {
+        self.access_seq = self.access_seq.wrapping_add(1);
+        self.access_seq
+    }
+
+    fn get_note(&mut self, key: &NoteBaseCacheKey, frame: u64) -> Option<CachedCanvasNote> {
+        let seq = self.next_seq();
+        let entry = self.notes.get_mut(key)?;
+        entry.0 = frame;
+        entry.1 = seq;
+        Some(entry.2.clone())
+    }
+
+    fn insert_note(&mut self, key: NoteBaseCacheKey, frame: u64, note: CachedCanvasNote) {
+        let seq = self.next_seq();
+        self.notes.insert(key, (frame, seq, note));
+        if self.notes.len() > MAX_NOTE_CACHE_ENTRIES {
+            evict_half_lru(&mut self.notes, frame, MAX_NOTE_CACHE_ENTRIES);
+        }
+    }
+
+    fn get_block(&mut self, key: &BlockRenderKey, frame: u64) -> Option<Arc<[RenderedLine]>> {
+        let seq = self.next_seq();
+        let entry = self.blocks.get_mut(key)?;
+        entry.0 = frame;
+        entry.1 = seq;
+        #[cfg(test)]
+        {
+            self.block_hits += 1;
+        }
+        Some(Arc::clone(&entry.2))
+    }
+
+    fn insert_block(&mut self, key: BlockRenderKey, frame: u64, lines: Arc<[RenderedLine]>) {
+        let seq = self.next_seq();
+        self.blocks.insert(key, (frame, seq, lines));
+        if self.blocks.len() > MAX_BLOCK_CACHE_ENTRIES {
+            evict_half_lru(&mut self.blocks, frame, MAX_BLOCK_CACHE_ENTRIES);
+        }
+    }
+}
+
+fn evict_half_lru<K, V>(
+    entries: &mut FxHashMap<K, (u64, u64, V)>,
+    current_frame: u64,
+    max_entries: usize,
+) where
+    K: Eq + Hash,
+{
+    let target_keep = max_entries / 2;
+    if entries.len() <= target_keep {
+        return;
+    }
+    let current_frame_count = entries
+        .values()
+        .filter(|(f, _, _)| *f == current_frame)
+        .count();
+    let old_count = entries.len() - current_frame_count;
+    if old_count > 0 && current_frame_count > target_keep && current_frame_count <= max_entries {
+        entries.retain(|_, (f, _, _)| *f == current_frame);
+        return;
+    }
+
+    let mut seqs: Vec<u64> = entries.values().map(|(_, seq, _)| *seq).collect();
+    let pivot_idx = seqs.len().saturating_sub(target_keep);
+    let (_, pivot, _) = seqs.select_nth_unstable(pivot_idx);
+    let cutoff = *pivot;
+    entries.retain(|_, (_, seq, _)| *seq >= cutoff);
+}
+
+fn compute_block_env_sig(app: &AppState, ui: &UiState, theme: &Theme) -> u64 {
+    let mut h = FxHasher::default();
+    ui.show_inline_hrefs.hash(&mut h);
+    app.cfg.inline_images.hash(&mut h);
+    app.preview_cache.len().hash(&mut h);
+    app.graphics_caps.cell_px.hash(&mut h);
+    theme.no_color.hash(&mut h);
+    theme.bg_canvas.hash(&mut h);
+    theme.bg_card.hash(&mut h);
+    theme.bg_code.hash(&mut h);
+    theme.bg_selected.hash(&mut h);
+    theme.fg_primary.hash(&mut h);
+    theme.fg_secondary.hash(&mut h);
+    theme.fg_muted.hash(&mut h);
+    theme.accent.hash(&mut h);
+    theme.accent_soft.hash(&mut h);
+    theme.border.hash(&mut h);
+    theme.divider.hash(&mut h);
+    theme.success.hash(&mut h);
+    theme.warning.hash(&mut h);
+    theme.info.hash(&mut h);
+    theme.code_fg.hash(&mut h);
+    h.finish()
+}
+
+fn hash_block_content(block: &NoteBlock, app: &AppState, theme: &Theme) -> u64 {
+    let mut h = FxHasher::default();
+    block.hash(&mut h);
+    hash_block_image_previews(block, app, theme, &mut h);
+    h.finish()
+}
+
+fn hash_block_image_previews(block: &NoteBlock, app: &AppState, theme: &Theme, h: &mut FxHasher) {
+    match block {
+        NoteBlock::ImageEmbed {
+            resolved_path: Some(abs),
+            ..
+        } if app.cfg.inline_images => {
+            let bg_rgb = crate::img_preview::color_to_rgb(theme.bg_canvas, (19, 19, 24));
+            let cache_key =
+                crate::ui::chrome::inline_preview_cache_key(abs, bg_rgb, app.graphics_caps.cell_px);
+            if let Some(rendered) = app.preview_cache.get(&cache_key) {
+                true.hash(h);
+                rendered.cols.hash(h);
+                rendered.rows.hash(h);
+                rendered.lines.len().hash(h);
+            } else {
+                false.hash(h);
+            }
+        }
+        NoteBlock::Callout { body_blocks, .. } => {
+            for child in body_blocks {
+                hash_block_image_previews(child, app, theme, h);
+            }
+        }
+        NoteBlock::Blockquote { blocks, .. } => {
+            for child in blocks {
+                hash_block_image_previews(child, app, theme, h);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn count_resolved_images(block: &NoteBlock) -> usize {
+    match block {
+        NoteBlock::ImageEmbed {
+            resolved_path: Some(_),
+            ..
+        } => 1,
+        NoteBlock::Callout { body_blocks, .. } => {
+            body_blocks.iter().map(count_resolved_images).sum()
+        }
+        NoteBlock::Blockquote { blocks, .. } => blocks.iter().map(count_resolved_images).sum(),
+        _ => 0,
+    }
+}
+
+fn is_top_level_plain_paragraph(block: &NoteBlock) -> bool {
+    matches!(
+        block,
+        NoteBlock::Paragraph { spans, .. }
+            if !(spans.len() == 1 && matches!(spans[0], InlineSpan::Math { display: true, .. }))
+    )
+}
+
+fn apply_selection_to_line(rl: &mut RenderedLine, theme: &Theme) {
+    if !rl.preserve_bg_on_select {
+        rl.bg_override = Some(theme.bg_selected);
+    }
+    match rl.select_kind {
+        SelectLineKind::None => {}
+        SelectLineKind::TaskFirstLine => {
+            if let Some(first) = rl.line.spans.first_mut() {
+                if let Some(prefix) = first.content.strip_suffix("  ") {
+                    first.content = format!("{prefix}▸ ").into();
+                }
+            }
+        }
+        SelectLineKind::HtmlEmbedBody => {
+            if let Some(first) = rl.line.spans.first_mut() {
+                *first = Span::styled(
+                    "▎ ",
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+        }
+    }
+}
+
+fn cached_canvas_note(
     detail: &NoteDetail,
     app: &AppState,
     ui: &UiState,
     theme: &Theme,
     width: usize,
-    selected_block: usize,
-    focused: bool,
-) -> Rc<Vec<RenderedLine>> {
-    let key = CanvasLinesCacheKey {
+) -> CachedCanvasNote {
+    let key = NoteBaseCacheKey {
         data_gen: app.data_gen,
         rel_path: detail.summary.rel_path.clone(),
         mtime_ms: detail.summary.mtime_ms,
@@ -91,8 +321,6 @@ fn cached_canvas_lines(
         raw_len: detail.raw_markdown.len(),
         images_len: detail.images.len(),
         width,
-        selected_block,
-        focused,
         page_width: ui.page_width,
         show_inline_hrefs: ui.show_inline_hrefs,
         inline_images: app.cfg.inline_images,
@@ -101,25 +329,61 @@ fn cached_canvas_lines(
         cell_px: app.graphics_caps.cell_px,
         theme_key: (theme.bg_canvas, theme.fg_primary, theme.accent),
     };
-    if let Some(cache) = ui.canvas_lines_cache.borrow().as_ref() {
-        if cache.key == key {
-            return Rc::clone(&cache.lines);
+    let mut cache = ui.canvas_lines_cache.borrow_mut();
+    let frame = cache.bump_frame();
+    if let Some(cached) = cache.get_note(&key, frame) {
+        return cached;
+    }
+
+    #[cfg(test)]
+    {
+        cache.note_builds += 1;
+    }
+    let note = build_canvas_note_incremental(detail, app, ui, theme, width, &mut cache, frame);
+    cache.insert_note(key, frame, note.clone());
+    note
+}
+
+struct SelectedParagraphPatch {
+    orig_start: usize,
+    orig_end: usize,
+    lines: Vec<RenderedLine>,
+}
+
+struct CanvasViewLines<'a> {
+    base: &'a [RenderedLine],
+    patch: Option<SelectedParagraphPatch>,
+}
+
+impl<'a> CanvasViewLines<'a> {
+    fn total_lines(&self) -> usize {
+        match &self.patch {
+            Some(p) => self.base.len() - (p.orig_end - p.orig_start) + p.lines.len(),
+            None => self.base.len(),
         }
     }
-    let lines = Rc::new(build_canvas_lines(
-        detail,
-        app,
-        ui,
-        theme,
-        width,
-        selected_block,
-        focused,
-    ));
-    *ui.canvas_lines_cache.borrow_mut() = Some(CanvasLinesCache {
-        key,
-        lines: Rc::clone(&lines),
-    });
-    lines
+
+    fn selected_range(&self, orig_range: (usize, usize)) -> (usize, usize) {
+        match &self.patch {
+            Some(p) if orig_range.0 < orig_range.1 => (p.orig_start, p.orig_start + p.lines.len()),
+            _ => orig_range,
+        }
+    }
+
+    fn get(&self, idx: usize) -> Option<&RenderedLine> {
+        let Some(p) = &self.patch else {
+            return self.base.get(idx);
+        };
+        let patched_end = p.orig_start + p.lines.len();
+        if idx < p.orig_start {
+            self.base.get(idx)
+        } else if idx < patched_end {
+            p.lines.get(idx - p.orig_start)
+        } else {
+            let tail_offset = idx - patched_end;
+            self.base.get(p.orig_end + tail_offset)
+        }
+    }
 }
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hitmap: &mut HitMap) {
@@ -182,20 +446,70 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
         .canvas_selected_block
         .min(detail.parsed.blocks.len().saturating_sub(1));
 
-    let lines = cached_canvas_lines(detail, app, ui, &theme, width, selected_block, focused);
+    let cached = cached_canvas_note(detail, app, ui, &theme, width);
+    let orig_sel_range = cached
+        .block_ranges
+        .get(selected_block)
+        .copied()
+        .unwrap_or((0, 0));
 
-    // Find visual line of the selected block so scrolling follows selection smoothly
-    let total_lines = lines.len();
+    // Only a focused top-level plain Paragraph prepends `"▎ "` (which can affect line-1 wrapping);
+    // render just that single block on demand without mutating or invalidating the note/block cache.
+    let patch = if focused
+        && orig_sel_range.0 < orig_sel_range.1
+        && detail
+            .parsed
+            .blocks
+            .get(selected_block)
+            .is_some_and(is_top_level_plain_paragraph)
+    {
+        let block = &detail.parsed.blocks[selected_block];
+        let mut ctx = BlockRenderCtx {
+            detail,
+            app,
+            ui,
+            theme: &theme,
+            width,
+            image_counter: 0,
+        };
+        let mut sel_lines = Vec::new();
+        render_block_into(
+            &mut ctx,
+            block,
+            selected_block,
+            true,
+            Some(theme.bg_selected),
+            block.first_wikilink().is_some(),
+            &[],
+            None,
+            true,
+            &mut sel_lines,
+        );
+        sel_lines.retain(|rl| rl.block_idx == Some(selected_block));
+        Some(SelectedParagraphPatch {
+            orig_start: orig_sel_range.0,
+            orig_end: orig_sel_range.1,
+            lines: sel_lines,
+        })
+    } else {
+        None
+    };
+
+    let view = CanvasViewLines {
+        base: &cached.lines,
+        patch,
+    };
+
+    // Find visual line of the selected block in O(1) so scrolling follows selection smoothly
+    let total_lines = view.total_lines();
     let visible = content_area.height as usize;
     let max_scroll = total_lines.saturating_sub(visible);
-    let selected_visual_row = lines
-        .iter()
-        .position(|rl| rl.block_idx == Some(selected_block))
-        .unwrap_or(0);
-    let selected_last_row = lines
-        .iter()
-        .rposition(|rl| rl.block_idx == Some(selected_block))
-        .unwrap_or(selected_visual_row);
+    let (sel_start, sel_end) = view.selected_range(orig_sel_range);
+    let (selected_visual_row, selected_last_row) = if sel_start < sel_end {
+        (sel_start, sel_end - 1)
+    } else {
+        (0, 0)
+    };
 
     let scroll = if total_lines <= visible {
         0
@@ -212,15 +526,27 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
     };
     ui.canvas_scroll = scroll;
 
-    let body_start = lines
-        .iter()
-        .position(|rl| rl.block_idx.is_some())
-        .unwrap_or(lines.len());
+    let body_start = cached.body_start;
     let mut rendered_rows = 0usize;
+    let apply_overlay_selection = focused && view.patch.is_none();
 
-    for (i, rl) in lines.iter().skip(scroll).take(visible).enumerate() {
-        rendered_rows = i + 1;
+    for i in 0..visible {
         let abs_idx = scroll + i;
+        let Some(base_rl) = view.get(abs_idx) else {
+            break;
+        };
+        rendered_rows = i + 1;
+        let decorated_owned: RenderedLine;
+        let rl = if apply_overlay_selection && base_rl.block_idx == Some(selected_block) {
+            decorated_owned = {
+                let mut cloned = base_rl.clone();
+                apply_selection_to_line(&mut cloned, &theme);
+                cloned
+            };
+            &decorated_owned
+        } else {
+            base_rl
+        };
         let y = content_area.y + i as u16;
         let row_rect = Rect::new(content_area.x, y, content_area.width, 1);
         let bg = rl.bg_override.unwrap_or(theme.bg_canvas);
@@ -315,8 +641,10 @@ fn push_plain(out: &mut Vec<RenderedLine>, line: Line<'static>, bg: Option<Color
         has_wikilink: false,
         image_idx: None,
         html_pill: None,
-        action_pills: Vec::new(),
+        action_pills: SmallVec::new(),
         bg_override: bg,
+        preserve_bg_on_select: false,
+        select_kind: SelectLineKind::None,
     });
 }
 
@@ -329,17 +657,14 @@ struct BlockRenderCtx<'a> {
     image_counter: usize,
 }
 
-fn build_canvas_lines(
+fn push_note_header_lines(
     detail: &NoteDetail,
     app: &AppState,
     ui: &UiState,
     theme: &Theme,
     width: usize,
-    selected_block: usize,
-    focused: bool,
-) -> Vec<RenderedLine> {
-    let mut out: Vec<RenderedLine> = Vec::new();
-
+    out: &mut Vec<RenderedLine>,
+) {
     // 1. Note Title + Bookmark indicator
     let mut title_spans = vec![Span::styled(
         detail.summary.title.clone(),
@@ -351,7 +676,7 @@ fn build_canvas_lines(
         title_spans.push(Span::styled(" ★", Style::default().fg(theme.warning)));
     }
     for line in wrap_styled_spans(&title_spans, width, WrapPrefix::empty()) {
-        push_plain(&mut out, line, None);
+        push_plain(out, line, None);
     }
 
     // 1b. Interactive Note Action Pill Bar (Bookmark, Width, Append, New, Edit, Links, Hrefs, Img)
@@ -396,7 +721,7 @@ fn build_canvas_lines(
         ];
 
         let mut spans: Vec<Span<'static>> = Vec::new();
-        let mut hit_pills: Vec<(u16, u16, ButtonId)> = Vec::new();
+        let mut hit_pills: SmallVec<[(u16, u16, ButtonId); 2]> = SmallVec::new();
         let mut x_off = 0usize;
         for (label, active, btn) in pills {
             let lw = UnicodeWidthStr::width(label.as_str());
@@ -419,6 +744,8 @@ fn build_canvas_lines(
                     html_pill: None,
                     action_pills: std::mem::take(&mut hit_pills),
                     bg_override: None,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
                 x_off = 0;
             }
@@ -434,8 +761,10 @@ fn build_canvas_lines(
                         has_wikilink: false,
                         image_idx: None,
                         html_pill: None,
-                        action_pills: vec![(0, ww, btn)],
+                        action_pills: smallvec![(0, ww, btn)],
                         bg_override: None,
+                        preserve_bg_on_select: false,
+                        select_kind: SelectLineKind::None,
                     });
                 }
                 continue;
@@ -458,6 +787,8 @@ fn build_canvas_lines(
                 html_pill: None,
                 action_pills: hit_pills,
                 bg_override: None,
+                preserve_bg_on_select: false,
+                select_kind: SelectLineKind::None,
             });
         }
     }
@@ -498,7 +829,7 @@ fn build_canvas_lines(
     }
     if !prop_spans.is_empty() {
         for line in wrap_styled_spans(&prop_spans, width, WrapPrefix::empty()) {
-            push_plain(&mut out, line, None);
+            push_plain(out, line, None);
         }
     }
 
@@ -511,7 +842,7 @@ fn build_canvas_lines(
             tag_spans.push(Span::styled(format!(" #{t} "), theme.tag_pill_style()));
         }
         for line in wrap_styled_spans(&tag_spans, width, WrapPrefix::empty()) {
-            push_plain(&mut out, line, None);
+            push_plain(out, line, None);
         }
     }
 
@@ -536,7 +867,7 @@ fn build_canvas_lines(
                     width,
                     WrapPrefix::empty(),
                 ) {
-                    push_plain(&mut out, wrapped, None);
+                    push_plain(out, wrapped, None);
                 }
             }
         }
@@ -544,13 +875,136 @@ fn build_canvas_lines(
 
     // Subtle divider under frontmatter
     push_plain(
-        &mut out,
+        out,
         Line::from(Span::styled(
             "─".repeat(width.min(84)),
             Style::default().fg(theme.divider),
         )),
         None,
     );
+}
+
+fn build_canvas_note_incremental(
+    detail: &NoteDetail,
+    app: &AppState,
+    ui: &UiState,
+    theme: &Theme,
+    width: usize,
+    cache: &mut CanvasLinesCache,
+    frame: u64,
+) -> CachedCanvasNote {
+    let mut out: Vec<RenderedLine> = Vec::new();
+    push_note_header_lines(detail, app, ui, theme, width, &mut out);
+
+    let env_sig = compute_block_env_sig(app, ui, theme);
+    let width_u16 = width.min(u16::MAX as usize) as u16;
+    let mut ctx = BlockRenderCtx {
+        detail,
+        app,
+        ui,
+        theme,
+        width,
+        image_counter: 0,
+    };
+    let mut block_ranges: Vec<(usize, usize)> = Vec::with_capacity(detail.parsed.blocks.len());
+
+    for (b_idx, block) in detail.parsed.blocks.iter().enumerate() {
+        let out_non_empty = !out.is_empty();
+        let is_title_heading_skip = b_idx == 0
+            && matches!(
+                block,
+                NoteBlock::Heading { level: 1, text, .. }
+                    if text.eq_ignore_ascii_case(&detail.summary.title)
+            );
+        let flags = u8::from(out_non_empty) | (u8::from(is_title_heading_skip) << 1);
+        let block_key = BlockRenderKey {
+            block_hash: hash_block_content(block, app, theme),
+            env_sig,
+            width: width_u16,
+            block_idx: b_idx.min(u32::MAX as usize) as u32,
+            image_counter: ctx.image_counter.min(u32::MAX as usize) as u32,
+            flags,
+        };
+
+        let block_out_start = out.len();
+        if let Some(cached_block) = cache.get_block(&block_key, frame) {
+            ctx.image_counter += count_resolved_images(block);
+            out.extend(cached_block.iter().cloned());
+        } else {
+            #[cfg(test)]
+            {
+                cache.block_builds += 1;
+            }
+            let mut block_lines = Vec::new();
+            let has_wl = block.first_wikilink().is_some();
+            if out_non_empty && matches!(block, NoteBlock::Heading { .. }) && !is_title_heading_skip
+            {
+                push_plain(&mut block_lines, Line::from(""), None);
+            }
+            let start_for_block = block_lines.len();
+            render_block_into(
+                &mut ctx,
+                block,
+                b_idx,
+                false,
+                None,
+                has_wl,
+                &[],
+                None,
+                true,
+                &mut block_lines,
+            );
+            // `render_block_into` adds a leading blank line for top-level `Heading` when `out`
+            // is non-empty; deduplicate if we already prepended it above.
+            if start_for_block > 0
+                && block_lines
+                    .get(start_for_block)
+                    .is_some_and(|rl| rl.block_idx.is_none() && rl.line.spans.is_empty())
+            {
+                block_lines.remove(start_for_block);
+            }
+            let arc_block: Arc<[RenderedLine]> = Arc::from(block_lines);
+            out.extend(arc_block.iter().cloned());
+            cache.insert_block(block_key, frame, arc_block);
+        }
+
+        let first = out[block_out_start..]
+            .iter()
+            .position(|rl| rl.block_idx == Some(b_idx))
+            .map(|p| block_out_start + p);
+        let last = out[block_out_start..]
+            .iter()
+            .rposition(|rl| rl.block_idx == Some(b_idx))
+            .map(|p| block_out_start + p + 1);
+        block_ranges.push(match (first, last) {
+            (Some(s), Some(e)) => (s, e),
+            _ => (0, 0),
+        });
+    }
+
+    let body_start = out
+        .iter()
+        .position(|rl| rl.block_idx.is_some())
+        .unwrap_or(out.len());
+    CachedCanvasNote {
+        lines: Arc::from(out),
+        block_ranges: Arc::from(block_ranges),
+        body_start,
+    }
+}
+
+#[cfg(test)]
+fn build_canvas_lines(
+    detail: &NoteDetail,
+    app: &AppState,
+    ui: &UiState,
+    theme: &Theme,
+    width: usize,
+    selected_block: usize,
+    focused: bool,
+) -> Vec<RenderedLine> {
+    let mut out: Vec<RenderedLine> = Vec::new();
+    push_note_header_lines(detail, app, ui, theme, width, &mut out);
 
     // 3. Rendered Obsidian Markdown blocks
     let mut ctx = BlockRenderCtx {
@@ -659,8 +1113,10 @@ fn render_block_into(
                     has_wikilink: has_wl,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
         }
@@ -688,8 +1144,10 @@ fn render_block_into(
                             has_wikilink: false,
                             image_idx: None,
                             html_pill: None,
-                            action_pills: Vec::new(),
+                            action_pills: SmallVec::new(),
                             bg_override: sel_bg,
+                            preserve_bg_on_select: false,
+                            select_kind: SelectLineKind::None,
                         });
                     }
                     let math_style = Style::default()
@@ -713,8 +1171,10 @@ fn render_block_into(
                             has_wikilink: false,
                             image_idx: None,
                             html_pill: None,
-                            action_pills: Vec::new(),
+                            action_pills: SmallVec::new(),
                             bg_override: sel_bg,
+                            preserve_bg_on_select: false,
+                            select_kind: SelectLineKind::None,
                         });
                     }
                     for line in wrap_styled_spans(
@@ -732,8 +1192,10 @@ fn render_block_into(
                             has_wikilink: false,
                             image_idx: None,
                             html_pill: None,
-                            action_pills: Vec::new(),
+                            action_pills: SmallVec::new(),
                             bg_override: sel_bg,
+                            preserve_bg_on_select: false,
+                            select_kind: SelectLineKind::None,
                         });
                     }
                     if top_level {
@@ -769,8 +1231,10 @@ fn render_block_into(
                     has_wikilink: has_wl,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
             if top_level {
@@ -825,8 +1289,10 @@ fn render_block_into(
                     has_wikilink: false,
                     image_idx: None,
                     html_pill: pill_hit,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: Some(card_bg),
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
 
@@ -885,8 +1351,14 @@ fn render_block_into(
                             has_wikilink: false,
                             image_idx: None,
                             html_pill: None,
-                            action_pills: Vec::new(),
+                            action_pills: SmallVec::new(),
                             bg_override: sel_bg,
+                            preserve_bg_on_select: false,
+                            select_kind: if top_level {
+                                SelectLineKind::HtmlEmbedBody
+                            } else {
+                                SelectLineKind::None
+                            },
                         });
                     }
                 }
@@ -913,8 +1385,14 @@ fn render_block_into(
                             has_wikilink: false,
                             image_idx: None,
                             html_pill: None,
-                            action_pills: Vec::new(),
+                            action_pills: SmallVec::new(),
                             bg_override: sel_bg,
+                            preserve_bg_on_select: false,
+                            select_kind: if top_level {
+                                SelectLineKind::HtmlEmbedBody
+                            } else {
+                                SelectLineKind::None
+                            },
                         });
                     }
                 }
@@ -937,8 +1415,14 @@ fn render_block_into(
                             has_wikilink: false,
                             image_idx: None,
                             html_pill: None,
-                            action_pills: Vec::new(),
+                            action_pills: SmallVec::new(),
                             bg_override: sel_bg,
+                            preserve_bg_on_select: false,
+                            select_kind: if top_level {
+                                SelectLineKind::HtmlEmbedBody
+                            } else {
+                                SelectLineKind::None
+                            },
                         });
                     }
                 }
@@ -997,8 +1481,10 @@ fn render_block_into(
                     has_wikilink: has_wl,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: Some(card_bg),
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
 
@@ -1102,8 +1588,14 @@ fn render_block_into(
                     has_wikilink: has_wl,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: if top_level && li == 0 {
+                        SelectLineKind::TaskFirstLine
+                    } else {
+                        SelectLineKind::None
+                    },
                 });
             }
         }
@@ -1134,8 +1626,10 @@ fn render_block_into(
                     has_wikilink: has_wl,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
         }
@@ -1171,8 +1665,10 @@ fn render_block_into(
                     has_wikilink: has_wl,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
         }
@@ -1250,8 +1746,10 @@ fn render_block_into(
                     has_wikilink: false,
                     image_idx: None,
                     html_pill,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: Some(code_bg),
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
 
@@ -1274,8 +1772,10 @@ fn render_block_into(
                         has_wikilink: false,
                         image_idx: None,
                         html_pill: None,
-                        action_pills: Vec::new(),
+                        action_pills: SmallVec::new(),
                         bg_override: Some(code_bg),
+                        preserve_bg_on_select: false,
+                        select_kind: SelectLineKind::None,
                     });
                 }
             }
@@ -1297,8 +1797,10 @@ fn render_block_into(
                     has_wikilink: false,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: Some(code_bg),
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
             if top_level {
@@ -1358,8 +1860,10 @@ fn render_block_into(
                     has_wikilink: has_wl,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
             if top_level {
@@ -1393,8 +1897,10 @@ fn render_block_into(
                     has_wikilink: has_wl,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
         }
@@ -1437,8 +1943,10 @@ fn render_block_into(
                     has_wikilink: false,
                     image_idx: img_idx,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
 
@@ -1460,8 +1968,10 @@ fn render_block_into(
                                 has_wikilink: false,
                                 image_idx: img_idx,
                                 html_pill: None,
-                                action_pills: Vec::new(),
+                                action_pills: SmallVec::new(),
                                 bg_override: None,
+                                preserve_bg_on_select: true,
+                                select_kind: SelectLineKind::None,
                             });
                         }
                     }
@@ -1504,8 +2014,10 @@ fn render_block_into(
                     has_wikilink: true,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: Some(embed_bg),
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
             if top_level {
@@ -1533,8 +2045,10 @@ fn render_block_into(
                     has_wikilink: false,
                     image_idx: None,
                     html_pill: None,
-                    action_pills: Vec::new(),
+                    action_pills: SmallVec::new(),
                     bg_override: sel_bg,
+                    preserve_bg_on_select: false,
+                    select_kind: SelectLineKind::None,
                 });
             }
         }
@@ -2459,5 +2973,175 @@ mod tests {
                 "narrow sidebar TagHeader must clamp with ellipsis and preserve count:\n{side_text}"
             );
         }
+    }
+
+    #[test]
+    fn incremental_canvas_cache_zero_invalidation_on_scroll_hover_selection_and_block_reuse() {
+        use ratatui::{backend::TestBackend, Terminal};
+
+        let md = concat!(
+            "# Cache Parity Note\n\n",
+            "First paragraph with **bold** text that is long enough to test selection prefix.\n\n",
+            "- [ ] Task item one\n",
+            "- [x] Task item two\n\n",
+            "> [!tip] Callout Title\n",
+            "> Callout body text.\n\n",
+            "<div><p>Embedded HTML snippet</p></div>\n\n",
+            "```rust\nfn main() {}\n```\n",
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = vault_from_dir(tmp.path(), Some("CacheVault"));
+        let cfg = AppConfig {
+            load_failed: true,
+            ..AppConfig::default()
+        };
+        let storage = Storage::open_in_memory().unwrap();
+        let (focus_tx, _focus_rx) = watch::channel(FocusTarget::default());
+        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel::<SyncCommand>();
+        let sync_ctrl = SyncController::from_channels(focus_tx, cmd_tx);
+        let mut app = AppState::new(cfg.clone(), vault, storage, sync_ctrl);
+        let mut ui = UiState::from_config(&cfg);
+        ui.page_width = PageWidthMode::Full;
+        ui.canvas_follow_selected = false;
+
+        let parsed = parse_markdown("Cache.md", "Cache Parity Note", md);
+        let block_count = parsed.blocks.len();
+        assert!(block_count >= 6);
+        app.set_active_note(Some(NoteDetail {
+            summary: NoteSummary {
+                rel_path: "Cache.md".into(),
+                title: "Cache Parity Note".into(),
+                ..Default::default()
+            },
+            raw_markdown: md.to_string(),
+            parsed,
+            backlinks: Vec::new(),
+            outgoing_links: Vec::new(),
+            images: Vec::new(),
+        }));
+
+        let area = Rect::new(0, 0, 80, 30);
+        let render_once = |app: &AppState, ui: &mut UiState| -> ratatui::buffer::Buffer {
+            let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            let mut hitmap = HitMap::new();
+            terminal
+                .draw(|f| draw(f, area, app, ui, &mut hitmap))
+                .unwrap();
+            terminal.backend().buffer().clone()
+        };
+
+        // 1. Initial render builds 1 note and all blocks once.
+        ui.focus = Focus::Canvas;
+        ui.canvas_selected_block = 1;
+        let _ = render_once(&app, &mut ui);
+        assert_eq!(ui.canvas_lines_cache.borrow().note_builds, 1);
+        assert_eq!(ui.canvas_lines_cache.borrow().block_builds, block_count);
+
+        // 2. Hover, scroll, selection movement across every block, and focus changes
+        // must produce ZERO note rebuilds and ZERO block rebuilds.
+        ui.hover.set_coords(20, 10);
+        let _ = render_once(&app, &mut ui);
+        ui.canvas_scroll = 3;
+        let _ = render_once(&app, &mut ui);
+        ui.canvas_scroll = 0;
+
+        for sel_idx in 0..block_count {
+            for focused in [true, false] {
+                ui.focus = if focused {
+                    Focus::Canvas
+                } else {
+                    Focus::Sidebar
+                };
+                ui.canvas_selected_block = sel_idx;
+                let buf_cached = render_once(&app, &mut ui);
+
+                // Verify 100% visual parity (symbols + bg + fg) against direct build_canvas_lines.
+                let detail = app.active_note.as_ref().unwrap();
+                let direct_lines =
+                    build_canvas_lines(detail, &app, &ui, &ui.theme, 78, sel_idx, focused);
+                let mut direct_term =
+                    Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+                direct_term
+                    .draw(|f| {
+                        f.render_widget(
+                            Block::default().style(Style::default().bg(ui.theme.bg_canvas)),
+                            area,
+                        );
+                        for (i, rl) in direct_lines.iter().take(area.height as usize).enumerate() {
+                            let row_rect = Rect::new(1, i as u16, 78, 1);
+                            let bg = rl.bg_override.unwrap_or(ui.theme.bg_canvas);
+                            f.render_widget(
+                                Paragraph::new(rl.line.clone()).style(Style::default().bg(bg)),
+                                row_rect,
+                            );
+                        }
+                    })
+                    .unwrap();
+                let buf_direct = direct_term.backend().buffer();
+                for y in 0..area.height {
+                    for x in 1..79u16 {
+                        assert_eq!(
+                            (
+                                buf_cached[(x, y)].symbol(),
+                                buf_cached[(x, y)].fg,
+                                buf_cached[(x, y)].bg,
+                                buf_cached[(x, y)].modifier,
+                            ),
+                            (
+                                buf_direct[(x, y)].symbol(),
+                                buf_direct[(x, y)].fg,
+                                buf_direct[(x, y)].bg,
+                                buf_direct[(x, y)].modifier,
+                            ),
+                            "mismatch at ({x},{y}) for sel={sel_idx} focused={focused}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(ui.canvas_lines_cache.borrow().note_builds, 1);
+        assert_eq!(ui.canvas_lines_cache.borrow().block_builds, block_count);
+
+        // 3. Mutating a single block (e.g. toggling one task) rebuilds ONLY the modified block
+        // and reuses all unchanged blocks from the bounded FxHashMap block cache.
+        let edited_md = md.replacen("- [ ] Task item one", "- [x] Task item one", 1);
+        let edited_parsed = parse_markdown("Cache.md", "Cache Parity Note", &edited_md);
+        app.set_active_note(Some(NoteDetail {
+            summary: NoteSummary {
+                rel_path: "Cache.md".into(),
+                title: "Cache Parity Note".into(),
+                ..Default::default()
+            },
+            raw_markdown: edited_md,
+            parsed: edited_parsed,
+            backlinks: Vec::new(),
+            outgoing_links: Vec::new(),
+            images: Vec::new(),
+        }));
+        app.bump_data_gen();
+        let _ = render_once(&app, &mut ui);
+        let cache = ui.canvas_lines_cache.borrow();
+        assert_eq!(cache.note_builds, 2);
+        assert_eq!(cache.block_builds, block_count + 1);
+        assert_eq!(cache.block_hits, block_count - 1);
+        drop(cache);
+
+        // 4. Bounded LRU half-eviction prevents unbounded cache growth.
+        let mut lru_cache = CanvasLinesCache::default();
+        let empty_lines: Arc<[RenderedLine]> = Arc::from([]);
+        for i in 0..(MAX_BLOCK_CACHE_ENTRIES + 50) {
+            let f = lru_cache.bump_frame();
+            let k = BlockRenderKey {
+                block_hash: i as u64,
+                env_sig: 1,
+                width: 80,
+                block_idx: 0,
+                image_counter: 0,
+                flags: 1,
+            };
+            lru_cache.insert_block(k, f, Arc::clone(&empty_lines));
+        }
+        assert!(lru_cache.blocks.len() <= MAX_BLOCK_CACHE_ENTRIES);
     }
 }
