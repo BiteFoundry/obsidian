@@ -141,7 +141,7 @@ pub async fn run(cli: Cli) -> Result<()> {
             };
             let storage = Storage::open_default()?;
             let server = McpServer::new_optional(cfg, vault, storage);
-            server.run_stdio()
+            server.run_stdio().await
         }
         Some(Commands::Alias { action }) => shell_alias::cmd_alias(action, cli.json),
         Some(Commands::Doctor) => vaults::handle_doctor(&cfg, cli.vault.as_deref(), cli.json),

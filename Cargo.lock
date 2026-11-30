@@ -249,6 +249,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitefoundry-mcp"
+version = "0.1.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-mcp?rev=57b15ce0ba3cb10e686d2f56aab55bf8b4d6d445#57b15ce0ba3cb10e686d2f56aab55bf8b4d6d445"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "bitefoundry-media"
 version = "0.2.0"
 source = "git+https://github.com/BiteFoundry/bitefoundry-media?rev=d8e4ef6e18fba3683abf5b9c5b525898d715c243#d8e4ef6e18fba3683abf5b9c5b525898d715c243"
@@ -264,8 +275,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-runtime"
-version = "0.2.0"
-source = "git+https://github.com/BiteFoundry/bitefoundry-runtime?rev=531d6d95ab0e912585a53573cd56f2fa508e873d#531d6d95ab0e912585a53573cd56f2fa508e873d"
+version = "0.3.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-runtime?rev=e6f4b4835e551da63c58b958a993efd32eacf17c#e6f4b4835e551da63c58b958a993efd32eacf17c"
 dependencies = [
  "anyhow",
  "rand 0.8.8",
@@ -274,6 +285,21 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "url",
+]
+
+[[package]]
+name = "bitefoundry-serve"
+version = "0.1.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-serve?rev=94f01d38ab0931657aa637ec66e98a5481bc0bab#94f01d38ab0931657aa637ec66e98a5481bc0bab"
+dependencies = [
+ "axum",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tower-http",
  "url",
 ]
 
@@ -1937,8 +1963,10 @@ dependencies = [
  "arboard",
  "axum",
  "bitefoundry-html",
+ "bitefoundry-mcp",
  "bitefoundry-media",
  "bitefoundry-runtime",
+ "bitefoundry-serve",
  "bitefoundry-theme",
  "bitefoundry-tui-chrome",
  "bitefoundry-tui-mouse",
@@ -1950,7 +1978,6 @@ dependencies = [
  "notify",
  "open",
  "percent-encoding",
- "rand 0.8.8",
  "ratatui",
  "reqwest",
  "rusqlite",
@@ -1963,7 +1990,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
- "tower-http",
  "tree-sitter",
  "tree-sitter-yaml",
  "unicode-width",

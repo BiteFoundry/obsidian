@@ -192,7 +192,8 @@ async fn obs01_http_unregistered_error_is_uniform() {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
         let body: Value = resp.json().await.unwrap();
-        let message = body["error"].as_str().unwrap().to_string();
+        assert_eq!(body["error"]["code"], "not_found");
+        let message = body["error"]["message"].as_str().unwrap().to_string();
         assert!(message.contains(spec.as_str()), "{message}");
         messages.push(message.replace(spec.as_str(), "<spec>"));
     }
@@ -326,7 +327,7 @@ async fn obs01_http_cross_origin_blocked() {
 }
 
 #[tokio::test]
-async fn obs01_http_loopback_origin_and_no_origin_allowed() {
+async fn obs01_http_no_origin_allowed_and_unlisted_origin_blocked() {
     let tmp = tempfile::tempdir().unwrap();
     let (root, _outside) = obs01_fixture(tmp.path());
     let vault = vault_from_dir(&root, Some("fixture"));
@@ -353,7 +354,7 @@ async fn obs01_http_loopback_origin_and_no_origin_allowed() {
             .send()
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK, "{origin}");
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{origin}");
         assert!(!obs_has_cors_headers(&resp), "{origin}");
     }
 }
