@@ -11,9 +11,12 @@ pub enum KeyCommand {
     ThemePicker,
     Help,
     Refresh,
+    ToggleZoom,
     ToggleSidebar,
     ToggleInspector,
     ToggleGraph,
+    JumpBottom,
+    StartLeader(char),
     OpenDaily,
     ToggleWidth,
     ToggleBookmark,
@@ -106,8 +109,11 @@ impl KeyMap {
         match key.code {
             KeyCode::Char('q') => Some(KeyCommand::Quit),
             KeyCode::Char('?') => Some(KeyCommand::Help),
+            KeyCode::Char('z') | KeyCode::Char('Z') => Some(KeyCommand::ToggleZoom),
             KeyCode::Char('[') => Some(KeyCommand::ToggleSidebar),
-            KeyCode::Char('G') => Some(KeyCommand::ToggleGraph),
+            KeyCode::Char('g') => Some(KeyCommand::StartLeader('g')),
+            KeyCode::Char('y') => Some(KeyCommand::StartLeader('y')),
+            KeyCode::Char('G') => Some(KeyCommand::JumpBottom),
             KeyCode::Char('D') => Some(KeyCommand::OpenDaily),
             KeyCode::Char('B') => Some(KeyCommand::ToggleInspector),
             KeyCode::Char('w') => Some(KeyCommand::ToggleWidth),
@@ -120,7 +126,6 @@ impl KeyMap {
             KeyCode::Char('h') => Some(KeyCommand::ToggleShowLinkUrls),
             KeyCode::Char('H') => Some(KeyCommand::OpenHtmlPreview),
             KeyCode::Char('v') => Some(KeyCommand::OpenImagePreview),
-            KeyCode::Char('y') => Some(KeyCommand::CopySelection),
             KeyCode::Char('T') => Some(KeyCommand::ThemePicker),
             KeyCode::Char('.') => Some(KeyCommand::OpenContextMenu),
             KeyCode::Char('r') => Some(KeyCommand::Refresh),
@@ -128,93 +133,3 @@ impl KeyMap {
         }
     }
 }
-
-pub const HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
-    (
-        "Workspace & Navigation",
-        &[
-            (
-                "Ctrl+O / Ctrl+K / Ctrl+P",
-                "Quick Switcher & Command Palette",
-            ),
-            (
-                "Ctrl+S",
-                "Vault Switcher (auto-discovered & registered vaults)",
-            ),
-            ("[ / Ctrl+B", "Toggle Left Sidebar"),
-            (
-                "1 2 3 4 5",
-                "Sidebar tabs: Files · Tags · Bookmarks · Outline · Tasks",
-            ),
-            ("B", "Toggle Right Inspector (Backlinks & Outgoing Links)"),
-            (
-                "Tab / Shift+Tab",
-                "Cycle focus across Sidebar, Canvas, and Inspector",
-            ),
-            ("Backspace / Alt+Left", "Navigate back in note history"),
-            (
-                "← / → / Space",
-                "Files tree: collapse or go to parent / expand, enter or open / fold",
-            ),
-        ],
-    ),
-    (
-        "Obsidian Note Canvas & Knowledge Graph",
-        &[
-            (
-                "G",
-                "Toggle Interactive Knowledge Graph View (Braille Canvas)",
-            ),
-            (
-                "l / +/- / 0,r / [/]",
-                "In Graph View: Scope, Zoom, Reset, Hop Depth",
-            ),
-            ("D", "Open or create Today's Daily Note"),
-            (
-                "Space / x",
-                "Toggle live Markdown checkbox right in the .md file",
-            ),
-            (
-                "Enter",
-                "Follow [[wikilink]], open note, or jump to heading",
-            ),
-            ("a / n", "Quick Append / New Note"),
-            (
-                "e / Ctrl+E",
-                "Inline live edit in pane / Open in external $EDITOR",
-            ),
-            (
-                "b / w / h",
-                "Toggle Bookmark / Centered-Full Width / Inline Hrefs",
-            ),
-        ],
-    ),
-    (
-        "Media, Links & System",
-        &[
-            ("u", "Link Extractor overlay (wikilinks & external URLs)"),
-            (
-                "v / Alt+V",
-                "HD Image Preview modal (Kitty/iTerm2/Sixel/Halfblock)",
-            ),
-            (
-                "H",
-                "Interactive HTML Preview modal (QuickJS, m Raw, o Browser)",
-            ),
-            (
-                "Ctrl+V / Ctrl+F",
-                "Paste clipboard PNG / File Picker (z zoxide jump)",
-            ),
-            ("y / X", "Copy code or note Markdown / Move note to .trash/"),
-            (
-                "Ctrl+T / T",
-                "Theme Picker (14+ themes, live preview & custom TOML)",
-            ),
-            (
-                "Ctrl+, / . / ?",
-                "Settings (5 palettes) / Context Menu / Keybinding Help",
-            ),
-            ("r / q", "Reindex Vault / Quit"),
-        ],
-    ),
-];

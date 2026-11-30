@@ -1,4 +1,12 @@
-//! Semantic UI actions dispatched from keyboard, mouse, overlays, and commands.
+//! Semantic UI actions dispatched from keyboard, mouse, overlays, and commands,
+//! paired with the single-source-of-truth [`OBSIDIAN_ACTIONS`] registry.
+
+pub mod registry;
+
+pub use registry::{
+    leader_title, ObsidianActionId, ObsidianActionScope, OBSIDIAN_ACTIONS,
+    OBSIDIAN_ACTION_DESCRIPTORS,
+};
 
 use std::path::PathBuf;
 
@@ -30,6 +38,20 @@ pub enum Action {
     Activate,
     Tab,
     NavigateBack,
+
+    // Wave S2: Pane zoom, list-focus preview scroll, leader chords & direct navigation
+    ToggleZoom,
+    PreviewScrollDown,
+    PreviewScrollUp,
+    PreviewScrollHalfPageDown,
+    PreviewScrollHalfPageUp,
+    StartLeader(char),
+    LeaderChord(char),
+    CancelLeader,
+    GoSidebar,
+    GoNote,
+    GoGraph,
+    GoBacklinks,
 
     // Sidebar & Layout
     ToggleSidebar,
@@ -103,6 +125,8 @@ pub enum Action {
     OpenUrl(String),
     CopyUrlToClipboard(String),
     CopySelectionOrMarkdown,
+    YankNotePath,
+    YankNoteId,
 
     // Vault & Overlays
     OpenOverlay(OverlayKind),

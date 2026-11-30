@@ -26,6 +26,7 @@ use super::{AppState, CanvasMode, Focus, UiState};
 
 impl AppState {
     pub(super) fn handle_mouse_click(&mut self, col: u16, row: u16, ui: &mut UiState) {
+        ui.leader = None;
         let pos = Position::new(col, row);
 
         // 1a. Theme Picker overlay: click outside cancels, click filter activates typing,
@@ -204,7 +205,7 @@ impl AppState {
                     self.dispatch(Action::Activate, ui);
                 }
                 Some(HitTarget::Button(ButtonId::ConfirmOk)) => {
-                    self.dispatch(Action::Input('y'), ui);
+                    self.dispatch(Action::Input('Y'), ui);
                 }
                 Some(HitTarget::Button(ButtonId::ConfirmCancel)) => {
                     self.dispatch(Action::CloseOverlay, ui);
@@ -653,6 +654,7 @@ impl AppState {
                 self.dispatch_core(Action::OpenOverlay(OverlayKind::QuickSwitcher), ui);
             }
             ButtonId::ToggleSidebar => self.dispatch_core(Action::ToggleSidebar, ui),
+            ButtonId::ToggleZoom => self.dispatch_core(Action::ToggleZoom, ui),
             ButtonId::ToggleBookmark => self.dispatch_core(Action::ToggleBookmark, ui),
             ButtonId::ToggleWidth => self.dispatch_core(Action::TogglePageWidth, ui),
             ButtonId::QuickAppend => self.dispatch_core(Action::OpenQuickAppend, ui),
@@ -689,7 +691,7 @@ impl AppState {
             ButtonId::GraphZoomOut => self.dispatch_core(Action::GraphZoomOut, ui),
             ButtonId::GraphZoomIn => self.dispatch_core(Action::GraphZoomIn, ui),
             ButtonId::GraphResetView => self.dispatch_core(Action::GraphResetView, ui),
-            ButtonId::ConfirmOk => self.dispatch(Action::Input('y'), ui),
+            ButtonId::ConfirmOk => self.dispatch(Action::Input('Y'), ui),
             ButtonId::ConfirmCancel => self.dispatch(Action::CloseOverlay, ui),
         }
     }

@@ -3,6 +3,7 @@
 use std::fs;
 
 use bitefoundry_html::{sniff_content_kind, ContentKind};
+use bitefoundry_tui_mouse::{encode_osc52, encode_osc52_tmux};
 
 use crate::{
     models::NoteBlock,
@@ -108,23 +109,42 @@ impl AppState {
                 }
             }
             Action::CopyUrlToClipboard(text) => {
-                if let Ok(mut cb) = arboard::Clipboard::new() {
-                    if cb.set_text(text).is_ok() {
-                        ui.toasts.success("Copied to clipboard");
-                    }
-                }
+                copy_to_clipboard(ui, &text, "Copied to clipboard");
             }
             Action::CopySelectionOrMarkdown => {
                 if let Some(d) = &self.active_note {
-                    let payload = match d.parsed.blocks.get(ui.canvas_selected_block) {
-                        Some(NoteBlock::CodeBlock { code, .. }) => code.clone(),
-                        _ => d.raw_markdown.clone(),
-                    };
-                    if let Ok(mut cb) = arboard::Clipboard::new() {
-                        if cb.set_text(payload).is_ok() {
-                            ui.toasts.success("Copied to clipboard");
+                    let (payload, label) = match d.parsed.blocks.get(ui.canvas_selected_block) {
+                        Some(NoteBlock::CodeBlock { code, .. }) => {
+                            (code.clone(), "Copied code block to clipboard")
                         }
-                    }
+                        _ => (d.raw_markdown.clone(), "Copied note Markdown to clipboard"),
+                    };
+                    copy_to_clipboard(ui, &payload, label);
+                }
+            }
+            Action::YankNotePath => {
+                if let Some(d) = &self.active_note {
+                    let wikilink = format!(
+                        "[[{}]]",
+                        d.summary
+                            .rel_path
+                            .strip_suffix(".md")
+                            .unwrap_or(&d.summary.rel_path)
+                    );
+                    copy_to_clipboard(
+                        ui,
+                        &d.summary.rel_path,
+                        format!("Copied path: {} ({wikilink})", d.summary.rel_path),
+                    );
+                }
+            }
+            Action::YankNoteId => {
+                if let Some(d) = &self.active_note {
+                    copy_to_clipboard(
+                        ui,
+                        &d.summary.title,
+                        format!("Copied note title: {}", d.summary.title),
+                    );
                 }
             }
 
@@ -246,4 +266,17 @@ impl AppState {
             _ => {}
         }
     }
+}
+
+fn copy_to_clipboard(ui: &mut UiState, text: &str, toast_msg: impl Into<String>) {
+    if let Ok(mut cb) = arboard::Clipboard::new() {
+        let _ = cb.set_text(text.to_string());
+    }
+    let seq = if std::env::var_os("TMUX").is_some() {
+        encode_osc52_tmux(text)
+    } else {
+        encode_osc52(text)
+    };
+    ui.pending_osc52 = Some(seq);
+    ui.toasts.success(toast_msg);
 }

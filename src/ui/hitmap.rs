@@ -29,6 +29,7 @@ pub enum ButtonId {
     Settings,
     QuickSwitcher,
     ToggleSidebar,
+    ToggleZoom,
     ToggleBookmark,
     ToggleWidth,
     QuickAppend,

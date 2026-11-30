@@ -49,6 +49,23 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
     draw_workspace(frame, vertical[1], app, ui, &mut hitmap);
     draw_status_bar(frame, vertical[2], app, ui, &mut hitmap);
 
+    if ui.overlay.is_none() {
+        if let Some(leader) = ui.leader {
+            let scope = crate::ui::action::ObsidianActionScope::from_ui(ui.focus, ui.canvas_mode);
+            let title = crate::ui::action::leader_title(leader.leader);
+            let popup_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
+            let _ = bitefoundry_tui_chrome::render_which_key_for_leader(
+                frame.buffer_mut(),
+                popup_area,
+                &crate::ui::action::OBSIDIAN_ACTIONS,
+                leader.leader,
+                scope,
+                title,
+                &ui.theme.styles,
+            );
+        }
+    }
+
     if let Some(mut overlay) = ui.overlay.take() {
         ui.cursor_pos = None;
         hitmap.clear();
@@ -79,9 +96,9 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
     );
 
     // Sidebar toggle pill on far left
-    let sidebar_pill = "[◧]";
+    let sidebar_pill = if ui.icons.is_ascii() { "[S]" } else { "[◧]" };
     let sidebar_w = sidebar_pill.width() as u16;
-    let sidebar_style = if ui.show_sidebar {
+    let sidebar_style = if ui.show_sidebar && ui.zoomed_pane.is_none() {
         Style::default()
             .fg(theme.accent)
             .bg(theme.bg_header)
@@ -96,7 +113,12 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
         HitTarget::Button(ButtonId::ToggleSidebar),
     );
 
-    let vault_label = format!(" ◆ {} ▾ ", app.active_vault.display_name());
+    let vault_label = format!(
+        " {} {} {} ",
+        ui.icons.bullet,
+        app.active_vault.display_name(),
+        ui.icons.chevron_down
+    );
     let vault_w = vault_label.width() as u16;
     hitmap.add_line(
         area.x + sidebar_w,
@@ -104,6 +126,17 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
         vault_w,
         HitTarget::Button(ButtonId::VaultSwitcher),
     );
+
+    let zoom_badge = ui.zoomed_pane.map(|_| format!(" {} ZOOM ", ui.icons.zoom));
+    let zoom_w = zoom_badge.as_deref().map_or(0, |b| b.width() as u16);
+    if zoom_w > 0 {
+        hitmap.add_line(
+            area.x + sidebar_w + vault_w,
+            area.y,
+            zoom_w,
+            HitTarget::Button(ButtonId::ToggleZoom),
+        );
+    }
 
     let (folder, title) = match &app.active_note {
         Some(d) => (d.summary.folder.as_str(), d.summary.title.as_str()),
@@ -129,7 +162,7 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
         .sum::<u16>()
         + 1;
 
-    let left_prefix_w = (sidebar_w + vault_w) as usize;
+    let left_prefix_w = (sidebar_w + vault_w + zoom_w) as usize;
     let left_avail = area.width.saturating_sub(right_width + 2) as usize;
     let mut left_spans = vec![
         Span::styled(sidebar_pill, sidebar_style),
@@ -141,6 +174,15 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
                 .add_modifier(Modifier::BOLD),
         ),
     ];
+    if let Some(badge) = zoom_badge {
+        left_spans.push(Span::styled(
+            badge,
+            Style::default()
+                .fg(theme.bg_canvas)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
 
     if left_avail > left_prefix_w + 6 {
         let crumb_budget = left_avail.saturating_sub(left_prefix_w + 3);
@@ -196,8 +238,9 @@ fn draw_workspace(
     ui: &mut UiState,
     hitmap: &mut HitMap,
 ) {
-    let show_left = ui.show_sidebar && area.width >= 60;
-    let show_right = ui.show_inspector && area.width >= 88;
+    let zoomed = ui.zoomed_pane.is_some();
+    let show_left = !zoomed && ui.show_sidebar && area.width >= 60;
+    let show_right = !zoomed && ui.show_inspector && area.width >= 88;
 
     let default_left_w: u16 = if show_left {
         (area.width / 5).clamp(22, 30)
@@ -380,7 +423,7 @@ fn draw_status_bar(
         };
         let line = Line::from(vec![
             Span::styled(
-                " ● ",
+                format!(" {} ", ui.icons.active_dot),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             ),
             Span::styled(toast.message.clone(), Style::default().fg(color)),
@@ -422,7 +465,11 @@ fn draw_status_bar(
         return;
     }
 
-    let stats_right = format!(" ↻ {} notes · {} tags ", app.notes.len(), app.tags.len());
+    let stats_right = if ui.icons.is_ascii() {
+        format!(" R {} notes | {} tags ", app.notes.len(), app.tags.len())
+    } else {
+        format!(" ↻ {} notes · {} tags ", app.notes.len(), app.tags.len())
+    };
     let stats_w = stats_right.width() as u16;
     let left_limit = if area.width > stats_w + 10 {
         area.x + area.width.saturating_sub(stats_w)
@@ -430,7 +477,7 @@ fn draw_status_bar(
         area.x + area.width
     };
 
-    let items: &[(&str, Option<ButtonId>)] = match ui.canvas_mode {
+    let base_items: &[(&str, Option<ButtonId>)] = match ui.canvas_mode {
         CanvasMode::Graph => &[
             ("G Note", Some(ButtonId::ToggleGraph)),
             ("l Local/Global", Some(ButtonId::GraphToggleScope)),
@@ -455,10 +502,17 @@ fn draw_status_bar(
         ],
     };
 
+    let sep_glyph = if ui.icons.is_ascii() { " | " } else { " · " };
+    let mut items: Vec<(&str, Option<ButtonId>)> = Vec::with_capacity(base_items.len() + 1);
+    if ui.zoomed_pane.is_some() {
+        items.push(("[z] Unzoom", Some(ButtonId::ToggleZoom)));
+    }
+    items.extend_from_slice(base_items);
+
     let mut cur_x = area.x.saturating_add(1);
     let mut spans: Vec<Span<'static>> = vec![Span::raw(" ")];
     for (idx, &(label, btn_opt)) in items.iter().enumerate() {
-        let sep = if idx > 0 { " · " } else { "" };
+        let sep = if idx > 0 { sep_glyph } else { "" };
         let sep_w = sep.width() as u16;
         let lbl_w = label.width() as u16;
         if cur_x.saturating_add(sep_w).saturating_add(lbl_w) > left_limit {

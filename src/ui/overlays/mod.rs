@@ -20,10 +20,9 @@ use ratatui::{
 };
 
 use crate::ui::{
-    action::Action,
+    action::{Action, OBSIDIAN_ACTIONS},
     app::{AppState, UiState},
     hitmap::{ButtonId, HitMap, HitTarget},
-    keymap::HELP_SECTIONS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +228,11 @@ fn handle_theme_picker(
 }
 
 fn help_total_lines() -> usize {
-    HELP_SECTIONS.iter().map(|(_, items)| items.len() + 2).sum()
+    OBSIDIAN_ACTIONS
+        .help_groups()
+        .iter()
+        .map(|(_, items)| items.len() + 2)
+        .sum()
 }
 
 pub fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
@@ -288,14 +291,15 @@ fn draw_help_overlay(
     }
 
     let mut lines: Vec<Line<'static>> = Vec::new();
-    for (section, items) in HELP_SECTIONS {
+    for (section, items) in OBSIDIAN_ACTIONS.help_groups() {
         lines.push(Line::from(Span::styled(
             format!("  {section}"),
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )));
-        for &(keys, desc) in *items {
+        for item in items {
+            let keys = item.keys.join(" ");
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("    {keys:<26}"),
@@ -303,7 +307,10 @@ fn draw_help_overlay(
                         .fg(theme.accent_soft)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(desc.to_string(), Style::default().fg(theme.fg_primary)),
+                Span::styled(
+                    item.label.to_string(),
+                    Style::default().fg(theme.fg_primary),
+                ),
             ]));
         }
         lines.push(Line::from(""));

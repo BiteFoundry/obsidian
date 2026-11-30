@@ -13,9 +13,9 @@ use std::{
 
 use anyhow::Result;
 use bitefoundry_tui_chrome::{
-    coalesce_pushed_event, earliest_deadline, is_safe_terminal_area, restore_terminal_best_effort,
-    EventReader, FramePacer, SyncGuard, TerminalGuard as ChromeTerminalGuard, BATCH_EVENT_CAP,
-    BATCH_TIME_CAP,
+    coalesce_pushed_event, earliest_deadline, is_safe_terminal_area, resolve_external_editor,
+    restore_terminal_best_effort, run_with_suspended_tui, EventReader, FramePacer, SyncGuard,
+    TerminalGuard as ChromeTerminalGuard, BATCH_EVENT_CAP, BATCH_TIME_CAP, WHICH_KEY_TIMEOUT,
 };
 use ratatui::{
     backend::CrosstermBackend,
@@ -189,10 +189,9 @@ fn parse_pixel_key(key: &str) -> (&str, Option<(u16, u16, u16, u16)>) {
 type TuiTerminal = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
 
 struct TerminalGuard {
-    inner: Option<ChromeTerminalGuard>,
+    chrome: ChromeTerminalGuard,
     keyboard_enhanced: bool,
     kitty_used: bool,
-    mouse_capture_enabled: bool,
     pixel_tracker: PixelLayerTracker,
 }
 
@@ -200,11 +199,11 @@ impl TerminalGuard {
     fn enter(
         image_protocol: ImageProtocolPreference,
     ) -> Result<(Self, TuiTerminal, TerminalGraphicsCaps)> {
-        let inner = ChromeTerminalGuard::enter(false, cfg!(not(windows)))?;
+        let chrome = ChromeTerminalGuard::enter(false, cfg!(not(windows)))?;
         // Probe graphics & cell pixel dimensions while raw mode is active, BEFORE enabling
         // mouse capture so Windows VT probing never clobbers ConPTY mouse mode.
         let graphics_caps = img_preview::probe_terminal_graphics_caps(image_protocol);
-        inner.set_mouse_capture(true)?;
+        chrome.set_mouse_capture(true)?;
 
         let mut stdout = io::stdout();
         let keyboard_enhanced = if supports_keyboard_enhancement().unwrap_or(false) {
@@ -227,10 +226,9 @@ impl TerminalGuard {
 
         Ok((
             Self {
-                inner: Some(inner),
+                chrome,
                 keyboard_enhanced,
                 kitty_used: false,
-                mouse_capture_enabled: true,
                 pixel_tracker: PixelLayerTracker::default(),
             },
             terminal,
@@ -238,16 +236,24 @@ impl TerminalGuard {
         ))
     }
 
-    fn set_mouse_capture(&mut self, enabled: bool) {
-        self.mouse_capture_enabled = enabled;
-        if let Some(ref inner) = self.inner {
-            let _ = inner.set_mouse_capture(enabled);
+    fn set_mouse_capture(&self, enabled: bool) {
+        let _ = self.chrome.set_mouse_capture(enabled);
+    }
+
+    fn suspend_extensions(&mut self) {
+        let mut stdout = io::stdout();
+        if self.kitty_used || KITTY_USED_GLOBAL.load(Ordering::Relaxed) {
+            let _ = stdout.write_all(img_preview::kitty_delete_preview_sequence().as_bytes());
+            let _ = stdout.write_all(img_preview::kitty_delete_all_sequence().as_bytes());
+            let _ = stdout.flush();
+        }
+        if self.keyboard_enhanced {
+            let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
     }
 
-    fn resume_after_editor(&mut self) -> Result<Terminal<CrosstermBackend<BufWriter<Stdout>>>> {
-        self.pixel_tracker.clear();
-        let inner = ChromeTerminalGuard::enter(self.mouse_capture_enabled, cfg!(not(windows)))?;
+    fn resume_extensions(&mut self, mouse_enabled: bool) {
+        let _ = self.chrome.set_mouse_capture(mouse_enabled);
         let mut stdout = io::stdout();
         if self.keyboard_enhanced {
             let _ = execute!(
@@ -258,36 +264,17 @@ impl TerminalGuard {
                 )
             );
         }
-        self.inner = Some(inner);
-
-        let backend = CrosstermBackend::new(BufWriter::with_capacity(64 * 1024, stdout));
-        let mut terminal = Terminal::new(backend)?;
-        terminal.hide_cursor()?;
-        terminal.clear()?;
-        Ok(terminal)
     }
 
     fn restore(&mut self) {
-        let mut stdout = io::stdout();
-        if self.kitty_used || KITTY_USED_GLOBAL.load(Ordering::Relaxed) {
-            let _ = stdout.write_all(img_preview::kitty_delete_preview_sequence().as_bytes());
-            let _ = stdout.write_all(img_preview::kitty_delete_all_sequence().as_bytes());
-            let _ = stdout.flush();
-        }
-        if self.keyboard_enhanced {
-            let _ = execute!(stdout, PopKeyboardEnhancementFlags);
-        }
-        if self.inner.take().is_none() {
-            restore_terminal_best_effort();
-        }
+        self.suspend_extensions();
+        let _ = self.chrome.restore();
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        if self.inner.is_some() {
-            self.restore();
-        }
+        self.restore();
     }
 }
 
@@ -320,10 +307,11 @@ fn next_ui_deadline(_app: &AppState, ui: &UiState, now: Instant) -> Option<Insta
         .inline_editor
         .as_ref()
         .and_then(|ed| ed.next_autosave_deadline());
-    earliest_deadline(
-        earliest_deadline(physics, autosave),
+    let toast_or_leader = earliest_deadline(
         ui.toasts.next_expiry(),
-    )
+        ui.leader.map(|l| l.expiry(WHICH_KEY_TIMEOUT)),
+    );
+    earliest_deadline(earliest_deadline(physics, autosave), toast_or_leader)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +319,8 @@ struct LayoutSnapshot {
     overlay: Option<std::mem::Discriminant<Overlay>>,
     focus: ui::app::Focus,
     canvas_mode: ui::app::CanvasMode,
+    zoomed_pane: Option<ui::app::Focus>,
+    leader: Option<char>,
     show_sidebar: bool,
     show_inspector: bool,
     sidebar_tab: crate::models::SidebarTab,
@@ -348,6 +338,8 @@ impl LayoutSnapshot {
             overlay: ui.overlay.as_ref().map(std::mem::discriminant),
             focus: ui.focus,
             canvas_mode: ui.canvas_mode,
+            zoomed_pane: ui.zoomed_pane,
+            leader: ui.leader.map(|l| l.leader),
             show_sidebar: ui.show_sidebar,
             show_inspector: ui.show_inspector,
             sidebar_tab: ui.sidebar_tab,
@@ -660,15 +652,7 @@ fn handle_crossterm_event(
 ) -> (bool, bool) {
     match ev {
         CrosstermEvent::Key(key) => {
-            let text_input = ui.is_text_input_active();
-            let effective_focus = if ui.overlay.is_some() {
-                ui::app::Focus::Overlay
-            } else {
-                ui.focus
-            };
-            if let Some(act) =
-                event::key_to_action(key, effective_focus, ui.canvas_mode, &ui.keymap, text_input)
-            {
+            if let Some(act) = event::resolve_key_with_leader(key, ui) {
                 app.dispatch(act, ui);
                 (false, true)
             } else {
@@ -754,6 +738,16 @@ pub async fn run_tui_with_theme(
     storage: Storage,
     theme_override: Option<&str>,
 ) -> Result<()> {
+    run_tui_with_options(cfg, vault, storage, theme_override, false).await
+}
+
+pub async fn run_tui_with_options(
+    cfg: AppConfig,
+    vault: VaultProfile,
+    storage: Storage,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
+) -> Result<()> {
     if !vault.path.is_dir() {
         anyhow::bail!("Vault directory does not exist: {}", vault.path.display());
     }
@@ -770,7 +764,7 @@ pub async fn run_tui_with_theme(
     let mut app = AppState::new(cfg.clone(), vault, storage, sync_ctrl);
     app.graphics_caps = graphics_caps;
     app.last_index_stats = initial_stats;
-    let mut ui = UiState::from_config_with_theme(&cfg, theme_override);
+    let mut ui = UiState::from_config_with_options(&cfg, theme_override, no_nerd_fonts);
     if let Ok(sz) = terminal.size() {
         ui.term_width = sz.width;
         ui.term_height = sz.height;
@@ -830,13 +824,22 @@ pub async fn run_tui_with_theme(
             continue;
         }
 
-        // Handle external `$EDITOR` launch cleanly (pause reader -> restore terminal -> edit -> re-enter -> resume reader)
+        // Handle external `$EDITOR` launch cleanly via shared `run_with_suspended_tui`
         if let Some(edit_path) = app.pending_external_editor.take() {
-            event_reader.pause();
-            guard.restore();
-            let edit_res = launch_external_editor(&edit_path);
-            terminal = guard.resume_after_editor()?;
-            event_reader.resume();
+            guard.pixel_tracker.clear();
+            guard.suspend_extensions();
+            let edit_res = run_with_suspended_tui(
+                &mut terminal,
+                &mut guard.chrome,
+                Some(&event_reader),
+                || {
+                    launch_external_editor(&edit_path)
+                        .map_err(|err| io::Error::other(err.to_string()))
+                },
+            )
+            .map_err(anyhow::Error::from);
+            guard.resume_extensions(ui.hover.capture_enabled);
+            let _ = terminal.hide_cursor();
             let sync_res = edit_res.and_then(|()| {
                 let canon_root = std::fs::canonicalize(&app.active_vault.path).ok();
                 if let Some(rel) = crate::vault::fs::rel_path_in_vault(
@@ -886,15 +889,16 @@ pub async fn run_tui_with_theme(
             } else if next_physics_at.is_none() {
                 next_physics_at = Some(now + GRAPH_PHYSICS_INTERVAL);
             }
+            let toast_or_leader = earliest_deadline(
+                ui.toasts.next_expiry(),
+                ui.leader.map(|l| l.expiry(WHICH_KEY_TIMEOUT)),
+            );
             let ui_deadline = if let Some(phys_at) = next_physics_at {
                 let autosave = ui
                     .inline_editor
                     .as_ref()
                     .and_then(|ed| ed.next_autosave_deadline());
-                earliest_deadline(
-                    earliest_deadline(Some(phys_at), autosave),
-                    ui.toasts.next_expiry(),
-                )
+                earliest_deadline(earliest_deadline(Some(phys_at), autosave), toast_or_leader)
             } else {
                 next_ui_deadline(&app, &ui, now)
             };
@@ -918,6 +922,13 @@ pub async fn run_tui_with_theme(
                     let before_toasts = ui.toasts.len();
                     ui.toasts.tick(tick_now);
                     if ui.toasts.len() != before_toasts {
+                        dirty = true;
+                    }
+                    if ui
+                        .leader
+                        .is_some_and(|l| l.is_expired(tick_now, WHICH_KEY_TIMEOUT))
+                    {
+                        ui.leader = None;
                         dirty = true;
                     }
                     if app.tick_inline_autosave(&mut ui) {
@@ -1121,17 +1132,7 @@ fn handle_terminal_resize(app: &mut AppState, ui: &mut UiState, w: u16, h: u16) 
 }
 
 pub fn launch_external_editor(path: &Path) -> Result<()> {
-    let editor = ["VISUAL", "EDITOR"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|command| !command.trim().is_empty())
-        .unwrap_or_else(|| {
-            if cfg!(windows) {
-                "notepad".to_string()
-            } else {
-                "vi".to_string()
-            }
-        });
+    let editor = resolve_external_editor();
     ui::composer::run_editor_command(&editor, path)?;
     Ok(())
 }
@@ -1604,6 +1605,30 @@ mod tests {
             ttl: Duration::from_millis(12),
         });
         assert_eq!(next_ui_deadline(&app, &ui, now), Some(soon_expiry));
+
+        // Clear toasts, inline editor, and settle graph -> idle returns None,
+        // while an active which-key leader wakes at leader.expiry(WHICH_KEY_TIMEOUT).
+        ui.toasts.clear();
+        ui.inline_editor = None;
+        ui.graph_sim.energy = 0.0;
+        ui.canvas_mode = ui::app::CanvasMode::Note;
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
+
+        ui.leader = Some(bitefoundry_tui_chrome::LeaderState::new('g', now));
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(now + WHICH_KEY_TIMEOUT)
+        );
+        // Active 33ms graph physics still takes priority over the 3s leader timeout!
+        ui.canvas_mode = ui::app::CanvasMode::Graph;
+        ui.graph_sim.energy = 0.5;
+        assert_eq!(
+            next_ui_deadline(&app, &ui, now),
+            Some(now + GRAPH_PHYSICS_INTERVAL)
+        );
+        ui.leader = None;
+        ui.graph_sim.energy = 0.0;
+        assert_eq!(next_ui_deadline(&app, &ui, now), None);
     }
 
     #[test]
@@ -1628,11 +1653,25 @@ mod tests {
         let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel::<SyncCommand>();
         let sync_ctrl = SyncController::from_channels(focus_tx, cmd_tx);
         let mut app = AppState::new(cfg.clone(), vault, storage, sync_ctrl);
-        let ui = UiState::from_config(&cfg);
+        let mut ui = UiState::from_config(&cfg);
 
         let snap1 = LayoutSnapshot::capture(&app, &ui);
         let snap1_copy = snap1;
         assert_eq!(snap1, snap1_copy);
+
+        // Changing zoomed_pane or leader immediately invalidates LayoutSnapshot!
+        ui.zoomed_pane = Some(ui::app::Focus::Canvas);
+        let snap_zoom = LayoutSnapshot::capture(&app, &ui);
+        assert_ne!(snap1, snap_zoom);
+        ui.zoomed_pane = None;
+
+        ui.leader = Some(bitefoundry_tui_chrome::LeaderState::new(
+            'g',
+            Instant::now(),
+        ));
+        let snap_leader = LayoutSnapshot::capture(&app, &ui);
+        assert_ne!(snap1, snap_leader);
+        ui.leader = None;
 
         let note_a = NoteDetail {
             summary: NoteSummary {

@@ -1,20 +1,63 @@
 //! Note CRUD and Daily Note CLI handlers.
 
 use anyhow::Result;
+use bitefoundry_theme::TerminalColorTier;
+use bitefoundry_tui_chrome::{print_lines_with_pager, IconSet};
 use serde_json::json;
 
 use super::NotesCmd;
 use crate::{
-    config::AppConfig,
-    models::{CodedError, NoteContent, NoteOmittedCounts},
+    config::{self, AppConfig},
+    models::{CodedError, NoteContent, NoteDetail, NoteOmittedCounts},
     safe_text::{sanitize_terminal_inline, sanitize_terminal_text},
     storage::Storage,
     tui,
+    ui::{note_view, theme::Theme},
     vault::{
         fs::{append_to_note, create_note, ensure_daily_note, move_note_to_trash, safe_vault_path},
         resolve_active_vault,
     },
 };
+
+fn resolve_print_theme_and_tier(
+    cfg: &AppConfig,
+    theme_override: Option<&str>,
+) -> (Theme, TerminalColorTier) {
+    let theme = Theme::resolve_theme(
+        cfg.theme,
+        cfg.theme_name.as_deref(),
+        theme_override,
+        &config::config_dir(),
+    );
+    let tier = if theme.no_color {
+        TerminalColorTier::NoColor
+    } else {
+        bitefoundry_theme::detect_terminal_tier()
+    };
+    (theme, tier)
+}
+
+fn detect_print_width() -> usize {
+    ratatui::crossterm::terminal::size()
+        .map(|(w, _)| usize::from(w))
+        .unwrap_or(100)
+        .clamp(40, 120)
+}
+
+fn print_styled_note(
+    detail: &NoteDetail,
+    cfg: &AppConfig,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
+    use_pager: bool,
+) -> Result<()> {
+    let (theme, tier) = resolve_print_theme_and_tier(cfg, theme_override);
+    let icons = IconSet::resolve(no_nerd_fonts);
+    let width = detect_print_width();
+    let lines = note_view::render_note_print_lines(detail, &theme, icons, width);
+    print_lines_with_pager(&lines, tier, use_pager)?;
+    Ok(())
+}
 
 fn cli_compact_note_json(
     content: &NoteContent,
@@ -50,6 +93,8 @@ pub(super) fn handle_notes(
     cfg: &AppConfig,
     vault_spec: Option<&str>,
     as_json: bool,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
     action: NotesCmd,
 ) -> Result<()> {
     let vault = resolve_active_vault(cfg, vault_spec)?;
@@ -113,10 +158,17 @@ pub(super) fn handle_notes(
             note,
             compact: _,
             full,
+            print,
+            pager,
         } => {
             if !as_json {
-                let raw = storage.load_note_content(&vault, &note)?.raw_markdown;
-                print!("{}", sanitize_terminal_text(&raw));
+                if print || pager {
+                    let detail = storage.load_note_detail(&vault, &note)?;
+                    print_styled_note(&detail, cfg, theme_override, no_nerd_fonts, pager)?;
+                } else {
+                    let raw = storage.load_note_content(&vault, &note)?.raw_markdown;
+                    print!("{}", sanitize_terminal_text(&raw));
+                }
             } else if full {
                 let detail = storage.load_note_detail(&vault, &note)?;
                 println!("{}", serde_json::to_string_pretty(&detail)?);
@@ -274,13 +326,18 @@ pub(super) fn handle_notes(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_daily(
     cfg: &AppConfig,
     vault_spec: Option<&str>,
     as_json: bool,
+    theme_override: Option<&str>,
+    no_nerd_fonts: bool,
     date: Option<String>,
     append: Option<String>,
     full: bool,
+    print: bool,
+    pager: bool,
 ) -> Result<()> {
     let vault = resolve_active_vault(cfg, vault_spec)?;
     let storage = Storage::open_default()?;
@@ -323,6 +380,9 @@ pub(super) fn handle_daily(
                 }))?
             );
         }
+    } else if print || pager {
+        let detail = storage.load_note_detail(&vault, &rel_path)?;
+        print_styled_note(&detail, cfg, theme_override, no_nerd_fonts, pager)?;
     } else {
         let content = storage.load_note_content(&vault, &rel_path)?;
         println!("{}", sanitize_terminal_text(&content.raw_markdown));
