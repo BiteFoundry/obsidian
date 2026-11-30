@@ -1,14 +1,16 @@
 //! Inline/modal image preview caching and interactive HTML preview / native HTTP serving.
 
-use std::fs;
+use std::{borrow::Cow, fs};
 
 use bitefoundry_html::{sniff_content_kind, ContentKind};
+use bitefoundry_media::pixel_layer::{clamp_pixel_rect_above_status, parse_pixel_key};
+use ratatui::layout::Rect;
 
 use crate::{
     config::PageWidthMode,
     img_preview::{
         color_to_rgb, decode_and_render_for_protocol, decode_and_render_halfblocks_with_cell_px,
-        FitBox,
+        ActivePixelGraphic, FitBox, RenderedTerminalImage,
     },
     models::{NoteDetail, NoteImageRef},
     ui::{
@@ -285,5 +287,226 @@ impl AppState {
 
         ui.toasts
             .info("No HTML blocks or .html files found in active note or vault");
+    }
+
+    pub(crate) fn handle_terminal_resize(&mut self, ui: &mut UiState, w: u16, h: u16) {
+        ui.term_width = w;
+        ui.term_height = h;
+        let reroute = if let Some(Overlay::ImagePreview(ref mut ov)) = ui.overlay {
+            let bg_rgb = color_to_rgb(ui.theme.bg_elevated, (19, 19, 24));
+            self.ensure_modal_image_cached(ov, w, h, bg_rgb)
+        } else {
+            None
+        };
+        if let Some(html_ov) = reroute {
+            let name = html_ov.title.clone();
+            ui.open_overlay(Overlay::HtmlPreview(html_ov));
+            ui.toasts.info(format!(
+                "Detected HTML in '{name}' — routed to interactive HTML preview"
+            ));
+        }
+        if self.cfg.inline_images {
+            if let Some(images) = self.active_note.as_ref().map(|d| d.images.clone()) {
+                self.cache_inline_images_list(&images, ui);
+            }
+        }
+    }
+
+    pub(crate) fn collect_desired_pixels(
+        &self,
+        ui: &mut UiState,
+    ) -> (Vec<ActivePixelGraphic>, Vec<DeferredPixelSource>) {
+        let mut desired = Vec::new();
+        let mut sources = Vec::new();
+        for pending in std::mem::take(&mut ui.pending_pixel_graphics) {
+            if !pixel_graphics_allowed_for_overlays(ui.overlay.as_ref(), &pending.cache_key) {
+                continue;
+            }
+            let Some(clipped) =
+                clamp_pixel_rect_above_status(pending.rect, ui.term_width, ui.term_height)
+            else {
+                continue;
+            };
+            if let Some(direct) = pending.payload {
+                if !direct.is_empty() {
+                    desired.push(ActivePixelGraphic::new(
+                        pending.cache_key,
+                        clipped,
+                        pending.protocol,
+                        direct.len(),
+                    ));
+                    sources.push(DeferredPixelSource::Direct(direct));
+                }
+                continue;
+            }
+            if clipped.width < 4 || clipped.height < 2 {
+                continue;
+            }
+            let parsed = parse_pixel_key(&pending.cache_key);
+            let Some(rendered) = self.preview_cache.get(parsed.base_key) else {
+                continue;
+            };
+            if let Some((cols, rows, payload_len, src)) =
+                plan_cached_pixel(rendered, parsed.base_key, parsed.crop, clipped)
+            {
+                desired.push(ActivePixelGraphic::new(
+                    pending.cache_key,
+                    Rect::new(clipped.x, clipped.y, cols, rows),
+                    pending.protocol,
+                    payload_len,
+                ));
+                sources.push(src);
+            }
+        }
+        (desired, sources)
+    }
+
+    pub(crate) fn resolve_pixel_source<'a>(
+        &'a self,
+        source: &mut DeferredPixelSource,
+    ) -> Option<Cow<'a, str>> {
+        match source {
+            DeferredPixelSource::Direct(p) => Some(Cow::Owned(std::mem::take(p))),
+            DeferredPixelSource::CacheFull(base) => self
+                .preview_cache
+                .get(base)?
+                .pixel_payload
+                .as_deref()
+                .map(Cow::Borrowed),
+            DeferredPixelSource::CacheCrop {
+                base_key,
+                sx,
+                sy,
+                vw,
+                vh,
+            } => self
+                .preview_cache
+                .get(base_key)?
+                .viewport_pixel_payload(*sx, *sy, *vw, *vh)
+                .map(|(p, _, _)| Cow::Owned(p)),
+        }
+    }
+}
+
+pub(crate) enum DeferredPixelSource {
+    Direct(String),
+    CacheFull(String),
+    CacheCrop {
+        base_key: String,
+        sx: u16,
+        sy: u16,
+        vw: u16,
+        vh: u16,
+    },
+}
+
+pub(crate) fn pixel_graphics_allowed_for_overlays(
+    overlay: Option<&Overlay>,
+    cache_key: &str,
+) -> bool {
+    match overlay {
+        Some(Overlay::ImagePreview(_)) => {
+            !cache_key.starts_with("inline:") && !cache_key.starts_with("html:")
+        }
+        Some(Overlay::HtmlPreview(_)) => cache_key.starts_with("html:"),
+        None => cache_key.starts_with("inline:"),
+        Some(_) => false,
+    }
+}
+
+fn plan_cached_pixel(
+    rendered: &RenderedTerminalImage,
+    base_key: &str,
+    crop: Option<(u16, u16, u16, u16)>,
+    clipped: Rect,
+) -> Option<(u16, u16, usize, DeferredPixelSource)> {
+    let (sx, sy, vw, vh) = match crop {
+        Some((sx, sy, vw, vh)) => (sx, sy, vw.min(clipped.width), vh.min(clipped.height)),
+        None => (0, 0, clipped.width, clipped.height),
+    };
+    let full = || {
+        rendered.pixel_payload.as_deref().map(|p| {
+            (
+                rendered.cols,
+                rendered.rows,
+                p.len(),
+                DeferredPixelSource::CacheFull(base_key.to_string()),
+            )
+        })
+    };
+    if sx == 0 && sy == 0 && rendered.cols <= vw && rendered.rows <= vh {
+        return full();
+    }
+    rendered
+        .viewport_pixel_dims(sx, sy, vw, vh)
+        .map(|(dw, dh)| {
+            (
+                dw,
+                dh,
+                0,
+                DeferredPixelSource::CacheCrop {
+                    base_key: base_key.to_string(),
+                    sx,
+                    sy,
+                    vw,
+                    vh,
+                },
+            )
+        })
+        .or_else(|| {
+            (rendered.cols <= vw && rendered.rows <= vh)
+                .then(full)
+                .flatten()
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        models::{NoteDetail, NoteImageRef, NoteSummary, ParsedNote},
+        ui::overlays::{html_preview::HtmlPreviewOverlay, image_preview::ImagePreviewOverlay},
+    };
+
+    #[test]
+    fn overlay_z_order_pixel_guard() {
+        let detail = NoteDetail {
+            summary: NoteSummary {
+                rel_path: "Note.md".into(),
+                title: "Note".into(),
+                ..Default::default()
+            },
+            raw_markdown: String::new(),
+            parsed: ParsedNote::default(),
+            backlinks: Vec::new(),
+            outgoing_links: Vec::new(),
+            images: vec![NoteImageRef {
+                raw_target: "p.png".into(),
+                display_name: "p.png".into(),
+                mime_type: "image/png".into(),
+                abs_path: "p.png".into(),
+                line_no: 1,
+            }],
+        };
+        let img_ov =
+            Overlay::ImagePreview(ImagePreviewOverlay::from_note(&detail, Some(0)).unwrap());
+        let html_ov =
+            Overlay::HtmlPreview(HtmlPreviewOverlay::new("Doc", "d.html", "<p>hi</p>".into()));
+        assert!(pixel_graphics_allowed_for_overlays(
+            Some(&img_ov),
+            "modal:p.png:80:100:Sixel"
+        ));
+        assert!(!pixel_graphics_allowed_for_overlays(
+            Some(&img_ov),
+            "inline:p.png"
+        ));
+        assert!(pixel_graphics_allowed_for_overlays(
+            Some(&html_ov),
+            "html:1:80x6:Sixel"
+        ));
+        assert!(!pixel_graphics_allowed_for_overlays(
+            Some(&Overlay::Help { scroll: 0 }),
+            "modal:p.png"
+        ));
     }
 }

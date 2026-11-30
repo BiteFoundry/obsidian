@@ -351,17 +351,17 @@ impl AppState {
             return false;
         };
         let save_status = editor.save_status.clone();
-        let toast = ui.toasts.current().map(|t| (t.kind, t.message.clone()));
+        let toast = ui.toasts.current().map(|t| (t.level, t.message.clone()));
         if self.flush_inline_save(ui) {
             return true;
         }
         ui.inline_editor
             .as_ref()
             .is_some_and(|editor| editor.save_status != save_status)
-            || ui.toasts.current().map(|t| (t.kind, t.message.as_str()))
+            || ui.toasts.current().map(|t| (t.level, t.message.as_str()))
                 != toast
                     .as_ref()
-                    .map(|(kind, message)| (*kind, message.as_str()))
+                    .map(|(level, message)| (*level, message.as_str()))
     }
 
     /// Flushes any pending inline auto-save and exits cleanly back to the rendered reader view

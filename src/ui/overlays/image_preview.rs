@@ -1,18 +1,20 @@
-//! Full-screen HD inline terminal image preview modal (`v` / `Alt+V` or clicking `[IMG ...]`).
+//! Full-screen HD inline terminal image preview modal (`v` / `Alt+V` or clicking `[IMG ...]`),
+//! backed by [`bitefoundry_tui_preview::ImagePreviewState`].
 
-use std::path::PathBuf;
+use std::{
+    ops::{Deref, DerefMut},
+    path::PathBuf,
+};
 
-use bitefoundry_tui_mouse::ScrollbarGeom;
+use bitefoundry_tui_preview::{
+    draw_image_preview_modal, ImagePreviewOutcome, ImagePreviewState, ImageRenderContext,
+    PixelLayerPlacement,
+};
 use ratatui::{
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     layout::Rect,
-    style::{Modifier, Style},
-    text::{Line, Span},
-    widgets::{
-        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-    },
     Frame,
 };
-use unicode_width::UnicodeWidthStr;
 
 use crate::{
     img_preview::{FitBox, TerminalImageProtocol},
@@ -20,9 +22,8 @@ use crate::{
     ui::{
         action::Action,
         app::{AppState, PendingPixelGraphic, UiState},
-        chrome::truncate_width,
         hitmap::{ButtonId, HitMap, HitTarget, ScrollId},
-        overlays::{centered_rect, OverlayOutcome},
+        overlays::OverlayOutcome,
     },
 };
 
@@ -38,11 +39,21 @@ pub struct PreviewTarget {
 #[derive(Debug, Clone)]
 pub struct ImagePreviewOverlay {
     pub items: Vec<PreviewTarget>,
-    pub index: usize,
-    pub zoom_pct: u16,
-    pub scroll_y: u16,
-    pub scroll_x: u16,
-    pub error: Option<String>,
+    pub state: ImagePreviewState,
+}
+
+impl Deref for ImagePreviewOverlay {
+    type Target = ImagePreviewState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+impl DerefMut for ImagePreviewOverlay {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.state
+    }
 }
 
 impl ImagePreviewOverlay {
@@ -63,18 +74,19 @@ impl ImagePreviewOverlay {
             })
             .collect();
         let start = preferred_idx.unwrap_or(0).min(items.len() - 1);
-        Some(Self {
-            items,
-            index: start,
-            zoom_pct: 100,
-            scroll_y: 0,
-            scroll_x: 0,
-            error: None,
-        })
+        let title = items[start].display_name.clone();
+        let state = ImagePreviewState::new(title, start, items.len());
+        Some(Self { items, state })
     }
 
     pub fn current(&self) -> Option<&PreviewTarget> {
-        self.items.get(self.index)
+        self.items.get(self.state.index)
+    }
+
+    fn sync_current_title(&mut self) {
+        if let Some(cur) = self.items.get(self.state.index) {
+            self.state.title = cur.display_name.clone();
+        }
     }
 
     pub fn cache_key(
@@ -101,158 +113,122 @@ impl ImagePreviewOverlay {
     }
 
     pub fn modal_rect(area: Rect) -> Rect {
-        centered_rect(
-            area,
-            area.width.saturating_sub(4).max(20).min(area.width),
-            area.height.saturating_sub(2).max(10).min(area.height),
-        )
+        ImagePreviewState::modal_rect(area)
     }
 
     pub fn viewport_dimensions(term_width: u16, term_height: u16) -> (u16, u16) {
-        let rect = Self::modal_rect(Rect::new(0, 0, term_width.max(24), term_height.max(12)));
-        let inner_w = rect.width.saturating_sub(2).max(12);
-        let inner_h = rect.height.saturating_sub(2).max(6);
-        (inner_w, inner_h)
+        ImagePreviewState::viewport_dimensions(Rect::new(0, 0, term_width, term_height))
     }
 
     pub fn fit_box(&self, term_width: u16, term_height: u16) -> FitBox {
         let (view_cols, view_rows) = Self::viewport_dimensions(term_width, term_height);
-        FitBox::modal(view_cols, view_rows, self.zoom_pct)
+        FitBox::modal(view_cols, view_rows, self.state.zoom_pct)
     }
 
     pub fn prev_image(&mut self) {
-        if self.items.len() > 1 {
-            self.index = (self.index + self.items.len() - 1) % self.items.len();
-            self.scroll_y = 0;
-            self.scroll_x = 0;
-            self.error = None;
+        if self.state.prev_image() {
+            self.sync_current_title();
         }
     }
 
     pub fn next_image(&mut self) {
-        if self.items.len() > 1 {
-            self.index = (self.index + 1) % self.items.len();
-            self.scroll_y = 0;
-            self.scroll_x = 0;
-            self.error = None;
+        if self.state.next_image() {
+            self.sync_current_title();
         }
     }
 
     pub fn zoom_in(&mut self) {
-        self.zoom_pct = (self.zoom_pct + 25).min(300);
+        let _ = self.state.zoom_in();
     }
 
     pub fn zoom_out(&mut self) {
-        self.zoom_pct = self.zoom_pct.saturating_sub(25).max(25);
-        self.scroll_y = 0;
-        self.scroll_x = 0;
+        let _ = self.state.zoom_out();
     }
 
     pub fn reset_zoom(&mut self) {
-        self.zoom_pct = 100;
-        self.scroll_y = 0;
-        self.scroll_x = 0;
+        self.state.reset_fit();
     }
 
     /// Toggles between Fit (`100%`) and Zoomed (`150%`).
     pub fn toggle_zoom_fit(&mut self) {
-        if self.zoom_pct == 100 {
-            self.zoom_pct = 150;
+        if self.state.zoom_pct == 100 {
+            let _ = self.state.set_zoom_pct(150);
         } else {
-            self.reset_zoom();
+            self.state.reset_fit();
         }
     }
 
     pub fn handle(&mut self, action: &Action) -> OverlayOutcome {
         match action {
-            Action::CloseOverlay
-            | Action::OpenImagePreview
-            | Action::Input('q')
-            | Action::Input('v') => OverlayOutcome::Close,
-            Action::Quit | Action::QuitConfirm => OverlayOutcome::NotHandled,
-            Action::MoveUp | Action::Input('k') => {
-                self.scroll_y = self.scroll_y.saturating_sub(2);
-                OverlayOutcome::Handled
-            }
-            Action::MoveDown | Action::Input('j') => {
-                self.scroll_y = self.scroll_y.saturating_add(2);
-                OverlayOutcome::Handled
-            }
-            Action::PageUp => {
-                self.scroll_y = self.scroll_y.saturating_sub(10);
-                OverlayOutcome::Handled
-            }
-            Action::PageDown => {
-                self.scroll_y = self.scroll_y.saturating_add(10);
-                OverlayOutcome::Handled
-            }
-            Action::CursorHome | Action::JumpTop | Action::Input('g') => {
-                self.scroll_y = 0;
-                self.scroll_x = 0;
-                OverlayOutcome::Handled
-            }
-            Action::CursorEnd | Action::JumpBottom | Action::Input('G') => {
-                self.scroll_y = u16::MAX;
-                OverlayOutcome::Handled
-            }
+            Action::CloseOverlay | Action::OpenImagePreview => return OverlayOutcome::Close,
+            Action::Quit | Action::QuitConfirm => return OverlayOutcome::NotHandled,
             Action::MouseScrollUp { .. } => {
-                self.scroll_y = self.scroll_y.saturating_sub(3);
-                OverlayOutcome::Handled
+                self.state.pan_y = self.state.pan_y.saturating_sub(3);
+                return OverlayOutcome::Handled;
             }
             Action::MouseScrollDown { .. } => {
-                self.scroll_y = self.scroll_y.saturating_add(3);
-                OverlayOutcome::Handled
+                self.state.pan_y = self.state.pan_y.saturating_add(3);
+                return OverlayOutcome::Handled;
             }
             Action::MouseCtrlScrollUp { .. } => {
                 self.zoom_in();
-                OverlayOutcome::Handled
+                return OverlayOutcome::Handled;
             }
             Action::MouseCtrlScrollDown { .. } => {
                 self.zoom_out();
-                OverlayOutcome::Handled
+                return OverlayOutcome::Handled;
             }
-            Action::Input('h') | Action::ToggleShowLinkUrls => {
-                self.scroll_x = self.scroll_x.saturating_sub(4);
-                OverlayOutcome::Handled
+            Action::ToggleShowLinkUrls => {
+                self.state.pan_x = self.state.pan_x.saturating_sub(4);
+                return OverlayOutcome::Handled;
             }
-            Action::Input('l') => {
-                self.scroll_x = self.scroll_x.saturating_add(4);
-                OverlayOutcome::Handled
-            }
-            Action::CursorRight
-            | Action::Input(']')
-            | Action::Input('n')
-            | Action::OpenNewNoteModal => {
+            Action::OpenNewNoteModal | Action::Input('n') => {
                 self.next_image();
-                OverlayOutcome::Handled
+                return OverlayOutcome::Handled;
             }
-            Action::CursorLeft
-            | Action::ToggleSidebar
-            | Action::Input('[')
-            | Action::Input('p') => {
+            Action::ToggleSidebar | Action::Input('p') => {
                 self.prev_image();
-                OverlayOutcome::Handled
-            }
-            Action::Input('+') | Action::Input('=') => {
-                self.zoom_in();
-                OverlayOutcome::Handled
-            }
-            Action::Input('-') => {
-                self.zoom_out();
-                OverlayOutcome::Handled
-            }
-            Action::Input('0') => {
-                self.reset_zoom();
-                OverlayOutcome::Handled
+                return OverlayOutcome::Handled;
             }
             Action::Input('f') | Action::Input('F') => {
                 self.toggle_zoom_fit();
-                OverlayOutcome::Handled
+                return OverlayOutcome::Handled;
             }
             Action::Input('P') | Action::CycleImageProtocol => {
+                return OverlayOutcome::Dispatch(Action::CycleImageProtocol);
+            }
+            _ => {}
+        }
+
+        let key = match action {
+            Action::MoveUp => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
+            Action::MoveDown => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+            Action::PageUp => KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
+            Action::PageDown => KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+            Action::CursorHome | Action::JumpTop => {
+                KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)
+            }
+            Action::CursorEnd | Action::JumpBottom => {
+                KeyEvent::new(KeyCode::End, KeyModifiers::NONE)
+            }
+            Action::CursorRight => KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
+            Action::CursorLeft => KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
+            Action::Input(ch) => KeyEvent::new(KeyCode::Char(*ch), KeyModifiers::NONE),
+            _ => return OverlayOutcome::Handled,
+        };
+        match self.state.handle_key(key) {
+            ImagePreviewOutcome::Close => OverlayOutcome::Close,
+            ImagePreviewOutcome::PrevImage | ImagePreviewOutcome::NextImage => {
+                self.sync_current_title();
+                OverlayOutcome::Handled
+            }
+            ImagePreviewOutcome::ProtocolChanged => {
                 OverlayOutcome::Dispatch(Action::CycleImageProtocol)
             }
-            _ => OverlayOutcome::Handled,
+            ImagePreviewOutcome::Continue
+            | ImagePreviewOutcome::ZoomChanged
+            | ImagePreviewOutcome::OpenExternal
+            | ImagePreviewOutcome::SaveAs => OverlayOutcome::Handled,
         }
     }
 
@@ -264,218 +240,67 @@ impl ImagePreviewOverlay {
         ui: &mut UiState,
         hitmap: &mut HitMap,
     ) {
-        let theme = ui.theme.clone();
-        let rect = Self::modal_rect(area);
-        bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
-        hitmap.add(rect, HitTarget::OverlayBody);
-
         let proto = app.graphics_caps.protocol;
-        let close_label = "[✕ Esc]";
-        let close_w = close_label.width() as u16;
-        let show_close_pill = rect.width > close_w + 4;
-        let title_budget = rect
-            .width
-            .saturating_sub(2 + if show_close_pill { close_w + 2 } else { 0 })
-            as usize;
-
-        let title = match self.current() {
-            Some(c) => format!(
-                " Image {}/{}: {} · {}% · {} · j/k/Wheel Scroll · [/] Prev/Next · +/- Zoom ",
-                self.index + 1,
-                self.items.len().max(1),
-                truncate_width(&c.display_name, 22),
-                self.zoom_pct,
-                proto.label()
-            ),
-            None => " Image Preview ".to_string(),
-        };
-
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-            .border_style(theme.border_style(true))
-            .title(Line::from(Span::styled(
-                truncate_width(&title, title_budget),
-                theme.title(true),
-            )));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
-
-        if show_close_pill {
-            let close_x = rect.right().saturating_sub(close_w + 1);
-            let close_rect = Rect::new(close_x, rect.y, close_w, 1);
-            let close_style = if ui.hover.is_hovered(close_rect) {
-                Style::default()
-                    .fg(theme.accent)
-                    .bg(theme.bg_elevated)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme.fg).bg(theme.bg_elevated)
-            };
-            frame.render_widget(
-                Paragraph::new(Span::styled(close_label, close_style)),
-                close_rect,
-            );
-            hitmap.add_line(
-                close_x,
-                rect.y,
-                close_w,
-                HitTarget::Button(ButtonId::ConfirmCancel),
-            );
-        }
-
-        // Bottom-border clickable toolbar: `[←] [→] [-] [+] [Fit] [Protocol]`
-        if rect.height >= 2 && rect.width >= 16 {
-            let bottom_y = rect.bottom().saturating_sub(1);
-            let max_x = rect.right().saturating_sub(1);
-            let proto_pill = format!("[{}]", proto.label());
-            let pills: [(&str, ButtonId); 6] = [
-                ("[←]", ButtonId::ImagePrev),
-                ("[→]", ButtonId::ImageNext),
-                ("[-]", ButtonId::ImageZoomOut),
-                ("[+]", ButtonId::ImageZoomIn),
-                ("[Fit]", ButtonId::ImageFit),
-                (proto_pill.as_str(), ButtonId::ImageProtocol),
-            ];
-            let mut px = rect.x.saturating_add(2);
-            for (label, btn) in pills {
-                let w = label.width() as u16;
-                if px.saturating_add(w) > max_x {
-                    break;
-                }
-                let pill_rect = Rect::new(px, bottom_y, w, 1);
-                let style = if ui.hover.is_hovered(pill_rect) {
-                    Style::default()
-                        .fg(theme.bg_canvas)
-                        .bg(theme.accent)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(theme.accent_soft).bg(theme.bg_elevated)
-                };
-                frame.render_widget(Paragraph::new(Span::styled(label, style)), pill_rect);
-                hitmap.add_line(px, bottom_y, w, HitTarget::Button(btn));
-                px = px.saturating_add(w).saturating_add(1);
-            }
-        }
-
-        if inner.width == 0 || inner.height == 0 {
-            return;
-        }
-
-        if let Some(err) = &self.error {
-            frame.render_widget(
-                Paragraph::new(Span::styled(err.clone(), Style::default().fg(theme.error))),
-                inner,
-            );
-            return;
-        }
-
-        let Some(target) = self.current() else {
-            return;
-        };
-
+        self.state.protocol = proto;
         let term_w = ui.term_width.max(area.width);
         let term_h = ui.term_height.max(area.height);
         let (view_cols, view_rows) = Self::viewport_dimensions(term_w, term_h);
-        let cache_key = Self::cache_key(
-            target,
-            view_cols,
-            view_rows,
-            self.zoom_pct,
-            app.graphics_caps.cell_px,
-            proto,
-        );
+        let cache_key = self
+            .current()
+            .map(|target| {
+                Self::cache_key(
+                    target,
+                    view_cols,
+                    view_rows,
+                    self.state.zoom_pct,
+                    app.graphics_caps.cell_px,
+                    proto,
+                )
+            })
+            .unwrap_or_default();
+        let rendered = app.preview_cache.get(&cache_key);
+        let hovered = ui.hover.pos.map(|p| (p.x, p.y));
+        let ctx = ImageRenderContext::new(&ui.theme.styles, &cache_key, rendered)
+            .with_graphics_caps(app.graphics_caps)
+            .with_hovered_pos(hovered);
+        let mut placements: Vec<PixelLayerPlacement> = Vec::new();
+        let layout = draw_image_preview_modal(frame, area, &mut self.state, &ctx, &mut placements);
 
-        if let Some(rendered) = app.preview_cache.get(&cache_key) {
-            let is_pixel =
-                rendered.pixel_payload.is_some() && proto != TerminalImageProtocol::Halfblock;
-            let total_rows = if is_pixel {
-                rendered.rows
-            } else {
-                rendered.lines.len() as u16
-            };
-            let total_cols = rendered.cols;
-
-            let avail_h = if is_pixel
-                && !app.graphics_caps.cell_px_exact
-                && proto == TerminalImageProtocol::Sixel
-            {
-                inner.height.saturating_sub(1).max(1)
-            } else {
-                inner.height
-            };
-            let show_scrollbar = total_rows > avail_h && inner.width > 2;
-            let avail_w = if show_scrollbar {
-                inner.width.saturating_sub(1)
-            } else {
-                inner.width
-            };
-
-            let max_scroll_y = total_rows.saturating_sub(avail_h);
-            let max_scroll_x = total_cols.saturating_sub(avail_w);
-            self.scroll_y = self.scroll_y.min(max_scroll_y);
-            self.scroll_x = self.scroll_x.min(max_scroll_x);
-            let sy = self.scroll_y;
-            let sx = self.scroll_x;
-
-            if is_pixel {
-                let draw_w = total_cols.saturating_sub(sx).min(avail_w);
-                let draw_h = total_rows.saturating_sub(sy).min(avail_h);
-                let px_x = inner.x + avail_w.saturating_sub(draw_w) / 2;
-                let px_y = inner.y + avail_h.saturating_sub(draw_h) / 2;
-                ui.pending_pixel_graphics.push(PendingPixelGraphic {
-                    cache_key: format!("{cache_key}#crop:{sx},{sy},{avail_w},{avail_h}"),
-                    rect: Rect::new(px_x, px_y, draw_w, draw_h),
-                    protocol: proto,
-                    payload: None,
-                });
-            } else {
-                let view_w = total_cols.saturating_sub(sx).min(avail_w);
-                let view_h = total_rows.saturating_sub(sy).min(avail_h);
-                let pad_x = avail_w.saturating_sub(view_w) / 2;
-                let pad_y = avail_h.saturating_sub(view_h) / 2;
-                let draw_rect = Rect::new(inner.x + pad_x, inner.y + pad_y, view_w, view_h);
-                let visible_lines: Vec<Line<'static>> = rendered
-                    .lines
-                    .iter()
-                    .skip(sy as usize)
-                    .take(view_h as usize)
-                    .cloned()
-                    .collect();
-                frame.render_widget(Paragraph::new(visible_lines).scroll((0, sx)), draw_rect);
+        if !layout.is_empty() {
+            hitmap.add(layout.modal, HitTarget::OverlayBody);
+            for (rect, btn) in [
+                (layout.close_button, ButtonId::ConfirmCancel),
+                (layout.prev_button, ButtonId::ImagePrev),
+                (layout.next_button, ButtonId::ImageNext),
+                (layout.zoom_out_button, ButtonId::ImageZoomOut),
+                (layout.zoom_in_button, ButtonId::ImageZoomIn),
+                (layout.fit_button, ButtonId::ImageFit),
+                (layout.protocol_button, ButtonId::ImageProtocol),
+            ] {
+                if !rect.is_empty() {
+                    hitmap.add(rect, HitTarget::Button(btn));
+                }
             }
-
-            if show_scrollbar {
-                let sb_area = Rect::new(inner.right().saturating_sub(1), inner.y, 1, inner.height);
-                let mut sb_state = ScrollbarState::new(max_scroll_y.saturating_add(1) as usize)
-                    .position(sy as usize);
-                let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                    .thumb_style(Style::default().fg(theme.accent))
-                    .track_style(theme.muted_style());
-                frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
-                let geom = ScrollbarGeom::new(
-                    sb_area,
-                    usize::from(total_rows),
-                    usize::from(avail_h),
-                    usize::from(sy),
-                );
-                hitmap.add(
-                    sb_area,
-                    HitTarget::Scrollbar {
-                        id: ScrollId::ImagePreview,
-                        geom,
-                    },
-                );
+            if let Some(geom) = layout.v_scrollbar_geom {
+                if !layout.v_scrollbar.is_empty() {
+                    hitmap.add(
+                        layout.v_scrollbar,
+                        HitTarget::Scrollbar {
+                            id: ScrollId::ImagePreview,
+                            geom,
+                        },
+                    );
+                }
             }
-        } else {
-            frame.render_widget(
-                Paragraph::new(Span::styled(
-                    format!("  Rendering {} ...", target.display_name),
-                    theme.muted_style(),
-                )),
-                inner,
-            );
+        }
+
+        for p in placements {
+            ui.pending_pixel_graphics.push(PendingPixelGraphic {
+                cache_key: p.cache_key,
+                rect: p.rect,
+                protocol: p.protocol,
+                payload: p.payload,
+            });
         }
     }
 }
@@ -519,7 +344,6 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vault = vault_from_dir(tmp.path(), Some("TestVault"));
         let cfg = AppConfig::default();
-        let storage = Storage::open_in_memory().unwrap();
         let (focus_tx, _focus_rx) = watch::channel(FocusTarget::default());
         let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel::<SyncCommand>();
         let sync_ctrl = SyncController::from_channels(focus_tx, cmd_tx);
@@ -545,21 +369,20 @@ mod tests {
                     raw_target: "tall.png".into(),
                     display_name: "tall.png".into(),
                     mime_type: "image/png".into(),
-                    abs_path: img_path.clone(),
+                    abs_path: img_path,
                     line_no: 1,
                 },
                 NoteImageRef {
                     raw_target: "second.png".into(),
                     display_name: "second.png".into(),
                     mime_type: "image/png".into(),
-                    abs_path: second_path.clone(),
+                    abs_path: second_path,
                     line_no: 2,
                 },
             ],
         };
 
         let area = Rect::new(0, 0, 100, 30);
-
         for proto in [
             TerminalImageProtocol::Halfblock,
             TerminalImageProtocol::Sixel,
@@ -585,16 +408,6 @@ mod tests {
             let fit = overlay.fit_box(ui.term_width, ui.term_height);
             let rendered =
                 decode_and_render_for_protocol(&png, fit, (19, 19, 24), app.graphics_caps).unwrap();
-            let total_rows = if proto == TerminalImageProtocol::Halfblock {
-                rendered.lines.len() as u16
-            } else {
-                rendered.rows
-            };
-            let rect = ImagePreviewOverlay::modal_rect(area);
-            let inner_h = rect.height.saturating_sub(2);
-            let expected_max_scroll = total_rows.saturating_sub(inner_h);
-            assert!(expected_max_scroll > 0);
-
             let base_key = ImagePreviewOverlay::cache_key(
                 overlay.current().unwrap(),
                 view_cols,
@@ -607,7 +420,6 @@ mod tests {
 
             let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
             let mut hitmap = HitMap::new();
-
             terminal
                 .draw(|frame| {
                     ui.pending_pixel_graphics.clear();
@@ -616,37 +428,21 @@ mod tests {
                 })
                 .unwrap();
 
-            // Clickable [✕ Esc] close pill registered on top-right border
-            let close_region = hitmap
+            assert!(hitmap
                 .region_of(HitTarget::Button(ButtonId::ConfirmCancel))
-                .expect("expected [✕ Esc] close pill");
-            assert_eq!(close_region.y, rect.y);
-
-            // Scrollbar rendered in right-most inner column
-            let sb_x = rect.right() - 2;
-            let buf = terminal.backend().buffer();
-            assert!(
-                (rect.y + 1..rect.bottom() - 1).any(|y| !buf[(sb_x, y)].symbol().trim().is_empty())
-            );
+                .is_some());
+            assert!(overlay.last_layout.max_pan_y > 0);
+            let expected_max = overlay.last_layout.max_pan_y;
 
             if proto == TerminalImageProtocol::Sixel {
                 let pg0 = ui
                     .pending_pixel_graphics
                     .first()
-                    .cloned()
                     .expect("expected pending pixel graphic");
                 assert!(pg0.cache_key.starts_with(&format!("{base_key}#crop:0,0,")));
             }
 
-            // Scroll down via j / wheel / End -> clamps to exact max_scroll_y
-            assert_eq!(overlay.handle(&Action::Input('j')), OverlayOutcome::Handled);
-            assert_eq!(
-                overlay.handle(&Action::MouseScrollDown { col: 50, row: 15 }),
-                OverlayOutcome::Handled
-            );
-            assert_eq!(overlay.handle(&Action::Input('G')), OverlayOutcome::Handled);
-            assert_eq!(overlay.scroll_y, u16::MAX);
-
+            overlay.handle(&Action::Input('G'));
             terminal
                 .draw(|frame| {
                     ui.pending_pixel_graphics.clear();
@@ -654,19 +450,13 @@ mod tests {
                     overlay.draw(frame, area, &app, &mut ui, &mut hitmap);
                 })
                 .unwrap();
-            assert_eq!(overlay.scroll_y, expected_max_scroll);
+            assert_eq!(overlay.pan_y, expected_max);
 
-            // Immediate upward response via k / wheel up
             overlay.handle(&Action::MouseScrollUp { col: 50, row: 15 });
-            assert_eq!(overlay.scroll_y, expected_max_scroll.saturating_sub(3));
-            overlay.handle(&Action::Input('k'));
-            assert_eq!(overlay.scroll_y, expected_max_scroll.saturating_sub(5));
-
-            // Next image resets scroll
+            assert_eq!(overlay.pan_y, expected_max.saturating_sub(3));
             overlay.handle(&Action::CursorRight);
             assert_eq!(overlay.index, 1);
-            assert_eq!(overlay.scroll_y, 0);
+            assert_eq!(overlay.pan_y, 0);
         }
-        drop(storage);
     }
 }

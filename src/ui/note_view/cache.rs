@@ -1,13 +1,10 @@
-use std::{
-    hash::{Hash, Hasher},
-    sync::Arc,
-};
+use std::sync::Arc;
 
+use bitefoundry_tui_chrome::cache::{DualHasher, FrameLruCache};
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
-use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 
 use super::layout::build_canvas_note_incremental;
@@ -20,6 +17,7 @@ use crate::{
         theme::Theme,
     },
 };
+
 const MAX_NOTE_CACHE_ENTRIES: usize = 64;
 pub(super) const MAX_BLOCK_CACHE_ENTRIES: usize = 2048;
 
@@ -82,12 +80,9 @@ pub(super) struct CachedCanvasNote {
     pub(super) body_start: usize,
 }
 
-#[derive(Default)]
 pub(crate) struct CanvasLinesCache {
-    notes: FxHashMap<NoteBaseCacheKey, (u64, u64, CachedCanvasNote)>,
-    pub(super) blocks: FxHashMap<BlockRenderKey, (u64, u64, Arc<[RenderedLine]>)>,
-    frame_clock: u64,
-    access_seq: u64,
+    notes: FrameLruCache<NoteBaseCacheKey, CachedCanvasNote>,
+    pub(super) blocks: FrameLruCache<BlockRenderKey, Arc<[RenderedLine]>>,
     #[cfg(test)]
     pub(super) note_builds: usize,
     #[cfg(test)]
@@ -96,31 +91,34 @@ pub(crate) struct CanvasLinesCache {
     pub(super) block_hits: usize,
 }
 
+impl Default for CanvasLinesCache {
+    fn default() -> Self {
+        Self {
+            notes: FrameLruCache::new(MAX_NOTE_CACHE_ENTRIES),
+            blocks: FrameLruCache::new(MAX_BLOCK_CACHE_ENTRIES),
+            #[cfg(test)]
+            note_builds: 0,
+            #[cfg(test)]
+            block_builds: 0,
+            #[cfg(test)]
+            block_hits: 0,
+        }
+    }
+}
+
 impl CanvasLinesCache {
     pub(super) fn bump_frame(&mut self) -> u64 {
-        self.frame_clock = self.frame_clock.wrapping_add(1);
-        self.frame_clock
-    }
-
-    fn next_seq(&mut self) -> u64 {
-        self.access_seq = self.access_seq.wrapping_add(1);
-        self.access_seq
+        let frame = self.notes.bump_frame();
+        let _ = self.blocks.bump_frame();
+        frame
     }
 
     fn get_note(&mut self, key: &NoteBaseCacheKey, frame: u64) -> Option<CachedCanvasNote> {
-        let seq = self.next_seq();
-        let entry = self.notes.get_mut(key)?;
-        entry.0 = frame;
-        entry.1 = seq;
-        Some(entry.2.clone())
+        self.notes.get_cloned(key, frame)
     }
 
     fn insert_note(&mut self, key: NoteBaseCacheKey, frame: u64, note: CachedCanvasNote) {
-        let seq = self.next_seq();
-        self.notes.insert(key, (frame, seq, note));
-        if self.notes.len() > MAX_NOTE_CACHE_ENTRIES {
-            evict_half_lru(&mut self.notes, frame, MAX_NOTE_CACHE_ENTRIES);
-        }
+        self.notes.insert(key, frame, note);
     }
 
     pub(super) fn get_block(
@@ -128,15 +126,12 @@ impl CanvasLinesCache {
         key: &BlockRenderKey,
         frame: u64,
     ) -> Option<Arc<[RenderedLine]>> {
-        let seq = self.next_seq();
-        let entry = self.blocks.get_mut(key)?;
-        entry.0 = frame;
-        entry.1 = seq;
+        let hit = self.blocks.get(key, frame).map(Arc::clone)?;
         #[cfg(test)]
         {
             self.block_hits += 1;
         }
-        Some(Arc::clone(&entry.2))
+        Some(hit)
     }
 
     pub(super) fn insert_block(
@@ -145,75 +140,43 @@ impl CanvasLinesCache {
         frame: u64,
         lines: Arc<[RenderedLine]>,
     ) {
-        let seq = self.next_seq();
-        self.blocks.insert(key, (frame, seq, lines));
-        if self.blocks.len() > MAX_BLOCK_CACHE_ENTRIES {
-            evict_half_lru(&mut self.blocks, frame, MAX_BLOCK_CACHE_ENTRIES);
-        }
+        self.blocks.insert(key, frame, lines);
     }
-}
-
-fn evict_half_lru<K, V>(
-    entries: &mut FxHashMap<K, (u64, u64, V)>,
-    current_frame: u64,
-    max_entries: usize,
-) where
-    K: Eq + Hash,
-{
-    let target_keep = max_entries / 2;
-    if entries.len() <= target_keep {
-        return;
-    }
-    let current_frame_count = entries
-        .values()
-        .filter(|(f, _, _)| *f == current_frame)
-        .count();
-    let old_count = entries.len() - current_frame_count;
-    if old_count > 0 && current_frame_count > target_keep && current_frame_count <= max_entries {
-        entries.retain(|_, (f, _, _)| *f == current_frame);
-        return;
-    }
-
-    let mut seqs: Vec<u64> = entries.values().map(|(_, seq, _)| *seq).collect();
-    let pivot_idx = seqs.len().saturating_sub(target_keep);
-    let (_, pivot, _) = seqs.select_nth_unstable(pivot_idx);
-    let cutoff = *pivot;
-    entries.retain(|_, (_, seq, _)| *seq >= cutoff);
 }
 
 pub(super) fn compute_block_env_sig(app: &AppState, ui: &UiState, theme: &Theme) -> u64 {
-    let mut h = FxHasher::default();
-    ui.show_inline_hrefs.hash(&mut h);
-    app.cfg.inline_images.hash(&mut h);
-    app.preview_cache.len().hash(&mut h);
-    app.graphics_caps.cell_px.hash(&mut h);
-    theme.no_color.hash(&mut h);
-    theme.bg_canvas.hash(&mut h);
-    theme.bg_card.hash(&mut h);
-    theme.bg_code.hash(&mut h);
-    theme.bg_selected.hash(&mut h);
-    theme.fg_primary.hash(&mut h);
-    theme.fg_secondary.hash(&mut h);
-    theme.fg_muted.hash(&mut h);
-    theme.accent.hash(&mut h);
-    theme.accent_soft.hash(&mut h);
-    theme.border.hash(&mut h);
-    theme.divider.hash(&mut h);
-    theme.success.hash(&mut h);
-    theme.warning.hash(&mut h);
-    theme.info.hash(&mut h);
-    theme.code_fg.hash(&mut h);
-    h.finish()
+    let mut h = DualHasher::new(0x0B51_E470);
+    h.write_hash(&ui.show_inline_hrefs);
+    h.write_hash(&app.cfg.inline_images);
+    h.write_hash(&app.preview_cache.len());
+    h.write_hash(&app.graphics_caps.cell_px);
+    h.write_hash(&theme.no_color);
+    h.write_hash(&theme.bg_canvas);
+    h.write_hash(&theme.bg_card);
+    h.write_hash(&theme.bg_code);
+    h.write_hash(&theme.bg_selected);
+    h.write_hash(&theme.fg_primary);
+    h.write_hash(&theme.fg_secondary);
+    h.write_hash(&theme.fg_muted);
+    h.write_hash(&theme.accent);
+    h.write_hash(&theme.accent_soft);
+    h.write_hash(&theme.border);
+    h.write_hash(&theme.divider);
+    h.write_hash(&theme.success);
+    h.write_hash(&theme.warning);
+    h.write_hash(&theme.info);
+    h.write_hash(&theme.code_fg);
+    h.finish_mixed()
 }
 
 pub(super) fn hash_block_content(block: &NoteBlock, app: &AppState, theme: &Theme) -> u64 {
-    let mut h = FxHasher::default();
-    block.hash(&mut h);
+    let mut h = DualHasher::new(0x0B51_B10C);
+    h.write_hash(block);
     hash_block_image_previews(block, app, theme, &mut h);
-    h.finish()
+    h.finish_mixed()
 }
 
-fn hash_block_image_previews(block: &NoteBlock, app: &AppState, theme: &Theme, h: &mut FxHasher) {
+fn hash_block_image_previews(block: &NoteBlock, app: &AppState, theme: &Theme, h: &mut DualHasher) {
     match block {
         NoteBlock::ImageEmbed {
             resolved_path: Some(abs),
@@ -223,12 +186,12 @@ fn hash_block_image_previews(block: &NoteBlock, app: &AppState, theme: &Theme, h
             let cache_key =
                 crate::ui::chrome::inline_preview_cache_key(abs, bg_rgb, app.graphics_caps.cell_px);
             if let Some(rendered) = app.preview_cache.get(&cache_key) {
-                true.hash(h);
-                rendered.cols.hash(h);
-                rendered.rows.hash(h);
-                rendered.lines.len().hash(h);
+                h.write_hash(&true);
+                h.write_hash(&rendered.cols);
+                h.write_hash(&rendered.rows);
+                h.write_hash(&rendered.lines.len());
             } else {
-                false.hash(h);
+                h.write_hash(&false);
             }
         }
         NoteBlock::Callout { body_blocks, .. } => {

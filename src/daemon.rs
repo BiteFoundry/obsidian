@@ -1,35 +1,24 @@
 //! Lightweight single-instance background vault watcher & IPC daemon (`bitefoundry-obsidian daemon`).
 //!
-//! Uses `obsidian-cli` loopback/IPC metadata (`obsidian-daemon.json` + `obsidian-daemon.lock`),
-//! keeps SQLite WAL + FTS5 index fresh in the background, and lets TUI/CLI attach or nudge re-indexing.
+//! Thin Obsidian wrapper backed by [`bitefoundry_runtime::daemon`] (`obsidian-daemon.json` +
+//! `obsidian-daemon.lock`), keeping SQLite WAL + FTS5 index fresh in the background and letting
+//! CLI/TUI attach, query status, or trigger re-indexing.
 
 use std::{
-    fs,
     path::Path,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Mutex,
-    },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
-use anyhow::{bail, Context, Result};
-use bitefoundry_runtime::{
-    constant_time_eq,
-    daemon::{
-        bind_ipc_listener, cleanup_owned_state_file, cleanup_stale_files,
-        configure_detached_command, generate_ipc_secret, ipc_json_roundtrip, read_json_or_clean,
-        read_limited_line, wait_for_file_removal, write_json_line, write_secret_file_atomic,
-        DaemonPaths, IpcStream, IpcTransportConfig, StartupLockGuard, DEFAULT_IPC_CONNECT_TIMEOUT,
-        DEFAULT_STARTUP_POLL_INTERVAL, DEFAULT_STARTUP_WAIT_TIMEOUT, DEFAULT_STOP_POLL_INTERVAL,
-        DEFAULT_STOP_WAIT_TIMEOUT,
-    },
+use anyhow::{bail, Result};
+use bitefoundry_runtime::daemon::{
+    ensure_daemon_started_at, now_rfc3339, query_daemon_status_at, read_json_or_clean,
+    stop_daemon_at, try_connect_tui_at, DaemonBackend, DaemonClient, DaemonHost, DaemonHostConfig,
+    DaemonPaths, DaemonRuntimeInfo, DaemonStartConfig, DaemonStatus as RuntimeDaemonStatus,
+    IpcTransportConfig, ScopeMatchPolicy, SyncStatusSnapshot, TuiConnectOptions,
 };
 use serde::{Deserialize, Serialize};
-use tokio::{
-    io::BufReader,
-    sync::{broadcast, mpsc, watch},
-};
+use serde_json::json;
+use tokio::sync::{mpsc, watch};
 
 use crate::{
     config::{AppConfig, IPC_SERVICE_NAME},
@@ -54,20 +43,72 @@ pub struct DaemonStatus {
     pub total_notes: Option<usize>,
 }
 
+impl DaemonStatus {
+    fn from_runtime(rt: RuntimeDaemonStatus) -> Self {
+        let vault_name = rt
+            .extra
+            .get("vault_name")
+            .and_then(serde_json::Value::as_str)
+            .map(ToString::to_string);
+        let total_notes = if rt.running {
+            rt.extra
+                .get("total_notes")
+                .and_then(serde_json::Value::as_u64)
+                .map(|n| n as usize)
+        } else {
+            None
+        };
+        Self {
+            running: rt.running,
+            pid: rt.pid,
+            version: rt.version,
+            service: IPC_SERVICE_NAME.to_string(),
+            transport: rt.transport,
+            endpoint: rt.endpoint,
+            vault_name,
+            uptime_secs: rt.uptime_secs,
+            attached_clients: rt.attached_clients,
+            last_sync_at: rt.last_sync_at,
+            total_notes,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct DaemonRuntimeInfo {
-    pid: u32,
-    version: String,
-    service: String,
-    transport: String,
-    endpoint: String,
-    secret: String,
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ObsidianDaemonCmd {
+    Reindex,
+}
+
+struct ObsidianDaemonBackend {
+    sync_ctrl: SyncController,
     vault_name: String,
-    #[serde(default)]
-    vault_id: Option<String>,
-    #[serde(default)]
-    vault_path: Option<String>,
-    started_at_unix: u64,
+    total_notes: AtomicUsize,
+}
+
+impl DaemonBackend<ObsidianDaemonCmd, (), CoreEvent> for ObsidianDaemonBackend {
+    fn on_command(&self, cmd: ObsidianDaemonCmd) -> std::result::Result<(), String> {
+        match cmd {
+            ObsidianDaemonCmd::Reindex => {
+                self.sync_ctrl.reindex_now();
+                Ok(())
+            }
+        }
+    }
+
+    fn apply_event_to_status(&self, event: &CoreEvent, status: &mut SyncStatusSnapshot) {
+        if let CoreEvent::VaultIndexed { stats } = event {
+            status.last_sync_at = Some(now_rfc3339());
+            self.total_notes.store(stats.total_notes, Ordering::Relaxed);
+        }
+    }
+
+    fn populate_status_extra(&self, status: &mut RuntimeDaemonStatus) {
+        status.extra = json!({
+            "vault_name": self.vault_name,
+            "total_notes": self.total_notes.load(Ordering::Relaxed),
+        });
+    }
 }
 
 fn current_daemon_paths() -> DaemonPaths {
@@ -78,28 +119,6 @@ fn ipc_config() -> IpcTransportConfig {
     IpcTransportConfig::new("obsidian-cli", "obsidian-daemon.sock")
         .with_windows_named_pipe(false)
         .with_unix_socket(false)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ClientFrame {
-    secret: String,
-    op: ClientOp,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ClientOp {
-    Status,
-    Reindex,
-    Shutdown,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ServerReply {
-    Status { status: DaemonStatus },
-    Ok { message: String },
-    Error { message: String },
 }
 
 pub struct TuiDaemonConnection {
@@ -113,18 +132,27 @@ pub async fn start_daemon(vault_override: Option<&str>) -> Result<DaemonStatus> 
     let cfg = AppConfig::load();
     let requested_vault = resolve_active_vault(&cfg, vault_override)?;
     let paths = current_daemon_paths();
+    let transport = ipc_config();
     let running_info = read_json_or_clean::<DaemonRuntimeInfo>(&paths.state_file);
-    if let Ok(st) = query_status_at(&paths).await {
-        if st.running {
+
+    if let Ok(rt) = query_daemon_status_at(&paths, &transport).await {
+        if rt.running {
+            let st = DaemonStatus::from_runtime(rt);
             let same_vault = if let Some(ref info) = running_info {
-                if let Some(ref running_id) = info.vault_id {
+                if let Some(ref running_id) = info.scope {
                     running_id == &requested_vault.id
-                } else if let Some(ref running_path) = info.vault_path {
+                } else if let Some(running_path) = info
+                    .extra
+                    .get("vault_path")
+                    .and_then(serde_json::Value::as_str)
+                {
                     crate::config::normalize_path_key(Path::new(running_path))
                         == crate::config::normalize_path_key(&requested_vault.path)
                 } else {
-                    info.vault_name
-                        .eq_ignore_ascii_case(requested_vault.display_name())
+                    info.extra
+                        .get("vault_name")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|n| n.eq_ignore_ascii_case(requested_vault.display_name()))
                 }
             } else {
                 st.vault_name
@@ -137,7 +165,12 @@ pub async fn start_daemon(vault_override: Option<&str>) -> Result<DaemonStatus> 
             let running_name = st
                 .vault_name
                 .as_deref()
-                .or_else(|| running_info.as_ref().map(|i| i.vault_name.as_str()))
+                .or_else(|| {
+                    running_info
+                        .as_ref()
+                        .and_then(|i| i.extra.get("vault_name"))
+                        .and_then(serde_json::Value::as_str)
+                })
                 .unwrap_or("unknown");
             bail!(
                 "Daemon is already running for vault '{}' (pid={}); cannot start for requested vault '{}'. Stop the running daemon first with `bitefoundry-obsidian daemon stop`.",
@@ -148,91 +181,48 @@ pub async fn start_daemon(vault_override: Option<&str>) -> Result<DaemonStatus> 
         }
     }
 
-    let exe = std::env::current_exe().context("Unable to determine obsidian executable path")?;
-    let mut cmd = std::process::Command::new(exe);
+    let mut args = Vec::new();
     if let Some(v) = vault_override {
-        cmd.args(["--vault", v]);
+        args.push("--vault".to_string());
+        args.push(v.to_string());
     }
-    cmd.args(["daemon", "run"]);
-    configure_detached_command(&mut cmd);
+    args.push("daemon".to_string());
+    args.push("run".to_string());
 
-    cmd.spawn()
-        .context("Failed to spawn obsidian background daemon")?;
+    let start_cfg = DaemonStartConfig::new()
+        .with_args(args)
+        .with_expected_scope(Some(requested_vault.id.clone()))
+        .with_scope_policy(ScopeMatchPolicy::Permissive);
 
-    let deadline = Instant::now() + DEFAULT_STARTUP_WAIT_TIMEOUT;
-    while Instant::now() < deadline {
-        if let Ok(st) = query_status_at(&paths).await {
-            if st.running {
-                return Ok(st);
-            }
-        }
-        tokio::time::sleep(DEFAULT_STARTUP_POLL_INTERVAL).await;
-    }
-
-    bail!("Timed out waiting for bitefoundry-obsidian daemon to start")
+    let rt = ensure_daemon_started_at(&paths, &transport, &start_cfg).await?;
+    Ok(DaemonStatus::from_runtime(rt))
 }
 
 /// Stops the running background daemon gracefully.
 pub async fn stop_daemon() -> Result<bool> {
-    let paths = current_daemon_paths();
-    let Some(info) = read_json_or_clean::<DaemonRuntimeInfo>(&paths.state_file) else {
-        return Ok(false);
-    };
-    let _ = send_rpc(&info, ClientOp::Shutdown).await;
-    if wait_for_file_removal(
-        &paths.state_file,
-        DEFAULT_STOP_WAIT_TIMEOUT,
-        DEFAULT_STOP_POLL_INTERVAL,
-    )
-    .await
-    {
-        return Ok(true);
-    }
-    cleanup_stale_files(
-        &paths,
-        Some(info.transport.as_str()),
-        Some(info.endpoint.as_str()),
-    );
-    let _ = fs::remove_file(&paths.lock_file);
-    Ok(true)
+    stop_daemon_at(&current_daemon_paths(), &ipc_config()).await
 }
 
 /// Queries current daemon status.
 pub async fn daemon_status() -> Result<DaemonStatus> {
-    query_status_at(&current_daemon_paths()).await
+    let rt = query_daemon_status_at(&current_daemon_paths(), &ipc_config()).await?;
+    Ok(DaemonStatus::from_runtime(rt))
 }
 
-async fn query_status_at(paths: &DaemonPaths) -> Result<DaemonStatus> {
-    let Some(info) = read_json_or_clean::<DaemonRuntimeInfo>(&paths.state_file) else {
-        return Ok(DaemonStatus {
-            running: false,
-            service: IPC_SERVICE_NAME.to_string(),
-            ..Default::default()
-        });
-    };
-
-    match send_rpc(&info, ClientOp::Status).await {
-        Ok(ServerReply::Status { status }) => Ok(status),
-        _ => {
-            cleanup_stale_files(
-                paths,
-                Some(info.transport.as_str()),
-                Some(info.endpoint.as_str()),
-            );
-            Ok(DaemonStatus {
-                running: false,
-                service: IPC_SERVICE_NAME.to_string(),
-                ..Default::default()
-            })
-        }
-    }
+/// Attempts to attach a streaming TUI client to an already-running daemon for `vault_id`.
+pub async fn try_connect_tui(
+    vault_id: &str,
+) -> Option<DaemonClient<ObsidianDaemonCmd, (), CoreEvent>> {
+    let opts = TuiConnectOptions::new()
+        .with_version(env!("CARGO_PKG_VERSION"))
+        .with_scope(Some(vault_id))
+        .with_scope_policy(ScopeMatchPolicy::Permissive);
+    try_connect_tui_at(&current_daemon_paths(), &ipc_config(), &opts).await
 }
 
 /// Runs the foreground daemon event loop (invoked by `bitefoundry-obsidian daemon run`).
 pub async fn run_daemon_foreground(cfg: AppConfig, vault_override: Option<String>) -> Result<()> {
     let paths = current_daemon_paths();
-    let _lock = StartupLockGuard::acquire(&paths.lock_file).await?;
-
     let vault = resolve_active_vault(&cfg, vault_override.as_deref())?;
     if !vault.path.is_dir() {
         bail!("Vault directory does not exist: {}", vault.path.display());
@@ -240,157 +230,25 @@ pub async fn run_daemon_foreground(cfg: AppConfig, vault_override: Option<String
     let storage = Storage::open_default()?;
     let cached_notes = storage.note_count(&vault.id).unwrap_or(0);
 
-    let mut bound = bind_ipc_listener(&ipc_config(), &paths.dir).await?;
-    let secret = generate_ipc_secret();
-    let started_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-
-    let info = DaemonRuntimeInfo {
-        pid: std::process::id(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        service: IPC_SERVICE_NAME.to_string(),
-        transport: bound.transport.clone(),
-        endpoint: bound.endpoint.clone(),
-        secret: secret.clone(),
-        vault_name: vault.display_name().to_string(),
-        vault_id: Some(vault.id.clone()),
-        vault_path: Some(vault.path.to_string_lossy().into_owned()),
-        started_at_unix: started_unix,
-    };
-    write_secret_file_atomic(&paths.state_file, &serde_json::to_vec_pretty(&info)?)?;
-
-    let (events_tx, mut events_rx) = mpsc::unbounded_channel::<CoreEvent>();
+    let (events_tx, events_rx) = mpsc::unbounded_channel::<CoreEvent>();
     let sync_ctrl =
         sync::spawn_vault_watcher(vault.clone(), storage.clone(), cfg.watch_poll_ms, events_tx);
 
-    let last_sync = Arc::new(Mutex::new((None, cached_notes)));
-    let last_sync_bg = last_sync.clone();
-    tokio::spawn(async move {
-        while let Some(ev) = events_rx.recv().await {
-            if let CoreEvent::VaultIndexed { stats } = ev {
-                if let Ok(mut guard) = last_sync_bg.lock() {
-                    *guard = (Some(chrono::Utc::now().to_rfc3339()), stats.total_notes);
-                }
-            }
-        }
-    });
-
-    let (shutdown_tx, mut shutdown_rx) = broadcast::channel::<()>(4);
-    let attached = Arc::new(AtomicUsize::new(0));
-
-    loop {
-        tokio::select! {
-            _ = shutdown_rx.recv() => break,
-            _ = tokio::signal::ctrl_c() => break,
-            accept_res = bound.listener.accept() => {
-                let Ok(stream) = accept_res else { continue };
-                let info_c = info.clone();
-                let sync_c = sync_ctrl.clone();
-                let last_c = last_sync.clone();
-                let shut_c = shutdown_tx.clone();
-                let att_c = attached.clone();
-                tokio::spawn(async move {
-                    let _ = handle_client(stream, info_c, sync_c, last_c, shut_c, att_c).await;
-                });
-            }
-        }
-    }
-
-    cleanup_owned_state_file::<DaemonRuntimeInfo, _>(
-        &paths,
-        &secret,
-        |i| &i.secret,
-        bound.unix_socket_path.as_deref(),
-    );
-    Ok(())
-}
-
-async fn handle_client(
-    stream: IpcStream,
-    info: DaemonRuntimeInfo,
-    sync_ctrl: SyncController,
-    last_sync: Arc<Mutex<(Option<String>, usize)>>,
-    shutdown_tx: broadcast::Sender<()>,
-    attached: Arc<AtomicUsize>,
-) -> Result<()> {
-    let (read_half, mut write_half) = tokio::io::split(stream);
-    let mut reader = BufReader::new(read_half);
-    let Some(line) = read_limited_line(&mut reader).await? else {
-        return Ok(());
+    let backend = ObsidianDaemonBackend {
+        sync_ctrl,
+        vault_name: vault.display_name().to_string(),
+        total_notes: AtomicUsize::new(cached_notes),
     };
-    let frame: ClientFrame = match serde_json::from_str(line.trim()) {
-        Ok(f) => f,
-        Err(err) => {
-            let reply = ServerReply::Error {
-                message: format!("Invalid IPC frame: {err}"),
-            };
-            let _ = write_json_line(&mut write_half, &reply).await;
-            return Ok(());
-        }
-    };
-    if !constant_time_eq(frame.secret.as_bytes(), info.secret.as_bytes()) {
-        let reply = ServerReply::Error {
-            message: "Unauthorized IPC secret".to_string(),
-        };
-        let _ = write_json_line(&mut write_half, &reply).await;
-        return Ok(());
-    }
+    let host_cfg = DaemonHostConfig::new(paths, ipc_config(), env!("CARGO_PKG_VERSION"))
+        .with_scope(Some(vault.id.clone()))
+        .with_runtime_extra(json!({
+            "vault_name": vault.display_name(),
+            "vault_id": vault.id,
+            "vault_path": vault.path.to_string_lossy(),
+        }));
 
-    let reply = match frame.op {
-        ClientOp::Status => {
-            let now_unix = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(info.started_at_unix);
-            let (last_at, total_notes) = last_sync.lock().map(|g| g.clone()).unwrap_or((None, 0));
-            ServerReply::Status {
-                status: DaemonStatus {
-                    running: true,
-                    pid: Some(info.pid),
-                    version: Some(info.version.clone()),
-                    service: info.service.clone(),
-                    transport: Some(info.transport.clone()),
-                    endpoint: Some(info.endpoint.clone()),
-                    vault_name: Some(info.vault_name.clone()),
-                    uptime_secs: Some(now_unix.saturating_sub(info.started_at_unix)),
-                    attached_clients: attached.load(Ordering::Relaxed),
-                    last_sync_at: last_at,
-                    total_notes: Some(total_notes),
-                },
-            }
-        }
-        ClientOp::Reindex => {
-            sync_ctrl.reindex_now();
-            ServerReply::Ok {
-                message: "Reindex scheduled".to_string(),
-            }
-        }
-        ClientOp::Shutdown => {
-            let _ = shutdown_tx.send(());
-            ServerReply::Ok {
-                message: "Daemon shutting down".to_string(),
-            }
-        }
-    };
-
-    write_json_line(&mut write_half, &reply).await
-}
-
-async fn send_rpc(info: &DaemonRuntimeInfo, op: ClientOp) -> Result<ServerReply> {
-    let frame = ClientFrame {
-        secret: info.secret.clone(),
-        op,
-    };
-    ipc_json_roundtrip(
-        &ipc_config(),
-        &info.transport,
-        &info.endpoint,
-        &frame,
-        DEFAULT_IPC_CONNECT_TIMEOUT,
-    )
-    .await
+    let host = DaemonHost::bind(host_cfg, backend).await?;
+    host.serve_with_events(events_rx).await
 }
 
 /// Convenience helper for creating a disconnected mock handle in tests.
