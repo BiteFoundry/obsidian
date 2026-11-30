@@ -1,0 +1,458 @@
+use std::rc::Rc;
+
+use ratatui::{
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Paragraph, Wrap},
+    Frame,
+};
+use unicode_width::UnicodeWidthStr;
+
+use crate::{
+    models::SidebarTab,
+    ui::{
+        app::{AppState, Focus, UiState},
+        chrome::{selection_offset, truncate_width},
+        hitmap::{HitMap, HitTarget},
+    },
+};
+
+use super::tree::{build_sidebar_entries, cached_file_tree, tree_indent_levels, SidebarEntry};
+
+pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap: &mut HitMap) {
+    let theme = &ui.theme;
+    let focused = ui.focus == Focus::Sidebar;
+
+    let outer = Block::default()
+        .borders(Borders::RIGHT)
+        .border_style(theme.border_style(focused))
+        .style(Style::default().bg(theme.bg_sidebar).fg(theme.fg));
+    let inner = outer.inner(area);
+    frame.render_widget(outer, area);
+    hitmap.add(area, HitTarget::Pane(Focus::Sidebar));
+
+    if inner.width < 6 || inner.height < 3 {
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(2), Constraint::Min(1)])
+        .split(inner);
+
+    let tab_area = chunks[0];
+    draw_tab_bar(frame, tab_area, ui, hitmap);
+
+    let cached_files: Rc<Vec<SidebarEntry>>;
+    let owned_entries: Vec<SidebarEntry>;
+    let entries: &[SidebarEntry] = if ui.sidebar_tab == SidebarTab::Files {
+        cached_files = cached_file_tree(app, ui);
+        cached_files.as_slice()
+    } else {
+        owned_entries = build_sidebar_entries(app, ui);
+        &owned_entries
+    };
+
+    draw_subheader(frame, tab_area, app, ui, entries.len(), focused);
+    draw_entries_list(frame, chunks[1], app, ui, entries, focused, hitmap);
+}
+
+fn draw_tab_bar(frame: &mut Frame, tab_area: Rect, ui: &UiState, hitmap: &mut HitMap) {
+    let theme = &ui.theme;
+    let mut tab_spans: Vec<Span<'static>> = Vec::new();
+    let mut cur_x = tab_area.x;
+    for tab in SidebarTab::all() {
+        let active = ui.sidebar_tab == *tab;
+        let label = format!("{}{}", tab.key_num(), &tab.label()[..1]);
+        let full_label = if tab_area.width >= 30 {
+            format!(" {}{} ", tab.key_num(), tab.label())
+        } else {
+            format!(" {label} ")
+        };
+        let style = if active {
+            Style::default()
+                .fg(theme.bg_canvas)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme.fg_muted).bg(theme.bg_sidebar)
+        };
+        let w = full_label.chars().count() as u16;
+        if cur_x + w <= tab_area.x + tab_area.width {
+            hitmap.add_line(cur_x, tab_area.y, w, HitTarget::SidebarTab(*tab));
+            cur_x += w;
+        }
+        tab_spans.push(Span::styled(full_label, style));
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(tab_spans)).style(Style::default().bg(theme.bg_sidebar)),
+        Rect::new(tab_area.x, tab_area.y, tab_area.width, 1),
+    );
+}
+
+fn draw_subheader(
+    frame: &mut Frame,
+    tab_area: Rect,
+    app: &AppState,
+    ui: &UiState,
+    entries_len: usize,
+    focused: bool,
+) {
+    let theme = &ui.theme;
+    let sub_title = match ui.sidebar_tab {
+        SidebarTab::Files => format!(" Files ({}) ", app.notes.len()),
+        SidebarTab::Tags => match &ui.active_tag_filter {
+            Some(t) => format!(" Tag #{t} (Esc clear) "),
+            None => format!(" Tags ({entries_len}) "),
+        },
+        SidebarTab::Bookmarks => {
+            let cnt = app.notes.iter().filter(|n| n.is_bookmarked).count();
+            format!(" Bookmarks ({cnt}) ")
+        }
+        SidebarTab::Outline => {
+            let cnt = app
+                .active_note
+                .as_ref()
+                .map(|n| n.parsed.headings.len())
+                .unwrap_or(0);
+            format!(" Outline ({cnt}) ")
+        }
+        SidebarTab::Tasks => {
+            let open = app.tasks.iter().filter(|t| !t.checked).count();
+            format!(" Tasks ({open} open) ")
+        }
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![Span::styled(
+            truncate_width(&sub_title, tab_area.width as usize),
+            Style::default()
+                .fg(if focused {
+                    theme.accent
+                } else {
+                    theme.fg_muted
+                })
+                .add_modifier(Modifier::BOLD),
+        )]))
+        .style(Style::default().bg(theme.bg_sidebar)),
+        Rect::new(tab_area.x, tab_area.y + 1, tab_area.width, 1),
+    );
+}
+
+fn draw_entries_list(
+    frame: &mut Frame,
+    list_area: Rect,
+    app: &AppState,
+    ui: &UiState,
+    entries: &[SidebarEntry],
+    focused: bool,
+    hitmap: &mut HitMap,
+) {
+    let theme = &ui.theme;
+    if entries.is_empty() {
+        let empty_msg = match ui.sidebar_tab {
+            SidebarTab::Files => "  No notes in vault.",
+            SidebarTab::Tags => "  No #tags indexed.",
+            SidebarTab::Bookmarks => "  No bookmarks (press b).",
+            SidebarTab::Outline => "  No headings in note.",
+            SidebarTab::Tasks => "  No checklist tasks.",
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(empty_msg, theme.muted_style()))
+                .wrap(Wrap { trim: false })
+                .style(Style::default().bg(theme.bg_sidebar)),
+            list_area,
+        );
+        return;
+    }
+
+    let visible = list_area.height as usize;
+    let sel = ui.sidebar_selected.min(entries.len().saturating_sub(1));
+    let offset = selection_offset(sel, visible, entries.len());
+    let active_rel = app
+        .active_note
+        .as_ref()
+        .map(|d| d.summary.rel_path.as_str())
+        .unwrap_or("");
+
+    for (i, entry) in entries.iter().skip(offset).take(visible).enumerate() {
+        let idx = offset + i;
+        let y = list_area.y + i as u16;
+        let row_rect = Rect::new(list_area.x, y, list_area.width, 1);
+        let is_sel = idx == sel;
+        let is_active_note =
+            matches!(entry, SidebarEntry::Note { rel_path, .. } if rel_path == active_rel);
+
+        let bg = if is_sel && focused {
+            theme.bg_selected
+        } else if is_active_note {
+            theme.bg_card
+        } else {
+            theme.bg_sidebar
+        };
+
+        let line = render_entry_line(
+            entry,
+            list_area.width as usize,
+            ui,
+            focused,
+            is_sel,
+            is_active_note,
+        );
+        frame.render_widget(
+            Paragraph::new(line).style(Style::default().bg(bg)),
+            row_rect,
+        );
+        hitmap.add(row_rect, HitTarget::SidebarRow(idx));
+        if matches!(entry, SidebarEntry::Task { .. }) {
+            let chk_w = 4u16.min(row_rect.width);
+            hitmap.add_line(
+                row_rect.x,
+                row_rect.y,
+                chk_w,
+                HitTarget::SidebarTaskCheckbox(idx),
+            );
+        }
+    }
+}
+
+fn render_entry_line(
+    entry: &SidebarEntry,
+    w: usize,
+    ui: &UiState,
+    focused: bool,
+    is_sel: bool,
+    is_active_note: bool,
+) -> Line<'static> {
+    let theme = &ui.theme;
+    match entry {
+        SidebarEntry::Folder {
+            name,
+            depth,
+            expanded,
+            count,
+            ..
+        } => {
+            let indent = "  ".repeat(tree_indent_levels(*depth, w));
+            let arrow = if *expanded {
+                ui.icons.folder_open
+            } else {
+                ui.icons.folder
+            };
+            let count_suffix = format!(" ({count})");
+            let count_w = UnicodeWidthStr::width(count_suffix.as_str());
+            let avail = w.saturating_sub(1 + indent.len() + 2 + count_w);
+            Line::from(vec![
+                Span::raw(format!(" {indent}")),
+                Span::styled(format!("{arrow} "), Style::default().fg(theme.accent_soft)),
+                Span::styled(
+                    truncate_width(name, avail),
+                    Style::default()
+                        .fg(theme.fg_secondary)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(count_suffix, theme.subtle_style()),
+            ])
+        }
+        SidebarEntry::Note {
+            title,
+            depth,
+            is_bookmarked,
+            ..
+        } => render_note_entry_line(
+            title,
+            *depth,
+            *is_bookmarked,
+            w,
+            ui,
+            focused,
+            is_sel,
+            is_active_note,
+        ),
+        SidebarEntry::HtmlFile { title, depth, .. } => {
+            let indent = "  ".repeat(tree_indent_levels(*depth, w));
+            let marker = if is_sel && focused { "▸" } else { " " };
+            let avail = w.saturating_sub(indent.len() + 9);
+            Line::from(vec![
+                Span::styled(
+                    marker.to_string(),
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(indent),
+                Span::styled("◈ ", Style::default().fg(theme.info)),
+                Span::styled(
+                    truncate_width(title, avail),
+                    Style::default()
+                        .fg(theme.fg_primary)
+                        .add_modifier(if is_sel && focused {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ),
+                Span::styled(" HTML", Style::default().fg(theme.info)),
+            ])
+        }
+        SidebarEntry::TagHeader { tag, count } => {
+            let suffix = format!("  {count} notes");
+            let suffix_w = UnicodeWidthStr::width(suffix.as_str());
+            let prefix_w = 3; // " ▾ "
+            if prefix_w + 1 + suffix_w < w {
+                let avail = w - prefix_w - 1 - suffix_w;
+                Line::from(vec![
+                    Span::styled(" ▾ ", Style::default().fg(theme.accent)),
+                    Span::styled(
+                        format!("#{}", truncate_width(tag, avail)),
+                        theme.tag_pill_style(),
+                    ),
+                    Span::styled(suffix, theme.muted_style()),
+                ])
+            } else {
+                let full = format!(" ▾ #{tag}{suffix}");
+                Line::from(Span::styled(
+                    truncate_width(&full, w),
+                    theme.tag_pill_style(),
+                ))
+            }
+        }
+        SidebarEntry::Tag {
+            tag,
+            count,
+            active_filter,
+        } => {
+            let count_suffix = format!(" ({count})");
+            let count_w = UnicodeWidthStr::width(count_suffix.as_str());
+            let avail = w.saturating_sub(4 + count_w);
+            Line::from(vec![
+                Span::styled(
+                    if *active_filter { " ▸ " } else { "   " },
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("#{}", truncate_width(tag, avail)),
+                    if *active_filter {
+                        theme.tag_pill_style().add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(theme.accent_soft)
+                    },
+                ),
+                Span::styled(count_suffix, theme.muted_style()),
+            ])
+        }
+        SidebarEntry::Heading { level, text, .. } => {
+            let indent = " ".repeat((level.saturating_sub(1) as usize) * 2);
+            let avail = w.saturating_sub(indent.len() + 5);
+            Line::from(vec![
+                Span::raw(format!(" {indent}")),
+                Span::styled(
+                    format!("H{level} "),
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    truncate_width(text, avail),
+                    Style::default().fg(theme.fg_primary),
+                ),
+            ])
+        }
+        SidebarEntry::Task { text, checked, .. } => {
+            let box_str = if *checked { "☑ " } else { "☐ " };
+            let avail = w.saturating_sub(5);
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    box_str.to_string(),
+                    Style::default().fg(if *checked {
+                        theme.success
+                    } else {
+                        theme.accent
+                    }),
+                ),
+                Span::styled(
+                    truncate_width(text, avail),
+                    if *checked {
+                        theme.muted_style().add_modifier(Modifier::CROSSED_OUT)
+                    } else {
+                        Style::default().fg(theme.fg_primary)
+                    },
+                ),
+            ])
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_note_entry_line(
+    title: &str,
+    depth: usize,
+    is_bookmarked: bool,
+    w: usize,
+    ui: &UiState,
+    focused: bool,
+    is_sel: bool,
+    is_active_note: bool,
+) -> Line<'static> {
+    let theme = &ui.theme;
+    let indent = "  ".repeat(tree_indent_levels(depth, w));
+    let marker = if is_active_note {
+        if ui.icons.is_ascii() {
+            "|"
+        } else {
+            "▎"
+        }
+    } else if is_sel && focused {
+        ui.icons.chevron_right
+    } else {
+        " "
+    };
+    let icon = if is_bookmarked {
+        if ui.icons.is_ascii() {
+            "* "
+        } else {
+            "★ "
+        }
+    } else if ui.icons.is_ascii() {
+        "- "
+    } else {
+        "▪ "
+    };
+    let avail = w.saturating_sub(indent.len() + 4);
+    Line::from(vec![
+        Span::styled(
+            marker.to_string(),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(indent),
+        Span::styled(
+            icon.to_string(),
+            Style::default().fg(if is_bookmarked {
+                theme.warning
+            } else if is_active_note {
+                theme.accent
+            } else {
+                theme.fg_muted
+            }),
+        ),
+        Span::styled(
+            truncate_width(title, avail),
+            Style::default()
+                .fg(if is_active_note {
+                    theme.accent_soft
+                } else {
+                    theme.fg_primary
+                })
+                .add_modifier(if is_active_note || (is_sel && focused) {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+        ),
+    ])
+}

@@ -19,6 +19,7 @@
 mod cursor;
 mod highlight;
 mod layout;
+mod live_inline;
 mod live_preview;
 mod render;
 
