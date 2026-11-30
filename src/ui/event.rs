@@ -57,6 +57,11 @@ pub fn resolve_key_with_leader(key: KeyEvent, ui: &mut UiState) -> Option<Action
         }
     }
 
+    // `Esc` cancels an engaged sidebar drag-and-drop gesture before pane unzoom or filters.
+    if ui.overlay.is_none() && ui.item_drag.is_engaged() && key.code == KeyCode::Esc {
+        return Some(Action::CancelDragDrop);
+    }
+
     // `Esc` exits pane zoom before exiting Graph View or clearing filters when no overlay,
     // leader, or inline text editor is active.
     if ui.overlay.is_none() && !text_input && ui.zoomed_pane.is_some() && key.code == KeyCode::Esc {
@@ -307,10 +312,19 @@ pub fn key_to_action(
 
 pub fn mouse_to_action(mouse: MouseEvent) -> Option<Action> {
     match mouse.kind {
-        MouseEventKind::Down(MouseButton::Left) => Some(Action::MouseClick {
-            col: mouse.column,
-            row: mouse.row,
-        }),
+        MouseEventKind::Down(MouseButton::Left) => {
+            if mouse.modifiers.contains(KeyModifiers::ALT) {
+                Some(Action::MouseAltClick {
+                    col: mouse.column,
+                    row: mouse.row,
+                })
+            } else {
+                Some(Action::MouseClick {
+                    col: mouse.column,
+                    row: mouse.row,
+                })
+            }
+        }
         MouseEventKind::Drag(MouseButton::Left) => Some(Action::MouseDrag {
             col: mouse.column,
             row: mouse.row,

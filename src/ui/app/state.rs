@@ -10,7 +10,7 @@ use bitefoundry_html::NativeHtmlServer;
 use bitefoundry_theme::ThemePickerLayout;
 use bitefoundry_tui_chrome::{IconSet, LeaderState};
 use bitefoundry_tui_mouse::{
-    ClickTracker, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
+    ClickTracker, DragDropState, DragSelectionState, HoverState, PaneDividerDrag, ScrollbarDrag,
 };
 
 use crate::{
@@ -56,6 +56,19 @@ pub enum Focus {
 pub enum CanvasMode {
     Note,
     Graph,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SidebarDragPayload {
+    pub rel_path: String,
+    pub title: String,
+    pub current_folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidebarDropTarget {
+    Folder(String),
+    VaultRoot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +165,7 @@ pub struct UiState {
     pub theme_picker_hover: Option<usize>,
     pub clicks: ClickTracker,
     pub drag_selection: DragSelectionState,
+    pub item_drag: DragDropState<SidebarDragPayload, SidebarDropTarget>,
     pub divider_drag: PaneDividerDrag<DividerId>,
     pub scrollbar_drag: ScrollbarDrag<ScrollId>,
     pub hover: HoverState,
@@ -247,6 +261,7 @@ impl UiState {
             theme_picker_hover: None,
             clicks: ClickTracker::new(),
             drag_selection: DragSelectionState::Idle,
+            item_drag: DragDropState::new(),
             divider_drag: PaneDividerDrag::new(),
             scrollbar_drag: ScrollbarDrag::new(),
             hover: HoverState::new(),
@@ -264,6 +279,7 @@ impl UiState {
         }
         self.leader = None;
         self.drag_selection.clear();
+        self.item_drag.cancel();
         self.divider_drag.cancel();
         self.scrollbar_drag.cancel();
         self.theme_picker_hover = None;
@@ -280,6 +296,7 @@ impl UiState {
         self.theme_picker_hover = None;
         self.theme_picker_layout = ThemePickerLayout::default();
         self.drag_selection.clear();
+        self.item_drag.cancel();
         self.scrollbar_drag.cancel();
         self.overlay = None;
         self.focus = if self.prev_focus == Focus::Overlay {

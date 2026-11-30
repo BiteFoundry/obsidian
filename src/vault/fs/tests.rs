@@ -460,3 +460,27 @@ fn test_vault_link_index_matches_linear_resolvers() {
         }
     }
 }
+
+#[test]
+fn create_note_rejects_path_traversal_with_accurate_error_message() {
+    use crate::models::CodedError;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let err = create_note(tmp.path(), "../escape", None, None, &[])
+        .expect_err("path traversal title must be rejected");
+    let coded = err
+        .downcast_ref::<CodedError>()
+        .expect("error must be CodedError");
+    assert_eq!(coded.code, "invalid_argument");
+    assert!(
+        coded.message.contains("path traversal"),
+        "expected path traversal message, got: {:?}",
+        coded.message
+    );
+    assert!(
+        !coded.message.contains("cannot be empty"),
+        "must not emit misleading empty-title error, got: {:?}",
+        coded.message
+    );
+    assert!(!tmp.path().parent().unwrap().join("escape.md").exists());
+}

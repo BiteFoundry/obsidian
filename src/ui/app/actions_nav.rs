@@ -407,6 +407,7 @@ impl AppState {
                 if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
                     return;
                 }
+                ui.item_drag.cancel();
                 ui.zoomed_pane = None;
                 ui.sidebar_tab = tab;
                 ui.sidebar_selected = 0;
@@ -415,6 +416,9 @@ impl AppState {
                 self.clamp_selections(ui);
             }
             Action::ClearTagFilter => {
+                if ui.item_drag.cancel() {
+                    return;
+                }
                 if ui.zoomed_pane.is_some() {
                     ui.zoomed_pane = None;
                 } else if ui.active_tag_filter.is_some() {

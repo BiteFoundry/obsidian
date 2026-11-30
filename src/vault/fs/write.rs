@@ -182,7 +182,11 @@ pub fn create_note(
         }
     };
     let Some(rel_path) = normalize_vault_rel_path("", &rel_path) else {
-        return Err(CodedError::new("invalid_argument", "Note title cannot be empty").into());
+        return Err(CodedError::new(
+            "invalid_argument",
+            "Invalid note path: path traversal ('..') or unsafe path characters are not allowed",
+        )
+        .into());
     };
 
     let abs_path = safe_vault_path(vault_root, &rel_path)?;
