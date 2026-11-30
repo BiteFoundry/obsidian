@@ -16,15 +16,19 @@ use bitefoundry_media::pixel_layer::{
 use bitefoundry_tui_chrome::{
     guard::{is_safe_terminal_area, mark_always_update_rects},
     terminal::{
-        event_invalidates_hitmap, install_panic_hook, next_loop_deadline, refresh_cell_px_paused,
-        register_panic_cleanup, resolve_external_editor, run_with_suspended_tui, EventReader,
-        FramePacer, PasteBurstDetector, SyncGuard, TermEventBacklog, TerminalGuard,
-        TerminalOptions, BATCH_EVENT_CAP, BATCH_TIME_CAP,
+        event_invalidates_hitmap, install_panic_hook, next_loop_deadline, open_resilient_terminal,
+        refresh_cell_px_paused, register_panic_cleanup, resolve_external_editor,
+        run_with_suspended_tui, EventReader, FramePacer, PasteBurstDetector, SafeCursorBackend,
+        SyncGuard, TermEventBacklog, TerminalGuard, TerminalOptions, BATCH_EVENT_CAP,
+        BATCH_TIME_CAP,
     },
     WHICH_KEY_TIMEOUT,
 };
 use ratatui::{
-    backend::CrosstermBackend, crossterm::event::Event as CrosstermEvent, layout::Rect, Terminal,
+    backend::{Backend, CrosstermBackend},
+    crossterm::event::Event as CrosstermEvent,
+    layout::Rect,
+    Terminal,
 };
 use tokio::sync::mpsc;
 
@@ -43,7 +47,7 @@ use crate::{
 };
 
 const GRAPH_PHYSICS_INTERVAL: Duration = Duration::from_millis(33);
-type TuiTerminal = Terminal<CrosstermBackend<BufWriter<Stdout>>>;
+type TuiTerminal = Terminal<SafeCursorBackend<CrosstermBackend<BufWriter<Stdout>>>>;
 static KITTY_EVER_USED: AtomicBool = AtomicBool::new(false);
 
 fn cleanup_kitty_on_panic() {
@@ -301,10 +305,7 @@ pub async fn run_tui_with_options(
     let graphics_caps = img_preview::probe_terminal_graphics_caps(cfg.image_protocol);
     guard.set_mouse_capture(true)?;
 
-    let mut terminal = Terminal::new(CrosstermBackend::new(BufWriter::with_capacity(
-        64 * 1024,
-        io::stdout(),
-    )))?;
+    let mut terminal = open_resilient_terminal(BufWriter::with_capacity(64 * 1024, io::stdout()))?;
     terminal.hide_cursor()?;
     terminal.clear()?;
     let mut pixel_tracker = PixelLayerTracker::new();

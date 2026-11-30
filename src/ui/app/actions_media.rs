@@ -182,6 +182,9 @@ impl AppState {
                 }
             },
             Action::OpenContextMenu { col, row } => {
+                if ui.item_drag.cancel() {
+                    return;
+                }
                 // Target the actual item under the right-click cursor so actions like
                 // "Move Note to .trash/" or "Edit" operate on the right-clicked note/block.
                 match ui.last_hitmap.hit(row, col) {

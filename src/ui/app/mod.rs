@@ -16,4 +16,7 @@ mod sync;
 mod tests;
 
 pub use media::inline_preview_cache_key;
-pub use state::{AppState, CanvasMode, Focus, OpenIntent, PendingPixelGraphic, UiState};
+pub use state::{
+    AppState, CanvasMode, Focus, OpenIntent, PendingPixelGraphic, SidebarDragPayload,
+    SidebarDropTarget, UiState,
+};

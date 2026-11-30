@@ -15,7 +15,7 @@ use bitefoundry_runtime::cli::{
 };
 use obsidian_cli::{
     cli::{self, Cli},
-    models::CodedError,
+    models::{CodedError, SilentExitError},
 };
 
 const OBSIDIAN_FLAGS_WITH_VALUE: &[&str] = &["--vault", "--theme"];
@@ -68,7 +68,9 @@ fn main() -> ExitCode {
         let parsed = Cli::parse_args();
         let json = parsed.json;
         if let Err(err) = cli::run(parsed).await {
-            emit_cli_error(json, &err);
+            if err.downcast_ref::<SilentExitError>().is_none() {
+                emit_cli_error(json, &err);
+            }
             failed_flag.store(true, Ordering::Relaxed);
         }
         Ok(())

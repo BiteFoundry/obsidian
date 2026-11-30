@@ -75,6 +75,7 @@ impl AppState {
                     self.preview_cache.clear();
                     ui.active_tag_filter = None;
                     ui.collapsed_folders.clear();
+                    ui.item_drag.cancel();
                     ui.sidebar_selected = 0;
                     ui.canvas_selected_block = 0;
                     ui.canvas_scroll = 0;
@@ -166,6 +167,7 @@ impl AppState {
             Action::ToggleMouseCapture => {
                 let enabled = ui.hover.toggle_capture();
                 ui.drag_selection.clear();
+                ui.item_drag.cancel();
                 ui.divider_drag.cancel();
                 ui.scrollbar_drag.cancel();
                 ui.theme_picker_hover = None;
@@ -178,9 +180,13 @@ impl AppState {
                 }
             }
 
-            Action::MouseClick { col, row } => self.handle_mouse_click(col, row, ui),
+            Action::MouseClick { col, row } => self.handle_mouse_click(col, row, false, ui),
+            Action::MouseAltClick { col, row } => self.handle_mouse_click(col, row, true, ui),
             Action::MouseDrag { col, row } => self.handle_mouse_drag(col, row, ui),
             Action::MouseUp { col, row } => self.handle_mouse_up(col, row, ui),
+            Action::CancelDragDrop => {
+                ui.item_drag.cancel();
+            }
             Action::MouseMove { col, row } => self.handle_mouse_move(col, row, ui),
             Action::MouseScrollUp { col, row } | Action::MouseCtrlScrollUp { col, row } => {
                 if self.is_over_graph_view(col, row, ui) {

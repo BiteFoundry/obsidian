@@ -1133,7 +1133,7 @@ fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
         assert_eq!(result["isError"], false, "{rpc}");
         serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
     };
-    let cli_replace = |find: &str, replacement: &str| -> serde_json::Value {
+    let cli_replace = |find: &str, replacement: &str, expect_success: bool| -> serde_json::Value {
         let output = isolated_cli(tmp.path(), &root)
             .args([
                 "--json",
@@ -1147,16 +1147,30 @@ fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
             ])
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        if expect_success {
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        } else {
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "expected exit code 1 when matches != 1 for {find:?}, stderr={}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "expected empty stderr on JSON no-op replace, got: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
         serde_json::from_slice(&output.stdout).unwrap()
     };
 
     for (needle, expected_count) in [("# untouched", 0), ("repeat", 2), ("aaa", 2)] {
-        let cli = cli_replace(needle, "new text");
+        let cli = cli_replace(needle, "new text", false);
         let rpc = replace("MCP.md", needle, "new text");
         assert_eq!(
             cli,
@@ -1166,12 +1180,31 @@ fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
             rpc,
             json!({"rel_path":"MCP.md","matches":expected_count,"replaced":false})
         );
+        let human = isolated_cli(tmp.path(), &root)
+            .args([
+                "notes",
+                "replace",
+                "CLI.md",
+                "--find",
+                needle,
+                "--replace",
+                "new text",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            human.status.code(),
+            Some(1),
+            "expected non-zero exit in human mode for {needle:?}"
+        );
+        assert!(String::from_utf8_lossy(&human.stdout)
+            .contains(&format!("Found {expected_count} matches")));
         for note in ["CLI.md", "MCP.md"] {
             assert_eq!(fs::read(root.join(note)).unwrap(), markdown.as_bytes());
         }
     }
     assert_eq!(
-        cli_replace(find, replacement),
+        cli_replace(find, replacement, true),
         json!({"rel_path":"CLI.md","matches":1,"replaced":true})
     );
     assert_eq!(
@@ -1186,7 +1219,7 @@ fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
         2
     );
 
-    assert_eq!(cli_replace("Trailing spaces  ", "")["replaced"], true);
+    assert_eq!(cli_replace("Trailing spaces  ", "", true)["replaced"], true);
     assert_eq!(replace("MCP.md", "Trailing spaces  ", "")["replaced"], true);
     assert!(fs::read(root.join("CLI.md")).unwrap().ends_with(b"aaaa\n"));
     assert_eq!(

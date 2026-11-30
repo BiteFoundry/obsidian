@@ -5,11 +5,13 @@
 //! 2. Active `PaneDividerDrag`
 //! 3. Active `ScrollbarDrag`
 //! 4. Domain-specific Knowledge Graph node drag / canvas pan (`CanvasMode::Graph`)
-//! 5. Universal buffer-based `DragSelectionState` + clipboard & OSC 52 copy
+//! 5. Native sidebar item drag-and-drop (`item_drag`)
+//! 6. Universal buffer-based `DragSelectionState` + clipboard & OSC 52 copy
 
 mod click;
+mod drag_drop;
 
-use bitefoundry_tui_mouse::{encode_osc52_auto, extract_selection_text};
+use bitefoundry_tui_mouse::{encode_osc52_auto, extract_selection_text, DragDropOutcome, DragStep};
 use ratatui::layout::{Position, Rect};
 
 use crate::ui::{
@@ -73,7 +75,20 @@ impl AppState {
             return;
         }
 
-        // Priority 4: Universal buffer-based drag text selection (outside Graph drag/pan).
+        // Priority 4: Sidebar note drag-and-drop (after GraphSim, before DragSelectionState).
+        if ui.item_drag.is_engaged() {
+            let pos = Position::new(col, row);
+            match ui.item_drag.on_drag(pos) {
+                DragStep::Activated | DragStep::Moved => {
+                    let feedback = self.resolve_sidebar_drop_feedback(col, row, ui);
+                    ui.item_drag.set_feedback(feedback);
+                }
+                DragStep::StillPending | DragStep::NotEngaged => {}
+            }
+            return;
+        }
+
+        // Priority 5: Universal buffer-based drag text selection (outside Graph drag/pan & item_drag).
         let _ = ui.drag_selection.on_drag(Position::new(col, row));
     }
 
@@ -95,6 +110,7 @@ impl AppState {
         }
 
         if ui.overlay.is_some() {
+            ui.item_drag.cancel();
             ui.drag_selection.clear();
             return;
         }
@@ -120,7 +136,21 @@ impl AppState {
             return;
         }
 
-        // Priority 4: Complete universal buffer drag text selection -> clipboard + OSC 52 + toast.
+        // Priority 4: Complete sidebar note drag-and-drop (or activate note on click-without-drag).
+        if ui.item_drag.is_engaged() {
+            match ui.item_drag.on_up(Position::new(col, row)) {
+                DragDropOutcome::ClickedWithoutDrag(_) => {
+                    self.activate_sidebar_selected(ui);
+                }
+                DragDropOutcome::Dropped { payload, target } => {
+                    self.complete_sidebar_note_drop(payload, target.target().clone(), ui);
+                }
+                DragDropOutcome::Cancelled | DragDropOutcome::Ignored => {}
+            }
+            return;
+        }
+
+        // Priority 5: Complete universal buffer drag text selection -> clipboard + OSC 52 + toast.
         if let Some((pane, anchor, cursor)) = ui.drag_selection.on_up(Position::new(col, row)) {
             if let Some(buf) = ui.last_frame_buf.as_ref() {
                 let text = extract_selection_text(buf, pane, anchor, cursor);

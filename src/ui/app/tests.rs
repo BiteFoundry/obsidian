@@ -2212,3 +2212,379 @@ fn wave_s2_color_tiers_and_ascii_icons_matrix_render_cleanly() {
         );
     }
 }
+
+#[test]
+fn wave_dd_sidebar_click_without_drag_activates_note_and_alt_click_keeps_selection() {
+    use crate::ui::event::mouse_to_action;
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Alpha.md"), "# Alpha\n\nBody A.\n").unwrap();
+    fs::write(tmp.path().join("Beta.md"), "# Beta\n\nBody B.\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "ClickNoDragVault");
+    app.open_note(&mut ui, "Alpha.md", false);
+
+    let hm = draw_frame(&app, &mut ui, 120, 34);
+    let entries = build_sidebar_entries(&app, &ui);
+    let beta_idx = entries
+        .iter()
+        .position(|e| matches!(e, SidebarEntry::Note { rel_path, .. } if rel_path == "Beta.md"))
+        .expect("Beta row");
+    let beta_rect = hm
+        .region_of(HitTarget::SidebarRow(beta_idx))
+        .expect("Beta rect");
+
+    // Down on Files-tab Note arms item_drag Pending, does NOT arm drag_selection or open Beta yet.
+    app.dispatch(
+        Action::MouseClick {
+            col: beta_rect.x + 2,
+            row: beta_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_pending());
+    assert!(!ui.drag_selection.is_pending() && !ui.drag_selection.is_active());
+    assert_eq!(ui.sidebar_selected, beta_idx);
+    assert_eq!(
+        app.active_note.as_ref().unwrap().summary.rel_path,
+        "Alpha.md"
+    );
+
+    // Up at the same position completes click-without-drag and opens Beta!
+    app.dispatch(
+        Action::MouseUp {
+            col: beta_rect.x + 2,
+            row: beta_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert_eq!(
+        app.active_note.as_ref().unwrap().summary.rel_path,
+        "Beta.md"
+    );
+    assert_eq!(ui.focus, Focus::Canvas);
+
+    // Alt+Down translates to MouseAltClick and keeps normal DragSelectionState text selection.
+    let alt_ev = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: beta_rect.x + 2,
+        row: beta_rect.y,
+        modifiers: KeyModifiers::ALT,
+    };
+    let alt_act = mouse_to_action(alt_ev).expect("Alt+Click action");
+    assert_eq!(
+        alt_act,
+        Action::MouseAltClick {
+            col: beta_rect.x + 2,
+            row: beta_rect.y
+        }
+    );
+    app.dispatch(alt_act, &mut ui);
+    assert!(ui.item_drag.is_idle());
+    assert!(ui.drag_selection.is_pending());
+    app.dispatch(
+        Action::MouseUp {
+            col: beta_rect.x + 2,
+            row: beta_rect.y,
+        },
+        &mut ui,
+    );
+}
+
+#[test]
+fn wave_dd_drag_note_to_folder_and_vault_root_updates_links_and_handles_cancel() {
+    use crate::ui::event::resolve_key_with_leader;
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("Projects")).unwrap();
+    fs::create_dir_all(tmp.path().join("Archive")).unwrap();
+    fs::write(
+        tmp.path().join("Projects/Existing.md"),
+        "# Existing\n\nInside Projects.\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("Archive/Old.md"),
+        "# Old\n\nSee [[Projects/Mover]] and [[Mover]].\n",
+    )
+    .unwrap();
+    // Create a duplicate stem in Archive so wikilink rewriting must rewrite explicit paths cleanly.
+    fs::write(tmp.path().join("Mover.md"), "# Mover\n\nMove me around.\n").unwrap();
+    fs::write(
+        tmp.path().join("Referrer.md"),
+        "# Referrer\n\nCheck [Mover](Mover.md) and [[Mover]].\n",
+    )
+    .unwrap();
+
+    let (mut app, mut ui) = make_harness(tmp.path(), "DragDropVault");
+    app.open_note(&mut ui, "Mover.md", false);
+
+    // 1. Drag root note `Mover.md` onto `Projects` folder -> moves file & updates links!
+    let hm = draw_frame(&app, &mut ui, 120, 34);
+    let entries = build_sidebar_entries(&app, &ui);
+    let mover_idx = entries
+        .iter()
+        .position(|e| matches!(e, SidebarEntry::Note { rel_path, .. } if rel_path == "Mover.md"))
+        .expect("Mover row");
+    let projects_idx = entries
+        .iter()
+        .position(|e| matches!(e, SidebarEntry::Folder { path, .. } if path == "Projects"))
+        .expect("Projects folder row");
+    let mover_rect = hm.region_of(HitTarget::SidebarRow(mover_idx)).unwrap();
+    let projects_rect = hm.region_of(HitTarget::SidebarRow(projects_idx)).unwrap();
+
+    app.dispatch(
+        Action::MouseClick {
+            col: mover_rect.x + 2,
+            row: mover_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_pending());
+
+    // Drag across threshold onto Projects folder row
+    app.dispatch(
+        Action::MouseDrag {
+            col: projects_rect.x + 4,
+            row: projects_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    assert!(ui
+        .item_drag
+        .active_feedback()
+        .is_some_and(|fb| fb.valid && fb.label == "Projects"));
+
+    // Rendering while dragging draws the floating ghost and drop badge without panicking.
+    let dragging_text = render_text(&app, &mut ui, 120, 34);
+    assert!(
+        dragging_text.contains("Drop") || dragging_text.contains("Mover"),
+        "expected drag overlay in rendered frame:\n{dragging_text}"
+    );
+
+    // Drop onto Projects folder
+    app.dispatch(
+        Action::MouseUp {
+            col: projects_rect.x + 4,
+            row: projects_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert!(!tmp.path().join("Mover.md").exists());
+    assert!(tmp.path().join("Projects/Mover.md").is_file());
+    assert_eq!(
+        app.active_note.as_ref().unwrap().summary.rel_path,
+        "Projects/Mover.md"
+    );
+    let ref_body = fs::read_to_string(tmp.path().join("Referrer.md")).unwrap();
+    assert!(
+        ref_body.contains("Projects/Mover.md"),
+        "expected markdown link in Referrer.md to update to Projects/Mover.md, got:\n{ref_body}"
+    );
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.contains("Moved \"Mover\" → Projects")));
+
+    // 2. Dragging `Projects/Mover.md` onto its OWN folder (`Projects`) marks invalid & cancels cleanly!
+    let hm2 = draw_frame(&app, &mut ui, 120, 34);
+    let entries2 = build_sidebar_entries(&app, &ui);
+    let moved_idx = entries2
+        .iter()
+        .position(
+            |e| matches!(e, SidebarEntry::Note { rel_path, .. } if rel_path == "Projects/Mover.md"),
+        )
+        .expect("Projects/Mover row");
+    let proj_idx2 = entries2
+        .iter()
+        .position(|e| matches!(e, SidebarEntry::Folder { path, .. } if path == "Projects"))
+        .expect("Projects folder row");
+    let moved_rect = hm2.region_of(HitTarget::SidebarRow(moved_idx)).unwrap();
+    let proj_rect2 = hm2.region_of(HitTarget::SidebarRow(proj_idx2)).unwrap();
+
+    app.dispatch(
+        Action::MouseClick {
+            col: moved_rect.x + 2,
+            row: moved_rect.y,
+        },
+        &mut ui,
+    );
+    app.dispatch(
+        Action::MouseDrag {
+            col: proj_rect2.x + 5,
+            row: proj_rect2.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    assert!(ui
+        .item_drag
+        .active_feedback()
+        .is_some_and(|fb| !fb.valid && fb.label == "Already in folder"));
+    app.dispatch(
+        Action::MouseUp {
+            col: proj_rect2.x + 5,
+            row: proj_rect2.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert!(tmp.path().join("Projects/Mover.md").is_file());
+
+    // 3. Pressing Esc cancels an active drag without moving any file!
+    let archive_idx = entries2
+        .iter()
+        .position(|e| matches!(e, SidebarEntry::Folder { path, .. } if path == "Archive"))
+        .expect("Archive folder row");
+    let archive_rect = hm2.region_of(HitTarget::SidebarRow(archive_idx)).unwrap();
+
+    app.dispatch(
+        Action::MouseClick {
+            col: moved_rect.x + 2,
+            row: moved_rect.y,
+        },
+        &mut ui,
+    );
+    app.dispatch(
+        Action::MouseDrag {
+            col: archive_rect.x + 4,
+            row: archive_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    let esc_act = resolve_key_with_leader(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut ui);
+    assert_eq!(esc_act, Some(Action::CancelDragDrop));
+    app.dispatch(esc_act.unwrap(), &mut ui);
+    assert!(ui.item_drag.is_idle());
+    app.dispatch(
+        Action::MouseUp {
+            col: archive_rect.x + 4,
+            row: archive_rect.y,
+        },
+        &mut ui,
+    );
+    assert!(tmp.path().join("Projects/Mover.md").is_file());
+    assert!(!tmp.path().join("Archive/Mover.md").exists());
+
+    // 4. Dragging `Projects/Mover.md` onto empty sidebar space below rows moves it back to VaultRoot!
+    let sb_rect = hm2
+        .region_of(HitTarget::Pane(Focus::Sidebar))
+        .expect("Sidebar pane");
+    let empty_row = sb_rect.bottom().saturating_sub(1);
+    assert_eq!(
+        hm2.hit(empty_row, sb_rect.x + 2),
+        Some(HitTarget::Pane(Focus::Sidebar))
+    );
+
+    app.dispatch(
+        Action::MouseClick {
+            col: moved_rect.x + 2,
+            row: moved_rect.y,
+        },
+        &mut ui,
+    );
+    app.dispatch(
+        Action::MouseDrag {
+            col: sb_rect.x + 4,
+            row: empty_row,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    assert!(ui
+        .item_drag
+        .active_feedback()
+        .is_some_and(|fb| fb.valid && *fb.position.target() == SidebarDropTarget::VaultRoot));
+    app.dispatch(
+        Action::MouseUp {
+            col: sb_rect.x + 4,
+            row: empty_row,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert!(tmp.path().join("Mover.md").is_file());
+    assert!(!tmp.path().join("Projects/Mover.md").exists());
+    assert_eq!(
+        app.active_note.as_ref().unwrap().summary.rel_path,
+        "Mover.md"
+    );
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message.contains("Moved \"Mover\" → Vault root")));
+    let archive_old_body = fs::read_to_string(tmp.path().join("Archive/Old.md")).unwrap();
+    assert!(
+        !archive_old_body.contains("[[Projects/Mover]]") && archive_old_body.contains("[[Mover]]"),
+        "expected wikilink [[Projects/Mover]] in Archive/Old.md to rewrite to [[Mover]], got:\n{archive_old_body}"
+    );
+
+    // 5. Right-click and opening an overlay both cancel an active drag cleanly.
+    let hm3 = draw_frame(&app, &mut ui, 120, 34);
+    let entries3 = build_sidebar_entries(&app, &ui);
+    let root_mover_idx = entries3
+        .iter()
+        .position(|e| matches!(e, SidebarEntry::Note { rel_path, .. } if rel_path == "Mover.md"))
+        .expect("root Mover row");
+    let root_mover_rect = hm3
+        .region_of(HitTarget::SidebarRow(root_mover_idx))
+        .unwrap();
+    let archive_idx3 = entries3
+        .iter()
+        .position(|e| matches!(e, SidebarEntry::Folder { path, .. } if path == "Archive"))
+        .expect("Archive row");
+    let archive_rect3 = hm3.region_of(HitTarget::SidebarRow(archive_idx3)).unwrap();
+
+    app.dispatch(
+        Action::MouseClick {
+            col: root_mover_rect.x + 2,
+            row: root_mover_rect.y,
+        },
+        &mut ui,
+    );
+    app.dispatch(
+        Action::MouseDrag {
+            col: archive_rect3.x + 4,
+            row: archive_rect3.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    app.dispatch(
+        Action::OpenContextMenu {
+            col: archive_rect3.x + 4,
+            row: archive_rect3.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_idle());
+    assert!(
+        ui.overlay.is_none(),
+        "right-click during drag cancels drag without opening context menu"
+    );
+
+    app.dispatch(
+        Action::MouseClick {
+            col: root_mover_rect.x + 2,
+            row: root_mover_rect.y,
+        },
+        &mut ui,
+    );
+    app.dispatch(
+        Action::MouseDrag {
+            col: archive_rect3.x + 4,
+            row: archive_rect3.y,
+        },
+        &mut ui,
+    );
+    assert!(ui.item_drag.is_active());
+    app.dispatch(Action::OpenOverlay(OverlayKind::Help), &mut ui);
+    assert!(ui.item_drag.is_idle());
+    assert!(ui.overlay.is_some());
+    assert!(tmp.path().join("Mover.md").is_file());
+    assert!(!tmp.path().join("Archive/Mover.md").exists());
+}

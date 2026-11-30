@@ -49,3 +49,26 @@ impl std::fmt::Display for CodedError {
 }
 
 impl std::error::Error for CodedError {}
+
+/// Sentinel error for CLI commands that already emitted their structured or human output
+/// and require a non-zero process exit code without printing a duplicate error envelope.
+#[derive(Debug, Clone)]
+pub struct SilentExitError {
+    pub message: String,
+}
+
+impl SilentExitError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for SilentExitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SilentExitError {}

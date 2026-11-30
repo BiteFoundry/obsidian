@@ -1,6 +1,8 @@
 //! Top-level 3-pane Obsidian Terminal UI root renderer.
 
-use bitefoundry_tui_mouse::{divider_hit_rect, render_selection_highlight};
+use bitefoundry_tui_mouse::{
+    divider_hit_rect, render_drag_drop_overlay, render_selection_highlight,
+};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
@@ -48,6 +50,36 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
     draw_top_bar(frame, vertical[0], app, ui, &mut hitmap);
     draw_workspace(frame, vertical[1], app, ui, &mut hitmap);
     draw_status_bar(frame, vertical[2], app, ui, &mut hitmap);
+
+    let (dnd_accent, dnd_ghost, dnd_invalid) = if ui.theme.no_color {
+        (
+            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+            Style::default().add_modifier(Modifier::REVERSED),
+            Style::default().add_modifier(Modifier::REVERSED | Modifier::DIM),
+        )
+    } else {
+        (
+            Style::default()
+                .fg(ui.theme.bg_canvas)
+                .bg(ui.theme.accent)
+                .add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(ui.theme.fg_primary)
+                .bg(ui.theme.bg_selected)
+                .add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(ui.theme.bg_canvas)
+                .bg(ui.theme.error)
+                .add_modifier(Modifier::BOLD),
+        )
+    };
+    render_drag_drop_overlay(
+        frame.buffer_mut(),
+        &ui.item_drag,
+        dnd_accent,
+        dnd_ghost,
+        dnd_invalid,
+    );
 
     if ui.overlay.is_none() {
         if let Some(leader) = ui.leader {

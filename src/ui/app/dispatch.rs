@@ -25,6 +25,7 @@ impl AppState {
             && !matches!(
                 action,
                 Action::MouseClick { .. }
+                    | Action::MouseAltClick { .. }
                     | Action::MouseDrag { .. }
                     | Action::MouseUp { .. }
                     | Action::MouseMove { .. }
@@ -251,8 +252,10 @@ impl AppState {
             | Action::ToggleInlineImages
             | Action::ToggleMouseCapture
             | Action::MouseClick { .. }
+            | Action::MouseAltClick { .. }
             | Action::MouseDrag { .. }
             | Action::MouseUp { .. }
+            | Action::CancelDragDrop
             | Action::MouseMove { .. }
             | Action::MouseScrollUp { .. }
             | Action::MouseScrollDown { .. }

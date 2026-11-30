@@ -174,6 +174,10 @@ pub enum Action {
         col: u16,
         row: u16,
     },
+    MouseAltClick {
+        col: u16,
+        row: u16,
+    },
     MouseDrag {
         col: u16,
         row: u16,
@@ -182,6 +186,7 @@ pub enum Action {
         col: u16,
         row: u16,
     },
+    CancelDragDrop,
     MouseMove {
         col: u16,
         row: u16,

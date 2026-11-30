@@ -8,7 +8,7 @@ use serde_json::json;
 use super::NotesCmd;
 use crate::{
     config::{self, AppConfig},
-    models::{CodedError, NoteContent, NoteDetail, NoteOmittedCounts},
+    models::{CodedError, NoteContent, NoteDetail, NoteOmittedCounts, SilentExitError},
     safe_text::{sanitize_terminal_inline, sanitize_terminal_text},
     storage::Storage,
     tui,
@@ -255,6 +255,13 @@ pub(super) fn handle_notes(
                     result.matches,
                     sanitize_terminal_inline(&result.rel_path)
                 );
+            }
+            if !result.replaced {
+                return Err(SilentExitError::new(format!(
+                    "Found {} matches in {}. A replacement requires one match.",
+                    result.matches, result.rel_path
+                ))
+                .into());
             }
             Ok(())
         }

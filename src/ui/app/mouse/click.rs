@@ -1,28 +1,37 @@
 use ratatui::layout::{Position, Rect};
 
 use crate::{
-    models::NoteBlock,
+    models::{NoteBlock, SidebarTab},
     ui::{
         action::Action,
         hitmap::{ButtonId, DividerId, HitTarget, ScrollId},
         overlays::{Overlay, OverlayOutcome},
         sidebar::{build_sidebar_entries, SidebarEntry},
     },
+    vault::fs::folder_from_rel_path,
 };
 
-use super::super::{AppState, CanvasMode, Focus, UiState};
+use super::super::{AppState, CanvasMode, Focus, SidebarDragPayload, UiState};
 
 impl AppState {
-    pub(in crate::ui::app) fn handle_mouse_click(&mut self, col: u16, row: u16, ui: &mut UiState) {
+    pub(in crate::ui::app) fn handle_mouse_click(
+        &mut self,
+        col: u16,
+        row: u16,
+        alt_held: bool,
+        ui: &mut UiState,
+    ) {
         ui.leader = None;
         let pos = Position::new(col, row);
 
         if ui.overlay.is_some() {
+            ui.item_drag.cancel();
             self.handle_overlay_click(col, row, pos, ui);
             return;
         }
 
         let Some(target) = ui.last_hitmap.hit(row, col) else {
+            ui.item_drag.cancel();
             ui.drag_selection.clear();
             return;
         };
@@ -31,7 +40,7 @@ impl AppState {
             return;
         }
 
-        self.handle_workspace_click(target, col, row, pos, ui);
+        self.handle_workspace_click(target, col, row, pos, alt_held, ui);
     }
 
     fn handle_overlay_click(&mut self, col: u16, row: u16, pos: Position, ui: &mut UiState) {
@@ -225,6 +234,7 @@ impl AppState {
     ) -> bool {
         match target {
             HitTarget::PaneDivider(id) => {
+                ui.item_drag.cancel();
                 ui.drag_selection.clear();
                 let initial_width = match id {
                     DividerId::Sidebar => ui.last_sidebar_width,
@@ -236,11 +246,13 @@ impl AppState {
                 true
             }
             HitTarget::Scrollbar { id, geom } => {
+                ui.item_drag.cancel();
                 ui.drag_selection.clear();
                 self.handle_scrollbar_click(id, geom, row, ui);
                 true
             }
             HitTarget::GraphCanvas => {
+                ui.item_drag.cancel();
                 ui.drag_selection.clear();
                 ui.focus = Focus::Canvas;
                 ui.graph_sim.panning = true;
@@ -249,6 +261,7 @@ impl AppState {
                 true
             }
             HitTarget::GraphNode(idx) => {
+                ui.item_drag.cancel();
                 ui.drag_selection.clear();
                 let click_kind = ui.clicks.record(pos);
                 ui.focus = Focus::Canvas;
@@ -271,16 +284,22 @@ impl AppState {
         col: u16,
         row: u16,
         pos: Position,
+        alt_held: bool,
         ui: &mut UiState,
     ) {
         let click_kind = ui.clicks.record(pos);
         let note_pane_rect = Self::note_selection_pane(ui);
 
         match target {
-            HitTarget::Pane(focus) => self.handle_pane_click(focus, note_pane_rect, pos, ui),
+            HitTarget::Pane(focus) => {
+                ui.item_drag.cancel();
+                self.handle_pane_click(focus, note_pane_rect, pos, ui);
+            }
             HitTarget::SidebarTab(_)
             | HitTarget::SidebarRow(_)
-            | HitTarget::SidebarTaskCheckbox(_) => self.handle_sidebar_click(target, pos, ui),
+            | HitTarget::SidebarTaskCheckbox(_) => {
+                self.handle_sidebar_click(target, pos, alt_held, ui);
+            }
             HitTarget::CanvasBlock(_)
             | HitTarget::NoteBodyEmpty
             | HitTarget::InlineEditorBody
@@ -288,14 +307,17 @@ impl AppState {
             | HitTarget::WikilinkBlock(_)
             | HitTarget::ImageChip(_)
             | HitTarget::HtmlChip(_) => {
+                ui.item_drag.cancel();
                 self.handle_canvas_click(target, col, row, note_pane_rect, pos, ui);
             }
             HitTarget::InspectorBacklink(_)
             | HitTarget::InspectorOutgoing(_)
             | HitTarget::InspectorOutline(_) => {
+                ui.item_drag.cancel();
                 self.handle_inspector_click(target, click_kind.is_double(), pos, ui);
             }
             HitTarget::Button(btn) => {
+                ui.item_drag.cancel();
                 ui.drag_selection.clear();
                 self.handle_button_click(btn, ui);
             }
@@ -336,9 +358,16 @@ impl AppState {
         }
     }
 
-    fn handle_sidebar_click(&mut self, target: HitTarget, pos: Position, ui: &mut UiState) {
+    fn handle_sidebar_click(
+        &mut self,
+        target: HitTarget,
+        pos: Position,
+        alt_held: bool,
+        ui: &mut UiState,
+    ) {
         match target {
             HitTarget::SidebarTab(tab) => {
+                ui.item_drag.cancel();
                 ui.drag_selection.clear();
                 self.dispatch_core(Action::SetSidebarTab(tab), ui);
             }
@@ -348,12 +377,34 @@ impl AppState {
                 }
                 ui.focus = Focus::Sidebar;
                 ui.sidebar_selected = idx;
+                if ui.sidebar_tab == SidebarTab::Files && !alt_held {
+                    let entries = build_sidebar_entries(self, ui);
+                    if let Some(SidebarEntry::Note {
+                        rel_path, title, ..
+                    }) = entries.get(idx).cloned()
+                    {
+                        let current_folder = folder_from_rel_path(&rel_path);
+                        ui.drag_selection.clear();
+                        ui.item_drag.begin_pending(
+                            SidebarDragPayload {
+                                rel_path,
+                                title: title.clone(),
+                                current_folder,
+                            },
+                            title,
+                            pos,
+                        );
+                        return;
+                    }
+                }
+                ui.item_drag.cancel();
                 self.activate_sidebar_selected(ui);
                 if ui.last_sidebar_inner.width > 0 && ui.last_sidebar_inner.height > 0 {
                     ui.drag_selection.on_down(ui.last_sidebar_inner, pos);
                 }
             }
             HitTarget::SidebarTaskCheckbox(idx) => {
+                ui.item_drag.cancel();
                 ui.drag_selection.clear();
                 if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
                     return;
