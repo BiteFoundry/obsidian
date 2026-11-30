@@ -1,0 +1,122 @@
+//! Note listing, resolution, detail loading, text edits, moves, bookmarks, and paging helpers.
+
+mod detail;
+mod list;
+mod queries;
+
+pub(super) use queries::{load_tags_for_note, load_tags_map, page_after, parse_task_cursor};
+
+use anyhow::{anyhow, Result};
+use rusqlite::params;
+
+use super::Storage;
+use crate::{
+    config::VaultProfile,
+    models::{NoteMove, NoteTextReplacement},
+    vault::fs::{
+        move_note, replace_note_text, resolve_note_identifier, rewrite_wikilinks_for_move_paths,
+        safe_vault_path,
+    },
+};
+
+impl Storage {
+    pub fn note_count(&self, vault_id: &str) -> Result<usize> {
+        let conn = self.read_conn()?;
+        let count: i64 = conn
+            .prepare_cached("SELECT COUNT(*) FROM notes WHERE vault_id = ?1")?
+            .query_row(params![vault_id], |r| r.get(0))?;
+        Ok(count.max(0) as usize)
+    }
+
+    /// Resolves any user-provided note identifier (relative path, title, stem, or alias) in `vault_id`.
+    pub fn resolve_note_path(&self, vault_id: &str, note_ref: &str) -> Result<String> {
+        let (all_paths, aliases_map) = self.all_paths_and_aliases(vault_id)?;
+        resolve_note_identifier(note_ref, &all_paths, &aliases_map)
+    }
+
+    pub fn replace_note_text(
+        &self,
+        vault: &VaultProfile,
+        note: &str,
+        find: &str,
+        replace: &str,
+    ) -> Result<NoteTextReplacement> {
+        let rel_path = self.resolve_note_path(&vault.id, note)?;
+        let abs_path = safe_vault_path(&vault.path, &rel_path)?;
+        let matches = replace_note_text(&abs_path, find, replace)?;
+        let replaced = matches == 1;
+        if replaced {
+            self.sync_paths(vault, std::slice::from_ref(&rel_path), &[])?;
+        }
+        Ok(NoteTextReplacement {
+            replaced,
+            matches,
+            rel_path,
+        })
+    }
+
+    /// Move a note in an indexed vault and refresh its backlinks and bookmark.
+    pub fn move_note_with_links(
+        &self,
+        vault: &VaultProfile,
+        src: &str,
+        dst: &str,
+    ) -> Result<NoteMove> {
+        let (paths, aliases) = self.all_paths_and_aliases(&vault.id)?;
+        let from = resolve_note_identifier(src, &paths, &aliases)?;
+        let was_bookmarked = self
+            .get_note_summary(&vault.id, &from)?
+            .is_some_and(|summary| summary.is_bookmarked);
+        let to = move_note(&vault.path, &from, dst)?;
+        let rewritten_paths =
+            rewrite_wikilinks_for_move_paths(&vault.path, &from, &to, &paths, &aliases)?;
+        let updated_links_in_notes = rewritten_paths.len();
+        let mut changed_paths = Vec::with_capacity(rewritten_paths.len() + 2);
+        changed_paths.push(from.clone());
+        changed_paths.push(to.clone());
+        changed_paths.extend(rewritten_paths);
+        self.sync_paths(vault, &changed_paths, &[])?;
+        if was_bookmarked {
+            self.set_bookmark(&vault.id, &to, true)?;
+        }
+        Ok(NoteMove {
+            moved: true,
+            from,
+            to,
+            updated_links_in_notes,
+            bookmark_preserved: was_bookmarked,
+        })
+    }
+
+    /// Toggles bookmark flag on a note, returning the new bookmarked state.
+    pub fn toggle_bookmark(&self, vault_id: &str, rel_path: &str) -> Result<bool> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| anyhow!("Storage lock poisoned"))?;
+        let current: i64 = conn
+            .prepare_cached(
+                "SELECT is_bookmarked FROM notes WHERE vault_id = ?1 AND rel_path = ?2",
+            )?
+            .query_row(params![vault_id, rel_path], |r| r.get(0))
+            .unwrap_or(0);
+        let next = if current != 0 { 0 } else { 1 };
+        conn.prepare_cached(
+            "UPDATE notes SET is_bookmarked = ?1 WHERE vault_id = ?2 AND rel_path = ?3",
+        )?
+        .execute(params![next, vault_id, rel_path])?;
+        Ok(next != 0)
+    }
+
+    pub fn set_bookmark(&self, vault_id: &str, rel_path: &str, bookmarked: bool) -> Result<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| anyhow!("Storage lock poisoned"))?;
+        conn.prepare_cached(
+            "UPDATE notes SET is_bookmarked = ?1 WHERE vault_id = ?2 AND rel_path = ?3",
+        )?
+        .execute(params![i64::from(bookmarked), vault_id, rel_path])?;
+        Ok(())
+    }
+}

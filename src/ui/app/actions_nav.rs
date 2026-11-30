@@ -17,64 +17,129 @@ use super::{AppState, CanvasMode, Focus, UiState};
 impl AppState {
     pub(super) fn dispatch_nav_action(&mut self, action: Action, ui: &mut UiState) {
         match action {
-            Action::NextFocus => {
-                if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
-                    return;
-                }
-                if ui.canvas_mode == CanvasMode::Graph && ui.focus == Focus::Canvas {
-                    let len = self.graph.nodes.len();
-                    if len > 0 {
-                        ui.graph_selected = (ui.graph_selected + 1) % len;
-                    }
+            Action::NextFocus => self.handle_next_focus(ui),
+            Action::PrevFocus => self.handle_prev_focus(ui),
+            Action::MoveUp
+            | Action::MoveDown
+            | Action::PageUp
+            | Action::PageDown
+            | Action::JumpTop
+            | Action::JumpBottom => self.handle_vertical_navigation(action, ui),
+            Action::Activate => self.handle_activate(ui),
+            Action::MoveRight
+                if ui.focus == Focus::Sidebar && ui.sidebar_tab == SidebarTab::Files =>
+            {
+                self.files_tree_right(ui);
+            }
+            Action::MoveLeft
+                if ui.focus == Focus::Sidebar && ui.sidebar_tab == SidebarTab::Files =>
+            {
+                self.files_tree_left(ui);
+            }
+            Action::NavigateBack => {
+                if let Some(prev) = self.history.pop() {
+                    self.open_note(ui, &prev, false);
                 } else {
-                    ui.focus = match ui.focus {
-                        Focus::Sidebar => Focus::Canvas,
-                        Focus::Canvas => {
-                            if ui.show_inspector {
-                                Focus::Inspector
-                            } else if ui.show_sidebar {
-                                Focus::Sidebar
-                            } else {
-                                Focus::Canvas
-                            }
-                        }
-                        Focus::Inspector => {
-                            if ui.show_sidebar {
-                                Focus::Sidebar
-                            } else {
-                                Focus::Canvas
-                            }
-                        }
-                        Focus::Overlay => Focus::Canvas,
-                    };
+                    ui.toasts.info("History stack is empty");
                 }
             }
-            Action::PrevFocus => {
-                if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
-                    return;
+            Action::ToggleZoom => {
+                if ui.zoomed_pane.is_some() {
+                    ui.zoomed_pane = None;
+                } else {
+                    ui.zoomed_pane = Some(Focus::Canvas);
+                    ui.focus = Focus::Canvas;
                 }
-                ui.focus = match ui.focus {
-                    Focus::Sidebar => {
-                        if ui.show_inspector {
-                            Focus::Inspector
-                        } else {
-                            Focus::Canvas
-                        }
-                    }
-                    Focus::Canvas => {
-                        if ui.show_sidebar {
-                            Focus::Sidebar
-                        } else if ui.show_inspector {
-                            Focus::Inspector
-                        } else {
-                            Focus::Canvas
-                        }
-                    }
-                    Focus::Inspector => Focus::Canvas,
-                    Focus::Overlay => Focus::Canvas,
-                };
             }
+            Action::PreviewScrollDown
+            | Action::PreviewScrollUp
+            | Action::PreviewScrollHalfPageDown
+            | Action::PreviewScrollHalfPageUp => self.handle_preview_scroll(action, ui),
+            Action::StartLeader(_) | Action::CancelLeader | Action::LeaderChord(_) => {
+                self.handle_leader_action(action, ui);
+            }
+            Action::GoSidebar
+            | Action::GoNote
+            | Action::GoGraph
+            | Action::GoBacklinks
+            | Action::ToggleSidebar
+            | Action::ToggleInspector
+            | Action::TogglePageWidth
+            | Action::SetSidebarTab(_)
+            | Action::ClearTagFilter => self.handle_pane_and_tab_action(action, ui),
+            Action::OpenNote(path) => self.open_note(ui, &path, true),
+            Action::ToggleGraphView
+            | Action::ToggleGraphScope
+            | Action::GraphDepthInc
+            | Action::GraphDepthDec
+            | Action::GraphZoomIn
+            | Action::GraphZoomOut
+            | Action::GraphResetView
+            | Action::GraphTick => self.handle_graph_nav_action(action, ui),
+            _ => {}
+        }
+    }
 
+    fn handle_next_focus(&mut self, ui: &mut UiState) {
+        if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
+            return;
+        }
+        if ui.canvas_mode == CanvasMode::Graph && ui.focus == Focus::Canvas {
+            let len = self.graph.nodes.len();
+            if len > 0 {
+                ui.graph_selected = (ui.graph_selected + 1) % len;
+            }
+            return;
+        }
+        ui.focus = match ui.focus {
+            Focus::Sidebar => Focus::Canvas,
+            Focus::Canvas => {
+                if ui.show_inspector {
+                    Focus::Inspector
+                } else if ui.show_sidebar {
+                    Focus::Sidebar
+                } else {
+                    Focus::Canvas
+                }
+            }
+            Focus::Inspector => {
+                if ui.show_sidebar {
+                    Focus::Sidebar
+                } else {
+                    Focus::Canvas
+                }
+            }
+            Focus::Overlay => Focus::Canvas,
+        };
+    }
+
+    fn handle_prev_focus(&mut self, ui: &mut UiState) {
+        if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
+            return;
+        }
+        ui.focus = match ui.focus {
+            Focus::Sidebar => {
+                if ui.show_inspector {
+                    Focus::Inspector
+                } else {
+                    Focus::Canvas
+                }
+            }
+            Focus::Canvas => {
+                if ui.show_sidebar {
+                    Focus::Sidebar
+                } else if ui.show_inspector {
+                    Focus::Inspector
+                } else {
+                    Focus::Canvas
+                }
+            }
+            Focus::Inspector | Focus::Overlay => Focus::Canvas,
+        };
+    }
+
+    fn handle_vertical_navigation(&mut self, action: Action, ui: &mut UiState) {
+        match action {
             Action::MoveUp => match ui.focus {
                 Focus::Sidebar => {
                     ui.sidebar_selected = ui.sidebar_selected.saturating_sub(1);
@@ -95,7 +160,6 @@ impl AppState {
                 }
                 Focus::Overlay => {}
             },
-
             Action::MoveDown => match ui.focus {
                 Focus::Sidebar => {
                     let len = build_sidebar_entries(self, ui).len();
@@ -125,7 +189,6 @@ impl AppState {
                 }
                 Focus::Overlay => {}
             },
-
             Action::PageUp => match ui.focus {
                 Focus::Sidebar => {
                     ui.sidebar_selected = ui.sidebar_selected.saturating_sub(10);
@@ -164,12 +227,8 @@ impl AppState {
                 }
             },
             Action::JumpTop => match ui.focus {
-                Focus::Sidebar => {
-                    ui.sidebar_selected = 0;
-                }
-                Focus::Inspector => {
-                    ui.inspector_selected = 0;
-                }
+                Focus::Sidebar => ui.sidebar_selected = 0,
+                Focus::Inspector => ui.inspector_selected = 0,
                 Focus::Canvas | Focus::Overlay => {
                     ui.canvas_selected_block = 0;
                     ui.canvas_scroll = 0;
@@ -193,94 +252,73 @@ impl AppState {
                     }
                 }
             },
+            _ => {}
+        }
+    }
 
-            Action::Activate => match ui.focus {
-                Focus::Sidebar => self.activate_sidebar_selected(ui),
-                Focus::Canvas => {
-                    if ui.canvas_mode == CanvasMode::Graph {
-                        if let Some(node) = self.graph.nodes.get(ui.graph_selected).cloned() {
-                            self.open_note(ui, &node.id, true);
+    fn handle_activate(&mut self, ui: &mut UiState) {
+        match ui.focus {
+            Focus::Sidebar => self.activate_sidebar_selected(ui),
+            Focus::Canvas => {
+                if ui.canvas_mode == CanvasMode::Graph {
+                    if let Some(node) = self.graph.nodes.get(ui.graph_selected).cloned() {
+                        self.open_note(ui, &node.id, true);
+                    }
+                } else if let Some(d) = &self.active_note {
+                    match d.parsed.blocks.get(ui.canvas_selected_block) {
+                        Some(block) if block.first_wikilink().is_some() => {
+                            self.dispatch_core(Action::FollowSelectedWikilink, ui);
                         }
-                    } else if let Some(d) = &self.active_note {
-                        match d.parsed.blocks.get(ui.canvas_selected_block) {
-                            Some(block) if block.first_wikilink().is_some() => {
-                                self.dispatch_core(Action::FollowSelectedWikilink, ui);
-                            }
-                            Some(NoteBlock::Task { .. }) => {
-                                self.dispatch_core(Action::FollowSelectedWikilink, ui);
-                            }
-                            Some(NoteBlock::ImageEmbed { .. } | NoteBlock::HtmlEmbed { .. }) => {}
-                            Some(block) => {
-                                let target_line = block.line_no().saturating_sub(1);
-                                self.open_inline_edit_at(ui, Some(target_line), None);
-                            }
-                            None => {
-                                self.open_inline_edit_at(ui, Some(0), None);
-                            }
+                        Some(NoteBlock::Task { .. }) => {
+                            self.dispatch_core(Action::FollowSelectedWikilink, ui);
+                        }
+                        Some(NoteBlock::ImageEmbed { .. } | NoteBlock::HtmlEmbed { .. }) => {}
+                        Some(block) => {
+                            let target_line = block.line_no().saturating_sub(1);
+                            self.open_inline_edit_at(ui, Some(target_line), None);
+                        }
+                        None => {
+                            self.open_inline_edit_at(ui, Some(0), None);
                         }
                     }
                 }
-                Focus::Inspector => self.activate_inspector_selected(ui),
-                Focus::Overlay => {}
-            },
-
-            Action::MoveRight
-                if ui.focus == Focus::Sidebar && ui.sidebar_tab == SidebarTab::Files =>
-            {
-                self.files_tree_right(ui);
             }
-            Action::MoveLeft
-                if ui.focus == Focus::Sidebar && ui.sidebar_tab == SidebarTab::Files =>
-            {
-                self.files_tree_left(ui);
-            }
+            Focus::Inspector => self.activate_inspector_selected(ui),
+            Focus::Overlay => {}
+        }
+    }
 
-            Action::NavigateBack => {
-                if let Some(prev) = self.history.pop() {
-                    self.open_note(ui, &prev, false);
-                } else {
-                    ui.toasts.info("History stack is empty");
-                }
-            }
-
-            Action::ToggleZoom => {
-                if ui.zoomed_pane.is_some() {
-                    ui.zoomed_pane = None;
-                } else {
-                    ui.zoomed_pane = Some(Focus::Canvas);
-                    ui.focus = Focus::Canvas;
-                }
-            }
-
+    fn handle_preview_scroll(&mut self, action: Action, ui: &mut UiState) {
+        let half_page = || {
+            let viewport_h = if ui.last_note_content_area.height > 0 {
+                ui.last_note_content_area.height as usize
+            } else {
+                ui.term_height.saturating_sub(2) as usize
+            };
+            (viewport_h / 2).max(5)
+        };
+        ui.canvas_follow_selected = false;
+        match action {
             Action::PreviewScrollDown => {
-                ui.canvas_follow_selected = false;
                 ui.canvas_scroll = ui.canvas_scroll.saturating_add(3);
             }
             Action::PreviewScrollUp => {
-                ui.canvas_follow_selected = false;
                 ui.canvas_scroll = ui.canvas_scroll.saturating_sub(3);
             }
             Action::PreviewScrollHalfPageDown => {
-                let viewport_h = if ui.last_note_content_area.height > 0 {
-                    ui.last_note_content_area.height as usize
-                } else {
-                    ui.term_height.saturating_sub(2) as usize
-                };
-                let step = (viewport_h / 2).max(5);
-                ui.canvas_follow_selected = false;
+                let step = half_page();
                 ui.canvas_scroll = ui.canvas_scroll.saturating_add(step);
             }
             Action::PreviewScrollHalfPageUp => {
-                let viewport_h = if ui.last_note_content_area.height > 0 {
-                    ui.last_note_content_area.height as usize
-                } else {
-                    ui.term_height.saturating_sub(2) as usize
-                };
-                let step = (viewport_h / 2).max(5);
-                ui.canvas_follow_selected = false;
+                let step = half_page();
                 ui.canvas_scroll = ui.canvas_scroll.saturating_sub(step);
             }
+            _ => {}
+        }
+    }
 
+    fn handle_leader_action(&mut self, action: Action, ui: &mut UiState) {
+        match action {
             Action::StartLeader(ch) => {
                 let scope = ObsidianActionScope::from_ui(ui.focus, ui.canvas_mode);
                 if OBSIDIAN_ACTIONS.is_leader(ch, scope) {
@@ -306,7 +344,12 @@ impl AppState {
                         .info(format!("Unknown shortcut: {} {ch}", leader.leader));
                 }
             }
+            _ => {}
+        }
+    }
 
+    fn handle_pane_and_tab_action(&mut self, action: Action, ui: &mut UiState) {
+        match action {
             Action::GoSidebar => {
                 if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
                     return;
@@ -341,7 +384,6 @@ impl AppState {
                 ui.focus = Focus::Inspector;
                 self.clamp_selections(ui);
             }
-
             Action::ToggleSidebar => {
                 ui.zoomed_pane = None;
                 ui.show_sidebar = !ui.show_sidebar;
@@ -381,9 +423,12 @@ impl AppState {
                     self.clamp_selections(ui);
                 }
             }
+            _ => {}
+        }
+    }
 
-            Action::OpenNote(path) => self.open_note(ui, &path, true),
-
+    fn handle_graph_nav_action(&mut self, action: Action, ui: &mut UiState) {
+        match action {
             Action::ToggleGraphView => {
                 ui.canvas_mode = match ui.canvas_mode {
                     CanvasMode::Note => {
@@ -426,7 +471,6 @@ impl AppState {
             Action::GraphTick if ui.canvas_mode == CanvasMode::Graph => {
                 ui.graph_sim.step_physics(&self.graph);
             }
-
             _ => {}
         }
     }

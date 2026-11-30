@@ -44,6 +44,14 @@ fn destructive_tool(
 }
 
 pub(super) fn tool_defs() -> Vec<McpToolDef> {
+    let mut defs = Vec::with_capacity(20);
+    defs.extend(note_crud_tools());
+    defs.extend(graph_and_tag_tools());
+    defs.extend(task_and_vault_tools());
+    defs
+}
+
+fn note_crud_tools() -> Vec<McpToolDef> {
     vec![
         read_tool(
             "list_vaults",
@@ -199,6 +207,11 @@ pub(super) fn tool_defs() -> Vec<McpToolDef> {
                 "additionalProperties": false
             }),
         ),
+    ]
+}
+
+fn graph_and_tag_tools() -> Vec<McpToolDef> {
+    vec![
         read_tool(
             "get_backlinks",
             "Get Backlinks",
@@ -267,6 +280,11 @@ pub(super) fn tool_defs() -> Vec<McpToolDef> {
                 "additionalProperties": false
             }),
         ),
+    ]
+}
+
+fn task_and_vault_tools() -> Vec<McpToolDef> {
+    vec![
         read_tool(
             "list_tasks",
             "List Tasks",
