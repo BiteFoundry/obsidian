@@ -415,7 +415,7 @@ fn draw_status_bar(
     );
 
     if let Some(toast) = ui.toasts.current() {
-        let color = match toast.kind {
+        let color = match toast.level {
             ToastKind::Success => theme.success,
             ToastKind::Warning => theme.warning,
             ToastKind::Error => theme.error,

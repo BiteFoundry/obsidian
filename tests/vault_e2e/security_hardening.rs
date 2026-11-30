@@ -1188,7 +1188,7 @@ fn obs13_ambiguous_reference_creates_nothing() {
             .toasts
             .latest()
             .expect("a toast explains why nothing opened");
-        assert_eq!(toast.kind, ToastKind::Warning);
+        assert_eq!(toast.level, ToastKind::Warning);
         assert!(toast.message.contains("Ambiguous"), "{}", toast.message);
         assert!(toast.message.contains("A/Note.md"), "{}", toast.message);
     }
@@ -1213,7 +1213,7 @@ fn obs13_history_back_to_deleted_note_creates_nothing() {
     app.dispatch(Action::NavigateBack, &mut ui);
     assert!(!tmp.path().join("B.md").exists());
     assert_eq!(obs13_active(&app).as_deref(), Some("C.md"));
-    assert_eq!(ui.toasts.latest().unwrap().kind, ToastKind::Error);
+    assert_eq!(ui.toasts.latest().unwrap().level, ToastKind::Error);
     assert_eq!(app.history, ["A.md"]);
 
     // A is deleted and the index knows: not found, nothing is recreated, the entry is dropped.
@@ -1226,7 +1226,7 @@ fn obs13_history_back_to_deleted_note_creates_nothing() {
     assert_eq!(obs13_markdown_files(tmp.path()), ["C.md"]);
     assert_eq!(obs13_active(&app).as_deref(), Some("C.md"));
     let toast = ui.toasts.latest().unwrap();
-    assert_eq!(toast.kind, ToastKind::Warning);
+    assert_eq!(toast.level, ToastKind::Warning);
     assert!(
         toast.message.contains("Note not found"),
         "{}",
@@ -1248,7 +1248,7 @@ fn obs13_plain_missing_reference_creates_nothing() {
     assert_eq!(obs13_active(&app).as_deref(), Some("Start.md"));
     assert!(app.history.is_empty());
     let toast = ui.toasts.latest().unwrap();
-    assert_eq!(toast.kind, ToastKind::Warning);
+    assert_eq!(toast.level, ToastKind::Warning);
     assert_eq!(toast.message, "Note not found: Nope");
 
     // The quick switcher and the sidebar go through the same action.
@@ -1277,7 +1277,7 @@ fn obs13_unresolved_link_still_creates() {
     assert_eq!(obs13_active(&app).as_deref(), Some("New Idea.md"));
     assert_eq!(app.history, ["Start.md"]);
     let toast = ui.toasts.latest().unwrap();
-    assert_eq!(toast.kind, ToastKind::Success);
+    assert_eq!(toast.level, ToastKind::Success);
     assert_eq!(toast.message, "Created note: New Idea.md");
 
     // Following a wikilink whose target does not exist.

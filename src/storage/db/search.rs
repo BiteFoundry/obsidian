@@ -1,7 +1,14 @@
-//! Full-text FTS5 trigram search and `< 3`-char substring LIKE fallback.
+//! Full-text FTS5 trigram search and `< 3`-char substring LIKE fallback
+//! backed by [`bitefoundry_sqlite`].
 
 use anyhow::Result;
+use bitefoundry_sqlite::{
+    build_contextual_snippet, build_fts5_query, contains_cjk, should_use_like_fallback,
+    FtsTokenizer,
+};
 use rusqlite::{params, Connection};
+
+pub(super) use bitefoundry_sqlite::escape_like as escape_like_pattern;
 
 use super::{notes::load_tags_for_note, Storage};
 use crate::models::{SearchHit, SearchPage};
@@ -84,14 +91,9 @@ impl Storage {
         }
 
         let tokens = extract_query_tokens(q);
-        // Trigram FTS5 requires >= 3 characters per token; only fall back to LIKE directly
-        // when the query has `< 3`-char tokens (or contains literal LIKE-wildcard chars with CJK
-        // that trigram still matches verbatim).
-        let has_short_token = tokens.is_empty() || tokens.iter().any(|tok| tok.chars().count() < 3);
-
-        if !has_short_token {
-            let fts_query = build_trigram_fts5_query(&tokens);
-            if !fts_query.is_empty() {
+        let normalized = tokens.join(" ");
+        if !tokens.is_empty() && !should_use_like_fallback(&normalized, self.fts_tokenizer) {
+            if let Some(fts_query) = build_fts5_query(&normalized) {
                 if let Ok(hits) =
                     run_fts5_search(&conn, vault_id, &fts_query, &tokens, contains_cjk(q), fetch)
                 {
@@ -108,23 +110,7 @@ impl Storage {
 }
 
 pub fn should_use_short_cjk_like(query: &str) -> bool {
-    let trimmed = query.trim();
-    let char_count = trimmed.chars().count();
-    if char_count == 0 {
-        return false;
-    }
-    contains_cjk(trimmed) && char_count < 3
-}
-
-/// True when `s` contains Hangul, Han, Hiragana or Katakana characters.
-fn contains_cjk(s: &str) -> bool {
-    s.chars().any(|c| {
-        ('\u{AC00}'..='\u{D7A3}').contains(&c)
-            || ('\u{1100}'..='\u{11FF}').contains(&c)
-            || ('\u{3130}'..='\u{318F}').contains(&c)
-            || ('\u{4E00}'..='\u{9FFF}').contains(&c)
-            || ('\u{3040}'..='\u{30FF}').contains(&c)
-    })
+    should_use_like_fallback(query, FtsTokenizer::Unicode61)
 }
 
 fn extract_query_tokens(raw: &str) -> Vec<String> {
@@ -135,17 +121,6 @@ fn extract_query_tokens(raw: &str) -> Vec<String> {
             (!clean.is_empty()).then(|| clean.to_string())
         })
         .collect()
-}
-
-fn build_trigram_fts5_query(tokens: &[String]) -> String {
-    tokens
-        .iter()
-        .map(|tok| {
-            let escaped = tok.replace('"', "\"\"");
-            format!("\"{escaped}\"")
-        })
-        .collect::<Vec<_>>()
-        .join(" AND ")
 }
 
 /// Returns `true` if `haystack` contains `needle_lower` starting at a word boundary
@@ -303,20 +278,6 @@ fn run_fts5_search(
     }
 }
 
-pub(super) fn escape_like_pattern(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 fn run_like_search(
     conn: &Connection,
     vault_id: &str,
@@ -383,7 +344,7 @@ pub(super) fn extract_context_snippet(body: &str, needle: &str) -> Option<String
     for line in body.lines() {
         let trimmed = line.trim();
         if trimmed.to_lowercase().contains(&needle_low) {
-            return Some(truncate_chars(trimmed, 110));
+            return Some(build_contextual_snippet(trimmed, "", 110));
         }
     }
     None
@@ -393,15 +354,6 @@ pub(super) fn first_line_preview(body: &str, max_chars: usize) -> String {
     body.lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
-        .map(|l| truncate_chars(l, max_chars))
+        .map(|l| build_contextual_snippet(l, "", max_chars))
         .unwrap_or_default()
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    let mut chars = s.chars();
-    let mut out: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        out.push('…');
-    }
-    out
 }

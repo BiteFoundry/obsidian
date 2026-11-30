@@ -1,7 +1,7 @@
 //! SQLite WAL + FTS5 Knowledge Graph Index (`notes`, `links`, `tags`, `headings`, `tasks`, `notes_fts`).
 //!
 //! Features:
-//! - WAL mode + `busy_timeout = 5000`, scoped by `vault_id`
+//! - WAL mode + bounded reader pool via [`bitefoundry_sqlite::SqlitePool`], scoped by `vault_id`
 //! - Fast incremental filesystem scanner (`mtime_ms` + `size_bytes` diff)
 //! - Instant Backlinks (with snippet context), Outgoing Links, Unresolved Links, Orphans, and Local/Global BFS Graph
 //! - FTS5 full-text search with automatic Korean/CJK `<3` char `LIKE` fallback.
@@ -23,19 +23,15 @@ use std::{
     collections::HashMap,
     fmt::Write as _,
     path::Path,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Mutex, MutexGuard,
-    },
+    sync::{Arc, Mutex},
 };
 
-use anyhow::{anyhow, Context, Result};
-use rusqlite::{params, Connection, OpenFlags};
+use anyhow::{anyhow, Result};
+use bitefoundry_sqlite::{FtsTokenizer, ReadConnGuard, SqlitePool};
+use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 
 use crate::{config::ensure_parent, models::IndexStats};
-
-const READER_POOL_SIZE: usize = 4;
 
 /// Indexed note paths paired with frontmatter aliases keyed by `rel_path`.
 pub type VaultPathsAndAliases = (Vec<String>, HashMap<String, Vec<String>>);
@@ -47,66 +43,18 @@ pub struct PathSyncOutcome {
     pub locked_paths: Vec<String>,
 }
 
-pub(super) struct ReaderPool {
-    conns: Vec<Mutex<Connection>>,
-    next: AtomicUsize,
-}
-
-impl ReaderPool {
-    fn open(path: &Path) -> Result<Self> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let mut conns = Vec::with_capacity(READER_POOL_SIZE);
-        for _ in 0..READER_POOL_SIZE {
-            let conn = Connection::open_with_flags(path, flags)
-                .with_context(|| format!("Failed to open SQLite reader: {}", path.display()))?;
-            schema::configure_reader_connection(&conn)?;
-            conns.push(Mutex::new(conn));
-        }
-        Ok(Self {
-            conns,
-            next: AtomicUsize::new(0),
-        })
-    }
-
-    fn acquire(&self) -> Result<MutexGuard<'_, Connection>> {
-        let len = self.conns.len();
-        let start = self.next.fetch_add(1, Ordering::Relaxed) % len;
-        for offset in 0..len {
-            let idx = (start + offset) % len;
-            match self.conns[idx].try_lock() {
-                Ok(guard) => return Ok(guard),
-                Err(std::sync::TryLockError::WouldBlock) => continue,
-                Err(std::sync::TryLockError::Poisoned(_)) => {
-                    return Err(anyhow!("Storage reader lock poisoned"))
-                }
-            }
-        }
-        self.conns[start]
-            .lock()
-            .map_err(|_| anyhow!("Storage reader lock poisoned"))
-    }
-}
-
 #[derive(Clone)]
 pub struct Storage {
+    pub(super) pool: SqlitePool,
     pub(super) conn: Arc<Mutex<Connection>>,
-    pub(super) readers: Option<Arc<ReaderPool>>,
+    pub(super) fts_tokenizer: FtsTokenizer,
 }
 
 impl Storage {
     pub fn open(path: &Path) -> Result<Self> {
         ensure_parent(path)?;
-        let conn = Connection::open(path)
-            .with_context(|| format!("Failed to open SQLite index: {}", path.display()))?;
-        let mut storage = Self {
-            conn: Arc::new(Mutex::new(conn)),
-            readers: None,
-        };
-        storage.init_schema()?;
-        if let Ok(pool) = ReaderPool::open(path) {
-            storage.readers = Some(Arc::new(pool));
-        }
-        Ok(storage)
+        let pool = SqlitePool::open(path)?;
+        Self::from_pool(pool)
     }
 
     pub fn open_default() -> Result<Self> {
@@ -114,23 +62,22 @@ impl Storage {
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory().context("Failed to open in-memory SQLite")?;
-        let storage = Self {
-            conn: Arc::new(Mutex::new(conn)),
-            readers: None,
-        };
-        storage.init_schema()?;
-        Ok(storage)
+        let pool = SqlitePool::open_in_memory()?;
+        Self::from_pool(pool)
     }
 
-    pub(super) fn read_conn(&self) -> Result<MutexGuard<'_, Connection>> {
-        if let Some(ref pool) = self.readers {
-            pool.acquire()
-        } else {
-            self.conn
-                .lock()
-                .map_err(|_| anyhow!("Storage lock poisoned"))
-        }
+    fn from_pool(pool: SqlitePool) -> Result<Self> {
+        let conn = Arc::clone(pool.writer());
+        let fts_tokenizer = schema::init_schema(&pool)?;
+        Ok(Self {
+            pool,
+            conn,
+            fts_tokenizer,
+        })
+    }
+
+    pub(super) fn read_conn(&self) -> Result<ReadConnGuard<'_>> {
+        self.pool.read_conn()
     }
 
     pub fn data_version(&self) -> Result<i64> {

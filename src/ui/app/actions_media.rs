@@ -3,7 +3,7 @@
 use std::fs;
 
 use bitefoundry_html::{sniff_content_kind, ContentKind};
-use bitefoundry_tui_mouse::{encode_osc52, encode_osc52_tmux};
+use bitefoundry_tui_mouse::encode_osc52_auto;
 
 use crate::{
     models::NoteBlock,
@@ -272,11 +272,6 @@ fn copy_to_clipboard(ui: &mut UiState, text: &str, toast_msg: impl Into<String>)
     if let Ok(mut cb) = arboard::Clipboard::new() {
         let _ = cb.set_text(text.to_string());
     }
-    let seq = if std::env::var_os("TMUX").is_some() {
-        encode_osc52_tmux(text)
-    } else {
-        encode_osc52(text)
-    };
-    ui.pending_osc52 = Some(seq);
+    ui.pending_osc52 = Some(encode_osc52_auto(text));
     ui.toasts.success(toast_msg);
 }

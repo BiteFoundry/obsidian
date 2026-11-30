@@ -413,11 +413,12 @@ async fn test_html_preview_interactive_quickjs_native_serving_vault_files_and_au
         };
         assert!(ov.session.js_active);
         let theme = obsidian_cli::ui::overlays::html_preview::html_theme_from_ui(&ui.theme);
-        let rendered = ov.session.render(ov.last_content_rect.width, &theme, false);
+        let content_rect = ov.last_content_rect;
+        let rendered = ov.session.render(content_rect.width, &theme, false);
         let ctrl = &rendered.controls[0];
         (
-            ov.last_content_rect.x + ctrl.col_start + 1,
-            ov.last_content_rect.y + ctrl.line as u16,
+            content_rect.x + ctrl.col_start + 1,
+            content_rect.y + ctrl.line as u16,
         )
     };
     app.dispatch(

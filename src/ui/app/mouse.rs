@@ -7,9 +7,7 @@
 //! 4. Domain-specific Knowledge Graph node drag / canvas pan (`CanvasMode::Graph`)
 //! 5. Universal buffer-based `DragSelectionState` + clipboard & OSC 52 copy
 
-use bitefoundry_tui_mouse::{
-    encode_osc52, encode_osc52_tmux, extract_selection_text, ScrollbarAction,
-};
+use bitefoundry_tui_mouse::{encode_osc52_auto, extract_selection_text};
 use ratatui::layout::{Position, Rect};
 
 use crate::{
@@ -558,12 +556,7 @@ impl AppState {
                     if let Ok(mut cb) = arboard::Clipboard::new() {
                         let _ = cb.set_text(text.clone());
                     }
-                    let seq = if std::env::var_os("TMUX").is_some() {
-                        encode_osc52_tmux(&text)
-                    } else {
-                        encode_osc52(&text)
-                    };
-                    ui.pending_osc52 = Some(seq);
+                    ui.pending_osc52 = Some(encode_osc52_auto(&text));
                     let chars = text.chars().count();
                     ui.toasts
                         .success(format!("Copied selection ({chars} chars)"));
@@ -598,21 +591,8 @@ impl AppState {
         row: u16,
         ui: &mut UiState,
     ) {
-        match geom.click_action(row) {
-            ScrollbarAction::ThumbGrab { grab_offset } => {
-                ui.scrollbar_drag.start(id, geom, grab_offset);
-            }
-            ScrollbarAction::PageUp => {
-                let next = geom.scroll_offset.saturating_sub(geom.page_step());
-                self.apply_scrollbar_offset(id, next, ui);
-            }
-            ScrollbarAction::PageDown => {
-                let next = (geom.scroll_offset + geom.page_step()).min(geom.max_scroll());
-                self.apply_scrollbar_offset(id, next, ui);
-            }
-            ScrollbarAction::JumpTo(offset) => {
-                self.apply_scrollbar_offset(id, offset, ui);
-            }
+        if let Some(offset) = ui.scrollbar_drag.handle_click(id, geom, row) {
+            self.apply_scrollbar_offset(id, offset, ui);
         }
     }
 
@@ -624,7 +604,7 @@ impl AppState {
             }
             ScrollId::ImagePreview => {
                 if let Some(Overlay::ImagePreview(ref mut ov)) = ui.overlay {
-                    ov.scroll_y = u16::try_from(offset).unwrap_or(u16::MAX);
+                    ov.pan_y = u16::try_from(offset).unwrap_or(u16::MAX);
                 }
             }
         }

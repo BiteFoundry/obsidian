@@ -6,7 +6,7 @@ mod actions_notes;
 mod actions_system;
 mod dispatch;
 mod editor;
-mod media;
+pub(crate) mod media;
 mod mouse;
 mod navigation;
 mod state;

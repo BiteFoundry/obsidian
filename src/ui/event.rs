@@ -357,6 +357,89 @@ pub fn mouse_to_action(mouse: MouseEvent) -> Option<Action> {
     }
 }
 
+fn is_hover_sensitive(target: Option<crate::ui::hitmap::HitTarget>) -> bool {
+    use crate::ui::hitmap::{ButtonId, HitTarget};
+    matches!(
+        target,
+        Some(
+            HitTarget::PaneDivider(_)
+                | HitTarget::Scrollbar { .. }
+                | HitTarget::Button(
+                    ButtonId::ImagePrev
+                        | ButtonId::ImageNext
+                        | ButtonId::ImageZoomOut
+                        | ButtonId::ImageZoomIn
+                        | ButtonId::ImageFit
+                        | ButtonId::ImageProtocol
+                        | ButtonId::ConfirmCancel
+                )
+        )
+    )
+}
+
+/// Handles a single crossterm event, returning `(break_coalesce, state_changed)`.
+pub(crate) fn handle_crossterm_event(
+    ev: ratatui::crossterm::event::Event,
+    app: &mut crate::ui::app::AppState,
+    ui: &mut UiState,
+    resized_to: &mut Option<(u16, u16)>,
+) -> (bool, bool) {
+    use ratatui::crossterm::event::Event as CrosstermEvent;
+    match ev {
+        CrosstermEvent::Key(key) => match resolve_key_with_leader(key, ui) {
+            Some(act) => {
+                app.dispatch(act, ui);
+                (false, true)
+            }
+            None => (false, false),
+        },
+        CrosstermEvent::Mouse(_) if !ui.hover.capture_enabled => (false, false),
+        CrosstermEvent::Mouse(mouse) if mouse.kind == MouseEventKind::Moved => {
+            let prev_pos = ui.hover.pos;
+            if !ui.hover.set_coords(mouse.column, mouse.row) {
+                return (false, false);
+            }
+            let prev_graph = ui.graph_sim.hovered_node;
+            let prev_picker = ui.theme_picker_hover;
+            let prev_hit = prev_pos.and_then(|p| ui.last_hitmap.hit(p.y, p.x));
+            let new_hit = ui.last_hitmap.hit(mouse.row, mouse.column);
+            let prev_in = prev_pos.is_some_and(|p| ui.last_canvas_pane_area.contains(p));
+            let new_in = ui
+                .last_canvas_pane_area
+                .contains(ratatui::layout::Position::new(mouse.column, mouse.row));
+            if let Some(act) = mouse_to_action(mouse) {
+                app.dispatch(act, ui);
+            }
+            let changed = ui.graph_sim.hovered_node != prev_graph
+                || ui.theme_picker_hover != prev_picker
+                || (prev_hit != new_hit
+                    && (is_hover_sensitive(prev_hit) || is_hover_sensitive(new_hit)))
+                || (ui.overlay.is_none()
+                    && ui.canvas_mode == CanvasMode::Note
+                    && prev_in != new_in);
+            (false, changed)
+        }
+        CrosstermEvent::Mouse(mouse) => match mouse_to_action(mouse) {
+            Some(act) => {
+                app.dispatch(act, ui);
+                (true, true)
+            }
+            None => (false, false),
+        },
+        CrosstermEvent::Paste(pasted) if ui.is_text_input_active() => {
+            app.dispatch(Action::Paste(pasted), ui);
+            (false, true)
+        }
+        CrosstermEvent::Resize(w, h) => {
+            ui.term_width = w;
+            ui.term_height = h;
+            *resized_to = Some((w, h));
+            (true, true)
+        }
+        _ => (false, false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ratatui::crossterm::event::KeyEventKind;
