@@ -7,7 +7,7 @@ use super::{
     resolve::{encode_markdown_link_path, relative_markdown_path, same_file, PathBase},
     *,
 };
-use crate::{config::VaultProfile, models::CodedError};
+use crate::config::VaultProfile;
 
 #[test]
 fn test_shortest_path_wikilink_resolution() {
@@ -155,6 +155,8 @@ fn staged_attachment_resolution_reports_stage_and_rejects_escapes() {
 #[cfg(windows)]
 #[test]
 fn safe_vault_path_rejects_windows_drive_prefix() {
+    use crate::models::CodedError;
+
     let root = Path::new(r"C:\vaults\main");
     for bad in [
         "C:evil.md",
