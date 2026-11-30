@@ -23,7 +23,7 @@ The optional `vault` argument of each tool accepts the vault the server was star
 
 Existing 0.1.x settings use `"command": "obsidian"` or `"command": "obs"`. Set `"command": "bitefoundry-obsidian"` to upgrade.
 
-## Tool Catalog
+## Tool Catalog (20)
 
 | # | Tool | Arguments | Purpose |
 | :-: | :--- | :--- | :--- |

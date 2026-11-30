@@ -243,7 +243,39 @@ pub fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-fn draw_help_overlay(
+/// Builds the formatted lines rendered inside the `?` Keyboard Shortcuts Help overlay
+/// directly from [`OBSIDIAN_ACTIONS`].
+pub fn build_help_lines(ui: &UiState) -> Vec<Line<'static>> {
+    let theme = &ui.theme;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for (section, items) in OBSIDIAN_ACTIONS.help_groups() {
+        lines.push(Line::from(Span::styled(
+            format!("  {section}"),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )));
+        for item in items {
+            let keys = item.keys.join(" ");
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("    {keys:<26}"),
+                    Style::default()
+                        .fg(theme.accent_soft)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    item.label.to_string(),
+                    Style::default().fg(theme.fg_primary),
+                ),
+            ]));
+        }
+        lines.push(Line::from(""));
+    }
+    lines
+}
+
+pub fn draw_help_overlay(
     frame: &mut Frame,
     area: Rect,
     ui: &UiState,
@@ -290,31 +322,7 @@ fn draw_help_overlay(
         );
     }
 
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    for (section, items) in OBSIDIAN_ACTIONS.help_groups() {
-        lines.push(Line::from(Span::styled(
-            format!("  {section}"),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )));
-        for item in items {
-            let keys = item.keys.join(" ");
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!("    {keys:<26}"),
-                    Style::default()
-                        .fg(theme.accent_soft)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    item.label.to_string(),
-                    Style::default().fg(theme.fg_primary),
-                ),
-            ]));
-        }
-        lines.push(Line::from(""));
-    }
+    let lines = build_help_lines(ui);
 
     let max_scroll = lines
         .len()

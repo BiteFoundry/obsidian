@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-00875A?style=flat-square)](LICENSE)
 [![BiteFoundry/obsidian MCP server](https://glama.ai/mcp/servers/BiteFoundry/obsidian/badges/score.svg)](https://glama.ai/mcp/servers/BiteFoundry/obsidian)
 
-[BiteFoundry](https://bitefoundry.dev/#app-obsidian) · [Latest release notes](https://github.com/BiteFoundry/obsidian/releases/latest)
+[BiteFoundry](https://bitefoundry.dev/#app-obsidian) · [Engineering Design](docs/design.md) · [Latest release notes](https://github.com/BiteFoundry/obsidian/releases/latest)
 
 <br />
 
@@ -73,32 +73,40 @@ For npm, run `npm install -g @bitefoundry/obsidian`. Use a separate prefix when 
 
 ## Keybindings Cheat Sheet
 
+Powered by a single action registry (`OBSIDIAN_ACTIONS`) that drives the `?` Help overlay, `which-key` leader popups (`g` Go · `y` Yank), scoped footer hints, and Command Palette:
+
 | Key | Action | Context |
 | :--- | :--- | :--- |
-| `Ctrl+O` / `Ctrl+K` / `Ctrl+P` | **Quick Switcher** & Command Palette (fuzzy notes + `>commands`) | Global |
-| `G` | Toggle **Interactive Knowledge Graph View** (Braille force-directed canvas) | Global |
-| `l` / `+` `-` / `j` `k` / `Enter` | Toggle Local/Global scope · Depth · Cycle nodes · Open node | Graph View |
+| `Ctrl+O / Ctrl+K / Ctrl+P` | **Quick Switcher** & Command Palette (fuzzy notes + `>commands`) | Global |
+| `z` | **Toggle Pane Zoom** (`Esc` unzoom) | Global |
+| `g s` / `g n` / `g r` / `g b` | `which-key` Go chords: Sidebar · Note canvas · **Knowledge Graph** · Backlinks | Global |
+| `g g` / `G` | Jump to top · Jump to bottom | Global |
+| `y m` / `y y` / `y p` / `y i` | `which-key` Yank chords: Markdown/code · quick copy · path/`[[wikilink]]` · title/ID | Global |
+| `l / +/- / 0,r / [/]` | Toggle Local/Global scope · Zoom · Reset view · Hop depth (`Enter` opens node) | Graph View |
 | `D` | Open or create **Today's Daily Note** (reads `.obsidian/daily-notes.json`) | Global |
-| `[` / `Ctrl+B` | Toggle collapsible Left Sidebar | Global |
-| `1` `2` `3` `4` `5` | Switch Sidebar tabs: **Files · Tags · Bookmarks · Outline · Tasks** | Global |
+| `[ / Ctrl+B` | Toggle collapsible Left Sidebar | Global |
+| `1 2 3 4 5` | Switch Sidebar tabs: **Files · Tags · Bookmarks · Outline · Tasks** | Global |
 | `B` | Toggle Right Inspector (**Linked Mentions / Backlinks** & Outgoing Links) | Global |
-| `Space` / `x` | Toggle live `- [ ]` / `- [x]` checkbox surgically in the `.md` file | Canvas / Tasks |
-| `Enter` / `Backspace` / `Alt+←` | Follow `[[wikilink]]` / Navigate back in note history stack | Canvas |
-| `a` / `n` / `b` | Quick Append · New Note · Bookmark | Global |
-| `e` / `Ctrl+E` | Edit inline · Open in `$VISUAL` or `$EDITOR` and reindex on success | Note |
-| `u` / `h` / `v` / `y` | Link Extractor · Toggle Inline Hrefs · HD Image Preview · Copy Code/Note | Global |
-| `Ctrl+V` / `Ctrl+F` | Paste clipboard PNG into `Attachments/` · File Picker (`z` zoxide jump) | Global |
-| `Ctrl+T` / `T` | **Live-Preview Theme Picker** (14 built-in + custom `.toml` themes, `/` filter, `Esc` revert) | Global |
-| `Ctrl+S` / `Ctrl+,` / `.` / `?` | Vault Switcher · Settings · Context Menu · Keybinding Help | Global |
+| `Tab / Shift+Tab` | Cycle focus across Sidebar, Canvas, and Inspector | Global |
+| `J` / `K` / `Ctrl+D` / `Ctrl+U` | Scroll note preview 3 lines or half-page up/down without leaving Sidebar | Sidebar |
+| `Space / x` | Toggle live `- [ ]` / `- [x]` checkbox surgically in the `.md` file | Canvas / Tasks |
+| `Enter` / `Backspace / Alt+Left` | Follow `[[wikilink]]` / Navigate back in note history stack | Canvas |
+| `a` / `n` / `b` / `w` | Quick Append · New Note · Toggle Bookmark · Toggle Centered/Full Page Width | Global |
+| `e / i` / `Ctrl+E` | Edit inline in pane · Open in `$VISUAL` or `$EDITOR` and reindex on success | Note |
+| `X` | Move active note to `.trash/` (requires `Shift+Y` confirmation with backlink blast-radius) | Global |
+| `u` / `h` / `v / Alt+V` / `H` | Link Extractor · Toggle Inline Hrefs · HD Image Preview · Interactive HTML Preview | Global |
+| `Ctrl+V` / `Ctrl+F` | Paste clipboard PNG into `Attachments/` · Attach local file (`z` zoxide jump) | Global |
+| `Ctrl+T / T` | **Live-Preview Theme Picker** (14 built-in + custom `.toml` themes, `/` filter, `Esc` revert) | Global |
+| `Ctrl+S` / `Ctrl+,` / `.` / `r` / `?` / `q / Ctrl+C` | Vault Switcher · Settings · Context Menu · Reindex Vault · Keybinding Help · Quit | Global |
 
 ### Themes & Customization
 
 Press `Ctrl+T` or `T` inside the TUI to browse **14 built-in themes** with instant live preview (`default` Terminal Inherit, `midnight-dark`, `obsidian-dark`, `daylight-light`, `warm-paper`, `catppuccin-mocha`, `catppuccin-latte`, `tokyo-night`, `gruvbox-dark`, `gruvbox-light`, `nord`, `dracula`, `everforest-dark`, `rose-pine`), plus `ANSI 256/16` and `NO_COLOR`.
 
 ```bash
-# Override theme for a single session
+# Override theme or switch to pure 7-bit ASCII icons for a single session
 bitefoundry-obsidian --theme tokyo-night
-bitefoundry-obsidian --theme default   # inherit terminal background & foreground
+bitefoundry-obsidian --theme default --no-nerd-fonts
 ```
 
 Drop custom `.toml` theme files into `~/.config/obsidian-cli/themes/*.toml` (or `~/.config/bitefoundry/themes/*.toml` to share across all BiteFoundry apps) — they appear automatically in the Theme Picker with a `[User]` badge.
@@ -117,11 +125,13 @@ bitefoundry-obsidian vaults use work
 bitefoundry-obsidian init ~/Vaults/Starter
 bitefoundry-obsidian reindex
 
-# Search, read, author, daily notes & surgical checkbox toggles
+# Search, read (raw, styled ANSI `-p`/`--print`/`--pager`, or `--json`), author, daily notes & surgical checkbox toggles
 bitefoundry-obsidian search "Architecture" --json
 bitefoundry-obsidian notes list --folder Projects --json
 bitefoundry-obsidian notes list --folder Projects --json --limit 50 --cursor "<next_cursor>"
 bitefoundry-obsidian notes read "Q4 Architecture RFC"
+bitefoundry-obsidian notes read "Q4 Architecture RFC" -p         # styled ANSI output (--print)
+bitefoundry-obsidian notes read "Q4 Architecture RFC" --pager    # pipe rendered output through $PAGER
 bitefoundry-obsidian notes read "Q4 Architecture RFC" --json
 bitefoundry-obsidian notes read "Q4 Architecture RFC" --json --full
 bitefoundry-obsidian notes create "Sprint Retro" --folder Notes --tags "retro,q4"
@@ -139,9 +149,10 @@ bitefoundry-obsidian graph "Q4 Architecture RFC" --depth 2 --json
 bitefoundry-obsidian orphans --json
 bitefoundry-obsidian tags architecture --json
 
-# Background watcher daemon & diagnostics
+# Background watcher daemon, diagnostics & verified updates
 bitefoundry-obsidian daemon start
 bitefoundry-obsidian doctor --json
+bitefoundry-obsidian update --check
 ```
 
 `notes read` prints raw Markdown. With `--json`, it returns a compact object by default (`rel_path`, `title`, `raw_markdown`, `mtime_ms`, `omitted`, and `hint`); add `--full` to include `summary`, `parsed`, `backlinks`, `outgoing_links`, and `images` (`--compact` is kept as an alias for the default compact output). In `--full` output, `parsed` includes rendering `blocks` and body copies that can be around 10x the raw note size; select metadata with `jq` or use MCP `read_note` with `compact: false` when you do not need AST blocks. `daily --json` follows the same compact-by-default and `--full` rule, except that calls with a non-empty `--append` without `--full` return a minimal receipt (`rel_path`, `created`, `appended`). `notes list --json` and `tasks --json` return paginated objects with `returned`, `total`, `has_more`, `next_cursor`, and `notes`/`tasks` (default page size 50, max 500; pass `--cursor` to continue or `--all` for every item). `search --json` returns `query`, `limit` (clamped to `1..200`), `returned`, `has_more`, `next_cursor` (`null`), and `results`; when `has_more` is `true`, raise `--limit` up to 200 or narrow the query. Use `notes edit <NOTE>` for arbitrary body edits in your editor. `notes replace` edits a single literal match in the Markdown body and returns `replaced`, `matches`, and `rel_path`. When a `--json` command fails at runtime, stdout contains `{"ok":false,"error":{"code","message"}}` (with `candidates` on ambiguous note references), stderr is empty, and the exit code is 1; argument parsing errors print clap usage to stderr with exit code 2.
@@ -179,7 +190,9 @@ Full endpoint catalog and OpenAPI schema: **[docs/API.md](docs/API.md)** · **[d
 }
 ```
 
-Full tool catalog and argument schemas: **[docs/MCP.md](docs/MCP.md)** · npm packaging details: **[docs/NPM.md](docs/NPM.md)**.
+Exposes 20 Obsidian tools: `list_vaults`, `search_notes`, `read_note`, `list_notes`, `create_note`, `append_note`, `update_frontmatter`, `delete_note`, `daily_note`, `get_backlinks`, `get_outgoing_links`, `get_local_graph`, `list_tags`, `find_by_tag`, `list_tasks`, `toggle_task`, `find_orphans`, `reindex_vault`, `move_note`, `replace_note_text`.
+
+Full tool catalog and argument schemas: **[docs/MCP.md](docs/MCP.md)** · engineering architecture: **[docs/design.md](docs/design.md)** · npm packaging details: **[docs/NPM.md](docs/NPM.md)**.
 
 `move_note` renames or moves a note within a vault, updates incoming wikilinks and Markdown links that need a new target, and rewrites relative Markdown links, images, and attachments inside the moved note so they keep pointing to the same files. Ambiguous note references return an error; pass a vault-relative path when multiple notes share a title or alias. Use `append_note` and `replace_note_text` for Markdown, `toggle_task` for checkboxes, and `update_frontmatter` for YAML properties. [Editing surfaces and move examples](docs/MCP.md#read-and-edit-notes)
 
