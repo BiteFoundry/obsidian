@@ -37,7 +37,7 @@ use std::{
 use anyhow::Result;
 use bitefoundry_mcp::{
     handle_json_line, run_stdio as run_mcp_stdio, tool_catalog, BoxFuture, McpError, McpHandler,
-    McpServerConfig, McpToolDef, ToolCallOutput,
+    McpServerConfig, McpToolDef, ToolCallOutput, DEFAULT_MAX_OUTPUT_CHARS,
 };
 use serde_json::Value;
 
@@ -56,16 +56,13 @@ pub fn tool_definitions() -> Vec<Value> {
     tool_catalog(&catalog::tool_defs(), false)
 }
 
-fn server_config() -> McpServerConfig {
-    McpServerConfig::new(SERVER_NAME, env!("CARGO_PKG_VERSION"))
-        .with_instructions(SERVER_INSTRUCTIONS)
-}
-
 #[derive(Clone)]
 pub struct McpServer {
     pub cfg: AppConfig,
     pub default_vault: Option<VaultProfile>,
     pub storage: Storage,
+    read_only: bool,
+    max_output_chars: usize,
 }
 
 impl McpServer {
@@ -85,7 +82,26 @@ impl McpServer {
             cfg,
             default_vault,
             storage,
+            read_only: false,
+            max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
         }
+    }
+
+    pub(crate) fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    pub(crate) fn with_max_output_chars(mut self, max_output_chars: usize) -> Self {
+        self.max_output_chars = max_output_chars;
+        self
+    }
+
+    fn server_config(&self) -> McpServerConfig {
+        McpServerConfig::new(SERVER_NAME, env!("CARGO_PKG_VERSION"))
+            .with_instructions(SERVER_INSTRUCTIONS)
+            .with_read_only(self.read_only)
+            .with_max_output_chars(self.max_output_chars)
     }
 
     fn build_handler(&self) -> ObsidianMcpHandler {
@@ -97,7 +113,7 @@ impl McpServer {
 
     /// Runs the stdio MCP server with bounded 8 MiB line framing until stdin reaches EOF.
     pub async fn run_stdio(&self) -> Result<()> {
-        run_mcp_stdio(server_config(), self.build_handler()).await?;
+        run_mcp_stdio(self.server_config(), self.build_handler()).await?;
         Ok(())
     }
 
@@ -108,7 +124,7 @@ impl McpServer {
             server: self,
             tools: catalog::tool_defs(),
         };
-        let cfg = server_config();
+        let cfg = self.server_config();
         let fut = handle_json_line(&line, &cfg, &handler);
         let mut pinned = std::pin::pin!(fut);
         let mut cx = Context::from_waker(Waker::noop());
@@ -121,7 +137,7 @@ impl McpServer {
     /// Processes a single newline-delimited JSON-RPC 2.0 line asynchronously.
     pub async fn handle_rpc_line(&self, line: &str) -> Option<Value> {
         let handler = self.build_handler();
-        let resp = handle_json_line(line, &server_config(), &handler).await?;
+        let resp = handle_json_line(line, &self.server_config(), &handler).await?;
         serde_json::from_str(&resp).ok()
     }
 
@@ -147,7 +163,7 @@ impl McpHandler for SyncObsidianMcpHandler<'_> {
         args: Value,
     ) -> BoxFuture<'a, Result<ToolCallOutput, McpError>> {
         let out = match self.server.dispatch_tool(name, &args) {
-            Ok(payload) => ToolCallOutput::json(&payload),
+            Ok(payload) => ToolCallOutput::json_structured(&payload),
             Err(err) => Ok(ToolCallOutput::error(format!("Error: {err}"))),
         };
         Box::pin(std::future::ready(out))
@@ -176,7 +192,7 @@ impl McpHandler for ObsidianMcpHandler {
                 .await
                 .map_err(|err| McpError::internal(format!("MCP tool task panicked: {err}")))?;
             match outcome {
-                Ok(payload) => ToolCallOutput::json(&payload),
+                Ok(payload) => ToolCallOutput::json_structured(&payload),
                 Err(err) => Ok(ToolCallOutput::error(format!("Error: {err}"))),
             }
         })

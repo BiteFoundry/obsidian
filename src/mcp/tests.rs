@@ -289,9 +289,89 @@ fn vaultless_mcp_serves_handshake_catalog_list_vaults_explicit_vault_and_actiona
 }
 
 #[tokio::test]
+async fn tools_call_includes_matching_structured_content() {
+    let (_tmp, mcp) = setup_test_mcp();
+    let args = json!({ "note": "Target" });
+    let expected = mcp.dispatch_tool("read_note", &args).unwrap();
+    let req = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "read_note", "arguments": args }
+    });
+
+    let sync_response = mcp.handle_rpc(&req).unwrap();
+    let async_response = mcp.handle_rpc_line(&req.to_string()).await.unwrap();
+    assert_eq!(sync_response, async_response);
+    let result = &async_response["result"];
+    assert_eq!(result["isError"], false);
+    assert_eq!(result["structuredContent"], expected);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(text).unwrap(), expected);
+}
+
+#[test]
+fn read_only_mcp_hides_and_rejects_write_tools() {
+    let (_tmp, mcp) = setup_test_mcp();
+    let mcp = mcp.with_read_only(true);
+    let listed = mcp
+        .handle_rpc(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .unwrap();
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "read_note"));
+    assert!(tools
+        .iter()
+        .all(|tool| tool["annotations"]["readOnlyHint"] == true));
+    for (name, args) in [
+        ("create_note", json!({ "title": "Created" })),
+        ("delete_note", json!({ "note": "Target", "confirm": true })),
+    ] {
+        assert!(tools.iter().all(|tool| tool["name"] != name));
+        let response = mcp
+            .handle_rpc(&json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": name, "arguments": args }
+            }))
+            .unwrap();
+        let result = &response["result"];
+        assert_eq!(result["isError"], true);
+        assert!(result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("--read-only"));
+    }
+}
+
+#[tokio::test]
+async fn max_output_chars_truncates_large_tool_output_as_valid_json() {
+    let (_tmp, mcp) = setup_test_mcp();
+    let full = mcp.dispatch_tool("list_notes", &json!({})).unwrap();
+    let max_output_chars = full.to_string().chars().count() - 1;
+    let mcp = mcp.with_max_output_chars(max_output_chars);
+    let response = mcp
+        .handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_notes"}}"#,
+        )
+        .await
+        .unwrap();
+    let result = &response["result"];
+    assert_eq!(result["isError"], false);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= max_output_chars);
+    let truncated = &result["structuredContent"];
+    assert_eq!(&serde_json::from_str::<Value>(text).unwrap(), truncated);
+    let full_notes = full["notes"].as_array().unwrap();
+    let notes = truncated["notes"].as_array().unwrap();
+    assert!(notes.len() < full_notes.len());
+    assert!(full_notes.starts_with(notes));
+    assert_eq!(
+        truncated["truncated"]["omitted_items"],
+        full_notes.len() - notes.len()
+    );
+}
+
+#[tokio::test]
 async fn mcp_stdio_rejects_oversized_line_and_recovers_on_next_frame() {
     let (_tmp, mcp) = setup_test_mcp();
-    assert_eq!(server_config().max_line_bytes, MAX_RPC_LINE_BYTES);
+    assert_eq!(mcp.server_config().max_line_bytes, MAX_RPC_LINE_BYTES);
 
     let mut input = Vec::new();
     input.extend_from_slice(&vec![b'a'; 512]);
@@ -300,7 +380,7 @@ async fn mcp_stdio_rejects_oversized_line_and_recovers_on_next_frame() {
     input.push(b'\n');
 
     let mut output = Vec::new();
-    let cfg = server_config().with_max_line_bytes(128);
+    let cfg = mcp.server_config().with_max_line_bytes(128);
     run_io(
         cfg,
         mcp.build_handler(),
