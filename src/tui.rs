@@ -63,10 +63,13 @@ fn next_ui_deadline(
     pacer_deadline: Option<Instant>,
     now: Instant,
 ) -> Option<Instant> {
-    let autosave = ui
-        .inline_editor
-        .as_ref()
-        .and_then(|e| e.next_autosave_deadline());
+    let autosave = (!matches!(ui.overlay, Some(Overlay::Confirm(_))))
+        .then(|| {
+            ui.inline_editor
+                .as_ref()
+                .and_then(|e| e.next_autosave_deadline())
+        })
+        .flatten();
     next_loop_deadline(
         is_graph_animating(ui),
         GRAPH_PHYSICS_INTERVAL,

@@ -343,6 +343,9 @@ impl AppState {
 
     /// Flushes debounced auto-save when due and reports whether the editor or toast changed.
     pub fn tick_inline_autosave(&mut self, ui: &mut UiState) -> bool {
+        if matches!(ui.overlay, Some(crate::ui::overlays::Overlay::Confirm(_))) {
+            return false;
+        }
         let Some(editor) = ui
             .inline_editor
             .as_ref()

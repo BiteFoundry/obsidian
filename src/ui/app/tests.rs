@@ -126,7 +126,7 @@ fn quick_switcher_finds_body_only_matches_without_duplicate_notes() {
 }
 
 #[test]
-fn ascii_workspace_draws_ascii_chrome_with_sidebar_hidden() {
+fn ascii_workspace_draws_ascii_chrome_with_all_panes_visible() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
         tmp.path().join("Alpha.md"),
@@ -141,7 +141,7 @@ fn ascii_workspace_draws_ascii_chrome_with_sidebar_hidden() {
     let (mut app, mut ui) = make_harness(tmp.path(), "ASCII Vault");
     app.open_note(&mut ui, "Alpha.md", false);
     ui.icons = bitefoundry_tui_chrome::IconSet::ascii();
-    ui.show_sidebar = false;
+    ui.show_sidebar = true;
     ui.show_inspector = true;
     ui.focus = Focus::Canvas;
     ui.canvas_selected_block = 1;

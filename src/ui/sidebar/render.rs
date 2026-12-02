@@ -15,6 +15,7 @@ use crate::{
         app::{AppState, Focus, UiState},
         chrome::{selection_offset, truncate_width},
         hitmap::{HitMap, HitTarget},
+        render::chrome_border,
     },
 };
 
@@ -24,7 +25,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
     let theme = &ui.theme;
     let focused = ui.focus == Focus::Sidebar;
 
-    let outer = Block::default()
+    let outer = chrome_border(Block::default(), ui.icons.is_ascii())
         .borders(Borders::RIGHT)
         .border_style(theme.border_style(focused))
         .style(Style::default().bg(theme.bg_sidebar).fg(theme.fg));
@@ -278,7 +279,12 @@ fn render_entry_line(
         ),
         SidebarEntry::HtmlFile { title, depth, .. } => {
             let indent = "  ".repeat(tree_indent_levels(*depth, w));
-            let marker = if is_sel && focused { "▸" } else { " " };
+            let marker = if is_sel && focused {
+                ui.icons.chevron_right
+            } else {
+                " "
+            };
+            let html_icon = format!("{} ", ui.icons.comment);
             let avail = w.saturating_sub(indent.len() + 9);
             Line::from(vec![
                 Span::styled(
@@ -288,7 +294,7 @@ fn render_entry_line(
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(indent),
-                Span::styled("◈ ", Style::default().fg(theme.info)),
+                Span::styled(html_icon, Style::default().fg(theme.info)),
                 Span::styled(
                     truncate_width(title, avail),
                     Style::default()
@@ -305,11 +311,12 @@ fn render_entry_line(
         SidebarEntry::TagHeader { tag, count } => {
             let suffix = format!("  {count} notes");
             let suffix_w = UnicodeWidthStr::width(suffix.as_str());
-            let prefix_w = 3; // " ▾ "
+            let down = format!(" {} ", ui.icons.chevron_down);
+            let prefix_w = UnicodeWidthStr::width(down.as_str());
             if prefix_w + 1 + suffix_w < w {
                 let avail = w - prefix_w - 1 - suffix_w;
                 Line::from(vec![
-                    Span::styled(" ▾ ", Style::default().fg(theme.accent)),
+                    Span::styled(down, Style::default().fg(theme.accent)),
                     Span::styled(
                         format!("#{}", truncate_width(tag, avail)),
                         theme.tag_pill_style(),
@@ -317,7 +324,7 @@ fn render_entry_line(
                     Span::styled(suffix, theme.muted_style()),
                 ])
             } else {
-                let full = format!(" ▾ #{tag}{suffix}");
+                let full = format!("{down}#{tag}{suffix}");
                 Line::from(Span::styled(
                     truncate_width(&full, w),
                     theme.tag_pill_style(),
@@ -332,9 +339,14 @@ fn render_entry_line(
             let count_suffix = format!(" ({count})");
             let count_w = UnicodeWidthStr::width(count_suffix.as_str());
             let avail = w.saturating_sub(4 + count_w);
+            let filter_pfx = if *active_filter {
+                format!(" {} ", ui.icons.chevron_right)
+            } else {
+                "   ".to_string()
+            };
             Line::from(vec![
                 Span::styled(
-                    if *active_filter { " ▸ " } else { "   " },
+                    filter_pfx,
                     Style::default()
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
@@ -368,12 +380,19 @@ fn render_entry_line(
             ])
         }
         SidebarEntry::Task { text, checked, .. } => {
-            let box_str = if *checked { "☑ " } else { "☐ " };
-            let avail = w.saturating_sub(5);
+            let box_str = format!(
+                "{} ",
+                if *checked {
+                    ui.icons.check_on
+                } else {
+                    ui.icons.check_off
+                }
+            );
+            let avail = w.saturating_sub(UnicodeWidthStr::width(box_str.as_str()) + 3);
             Line::from(vec![
                 Span::raw(" "),
                 Span::styled(
-                    box_str.to_string(),
+                    box_str,
                     Style::default().fg(if *checked {
                         theme.success
                     } else {
