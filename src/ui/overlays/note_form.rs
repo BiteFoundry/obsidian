@@ -80,9 +80,10 @@ impl NoteFormOverlay {
             }
             Action::Paste(text) => {
                 let multiline = matches!(self.mode, NoteFormMode::QuickAppend { .. });
+                let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
                 let buf = self.active_buf();
-                for ch in text.chars() {
-                    if ch == '\r' || (!multiline && ch == '\n') {
+                for ch in normalized.chars() {
+                    if !multiline && ch == '\n' {
                         continue;
                     }
                     buf.push(ch);
@@ -250,7 +251,8 @@ mod tests {
     #[test]
     fn quick_append_renders_pasted_lines_on_separate_rows() {
         let mut form = NoteFormOverlay::quick_append("A note".into());
-        form.handle(&Action::Paste("Line one\nLine two\nLine three".into()));
+        // Terminal bracketed paste (tmux/xterm) emits `\r` between lines.
+        form.handle(&Action::Paste("Line one\rLine two\r\nLine three".into()));
         let mut ui = UiState::from_config(&AppConfig::default());
         ui.icons = bitefoundry_tui_chrome::IconSet::unicode();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
