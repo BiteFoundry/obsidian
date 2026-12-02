@@ -549,7 +549,7 @@ fn draw_status_bar(
 
     let base_items: &[(&str, Option<ButtonId>)] = match ui.canvas_mode {
         CanvasMode::Graph => &[
-            ("g n Note", Some(ButtonId::ToggleGraph)),
+            ("g r Note", Some(ButtonId::ToggleGraph)),
             ("l Local/Global", Some(ButtonId::GraphToggleScope)),
             ("+/- Zoom", None),
             ("0/r Reset", Some(ButtonId::GraphResetView)),

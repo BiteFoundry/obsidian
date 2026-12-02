@@ -51,7 +51,8 @@ fn push_note_header_lines(
             .add_modifier(Modifier::BOLD),
     )];
     if detail.summary.is_bookmarked {
-        title_spans.push(Span::styled(" ★", Style::default().fg(theme.warning)));
+        let star = if ui.icons.is_ascii() { " *" } else { " ★" };
+        title_spans.push(Span::styled(star, Style::default().fg(theme.warning)));
     }
     for line in wrap_styled_spans(&title_spans, width, WrapPrefix::empty()) {
         push_plain(out, line, None);

@@ -111,7 +111,7 @@ impl ObsidianActionId {
         match self {
             Self::GoSidebar => Action::GoSidebar,
             Self::GoNote => Action::GoNote,
-            Self::GoGraph => Action::GoGraph,
+            Self::GoGraph => Action::ToggleGraphView,
             Self::GoBacklinks => Action::GoBacklinks,
             Self::GoTop => Action::JumpTop,
             Self::GoBottom => Action::JumpBottom,
