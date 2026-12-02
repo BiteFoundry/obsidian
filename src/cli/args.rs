@@ -170,7 +170,14 @@ pub enum Commands {
         allow_host: Vec<String>,
     },
     /// Start the stdio JSON-RPC 2.0 MCP server (20 typed tools).
-    Mcp,
+    Mcp {
+        /// Expose only read-only tools and reject write/destructive tool calls.
+        #[arg(long)]
+        read_only: bool,
+        /// Maximum character budget for MCP tool text responses before truncation.
+        #[arg(long, default_value_t = bitefoundry_mcp::DEFAULT_MAX_OUTPUT_CHARS)]
+        max_output_chars: usize,
+    },
     /// Manage an opt-in short shell alias (`ob` -> `bitefoundry-obsidian`).
     Alias {
         #[command(subcommand)]

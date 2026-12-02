@@ -5,12 +5,12 @@
 **Search local Obsidian vaults, manage Markdown notes and tasks, and inspect backlinks from the terminal.**
 
 [![npm version](https://img.shields.io/npm/v/%40bitefoundry%2Fobsidian?style=flat-square&color=7C3AED)](https://www.npmjs.com/package/@bitefoundry/obsidian)
-[![platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-24292F?style=flat-square)](docs/NPM.md)
+[![platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-24292F?style=flat-square)](https://github.com/BiteFoundry/obsidian/blob/master/docs/NPM.md)
 [![Rust & Ratatui](https://img.shields.io/badge/built%20with-Rust%20%2B%20Ratatui-DEA584?style=flat-square&logo=rust)](https://github.com/BiteFoundry/obsidian/blob/master/Cargo.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-00875A?style=flat-square)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-00875A?style=flat-square)](https://github.com/BiteFoundry/obsidian/blob/master/LICENSE)
 [![BiteFoundry/obsidian MCP server](https://glama.ai/mcp/servers/BiteFoundry/obsidian/badges/score.svg)](https://glama.ai/mcp/servers/BiteFoundry/obsidian)
 
-[BiteFoundry](https://bitefoundry.dev/#app-obsidian) · [Engineering Design](docs/design.md) · [Latest release notes](https://github.com/BiteFoundry/obsidian/releases/latest)
+[BiteFoundry](https://bitefoundry.dev/#app-obsidian) · [Engineering Design](https://github.com/BiteFoundry/obsidian/blob/master/docs/design.md) · [Latest release notes](https://github.com/BiteFoundry/obsidian/releases/latest)
 
 <br />
 
@@ -30,7 +30,7 @@
 | :--- | :--- |
 | **Zero-Auth Native Vault Discovery** | Automatically discovers every local Obsidian vault from `%APPDATA%\obsidian\obsidian.json` (Windows), `~/Library/Application Support/obsidian/obsidian.json` (macOS), or `~/.config/obsidian/obsidian.json` (Linux) — 100% local-first Markdown files on disk, zero API keys or cloud auth required. |
 | **Obsidian-Native 3-Pane TUI** | Signature Obsidian purple (`#a78bfa` / `#7c3aed`) Minimal-Chrome workspace (`bitefoundry-obsidian`): collapsible **5-Tab Left Sidebar (`[`)** (`1 Files · 2 Tags · 3 Bookmarks · 4 Outline · 5 Tasks`), **Live Note Canvas** with YAML Frontmatter pills, `#tag` chips, semantic Callout cards, interactive `- [ ]` checkboxes (`Space`/`x` updates the `.md` file atomically), clickable `[[wikilinks]]`, inline HD `![[image.png]]` previews (`v`), **Right Backlinks & Outgoing Inspector (`B`)**, **Quick Switcher (`Ctrl+O`)**, **Daily Notes (`D`)**, and a **Live-Preview Theme Picker (`Ctrl+T` / `T`)** across **14 built-in themes** (including Terminal Inherit `default`) plus drop-in custom `.toml` themes. |
-| **Interactive Knowledge Graph (`G`)** | Force-directed & radial **Braille Canvas Knowledge Graph** rendered right inside the terminal: purple focal edges, 1-hop / 2-hop / unresolved ghost nodes, Local vs Global scope (`l`), hop depth (`+/-`), node cycling (`j`/`k`/`Tab`), and `Enter` jump-to-note. |
+| **Interactive Knowledge Graph (`g r`)** | Force-directed & radial **Braille Canvas Knowledge Graph** rendered right inside the terminal: purple focal edges, 1-hop / 2-hop / unresolved ghost nodes, Local vs Global scope (`l`), hop depth (`+/-`), node cycling (`j`/`k`/`Tab`), and `Enter` jump-to-note. |
 | **SQLite WAL + FTS5 + 4-in-1 Agent Interface** | Incremental `mtime_ms` + `size_bytes` filesystem scanner powering SQLite WAL + FTS5 search (Korean/CJK queries also match inside longer words), background watcher IPC daemon (`bitefoundry-obsidian daemon`), scriptable `--json` CLI, local **HTTP JSON API** (`bitefoundry-obsidian serve`, `:8792`), and **stdio MCP server** (`bitefoundry-obsidian mcp`, **20 typed tools** with `confirm: true` `.trash/` safety guard). |
 
 ---
@@ -69,7 +69,7 @@ Read a local note with its modification time and omission counts. Use a vault-re
 
 Update shell scripts from `obsidian notes list` or `obs notes list` to `bitefoundry-obsidian notes list`. In MCP settings, change `"command": "obsidian"` or `"command": "obs"` to `"command": "bitefoundry-obsidian"` and keep `"args": ["mcp"]`.
 
-For npm, run `npm install -g @bitefoundry/obsidian`. Use a separate prefix when another program supplies an old command in the existing npm prefix. For a source install, run `cargo install --git https://github.com/BiteFoundry/obsidian --locked`. For a standalone install, download the asset named `bitefoundry-obsidian` for your platform. [Shared npm prefix](docs/NPM.md#keep-shared-commands-in-an-existing-npm-prefix) · [Standalone updater transition](docs/NPM.md#standalone-updater-transition)
+For npm, run `npm install -g @bitefoundry/obsidian`. Use a separate prefix when another program supplies an old command in the existing npm prefix. For a source install, run `cargo install --git https://github.com/BiteFoundry/obsidian --locked`. For a standalone install, download the asset named `bitefoundry-obsidian` for your platform. [Shared npm prefix](https://github.com/BiteFoundry/obsidian/blob/master/docs/NPM.md#keep-shared-commands-in-an-existing-npm-prefix) · [Standalone updater transition](https://github.com/BiteFoundry/obsidian/blob/master/docs/NPM.md#standalone-updater-transition)
 
 ## Keybindings Cheat Sheet
 
@@ -175,7 +175,7 @@ curl -H "Authorization: Bearer $API_TOKEN" "http://127.0.0.1:8792/api/v1/graph?n
 
 Without `--token`, `serve` prints a random token for the run on stderr (`--allow-keyless` turns this off on loopback). Requests from other websites and unknown `Host` names are rejected, a non-loopback `--bind` requires `--token`, and `vault=` accepts registered vaults only. Browser apps on another origin need `--allow-origin <origin>`.
 
-Full endpoint catalog and OpenAPI schema: **[docs/API.md](docs/API.md)** · **[docs/openapi.yaml](docs/openapi.yaml)**.
+See the [HTTP endpoint catalog](https://github.com/BiteFoundry/obsidian/blob/master/docs/API.md) and [OpenAPI schema](https://github.com/BiteFoundry/obsidian/blob/master/docs/openapi.yaml).
 
 ### MCP Server (`bitefoundry-obsidian mcp`)
 
@@ -192,9 +192,43 @@ Full endpoint catalog and OpenAPI schema: **[docs/API.md](docs/API.md)** · **[d
 
 Exposes 20 Obsidian tools: `list_vaults`, `search_notes`, `read_note`, `list_notes`, `create_note`, `append_note`, `update_frontmatter`, `delete_note`, `daily_note`, `get_backlinks`, `get_outgoing_links`, `get_local_graph`, `list_tags`, `find_by_tag`, `list_tasks`, `toggle_task`, `find_orphans`, `reindex_vault`, `move_note`, `replace_note_text`.
 
-Full tool catalog and argument schemas: **[docs/MCP.md](docs/MCP.md)** · engineering architecture: **[docs/design.md](docs/design.md)** · npm packaging details: **[docs/NPM.md](docs/NPM.md)**.
+Add `--read-only` to the MCP server's `args` to expose only read tools and reject write and destructive calls. Add `--max-output-chars <N>` to set the response text budget (default 32,000 characters). JSON tool results include `structuredContent` alongside text. If the payload exceeds the budget, the server trims list items where possible or returns a text-only excerpt with an omission marker.
 
-`move_note` renames or moves a note within a vault, updates incoming wikilinks and Markdown links that need a new target, and rewrites relative Markdown links, images, and attachments inside the moved note so they keep pointing to the same files. Ambiguous note references return an error; pass a vault-relative path when multiple notes share a title or alias. Use `append_note` and `replace_note_text` for Markdown, `toggle_task` for checkboxes, and `update_frontmatter` for YAML properties. [Editing surfaces and move examples](docs/MCP.md#read-and-edit-notes)
+See the [MCP tool catalog and argument schemas](https://github.com/BiteFoundry/obsidian/blob/master/docs/MCP.md), [engineering design](https://github.com/BiteFoundry/obsidian/blob/master/docs/design.md), and [npm packaging details](https://github.com/BiteFoundry/obsidian/blob/master/docs/NPM.md).
+
+`move_note` renames or moves a note within a vault, updates incoming wikilinks and Markdown links that need a new target, and rewrites relative Markdown links, images, and attachments inside the moved note so they keep pointing to the same files. Ambiguous note references return an error; pass a vault-relative path when multiple notes share a title or alias. Use `append_note` and `replace_note_text` for Markdown, `toggle_task` for checkboxes, and `update_frontmatter` for YAML properties. [Editing surfaces and move examples](https://github.com/BiteFoundry/obsidian/blob/master/docs/MCP.md#read-and-edit-notes)
+
+## Security & Privacy
+
+Vault discovery, indexing, and note operations are entirely local and make zero cloud calls. The app sends no telemetry. Running `bitefoundry-obsidian update` explicitly contacts GitHub Releases.
+
+| Platform | Config (`config.toml`) | SQLite index (`index.db`) |
+| :--- | :--- | :--- |
+| Windows | `%APPDATA%\obsidian-cli\config.toml` | `%LOCALAPPDATA%\obsidian-cli\index.db` |
+| macOS | `~/Library/Application Support/obsidian-cli/config.toml` | `~/Library/Application Support/obsidian-cli/index.db` |
+| Linux | `~/.config/obsidian-cli/config.toml` | `~/.local/share/obsidian-cli/index.db` |
+
+Linux honors `XDG_CONFIG_HOME` and `XDG_DATA_HOME`. On any platform, `OBSIDIAN_CONFIG_DIR` and `OBSIDIAN_DATA_DIR` override the defaults. Run `bitefoundry-obsidian doctor --json` for the active paths.
+
+To reset settings and the index, exit the app, stop its daemon, and shut down any HTTP or MCP server. Remove `config.toml`, `index.db`, and any `index.db-wal` or `index.db-shm` files next to the index. This clears app settings and indexed data, including bookmarks. Run the commands for your platform with the paths reported by `doctor` if you have set overrides.
+
+```powershell
+$index = "$env:LOCALAPPDATA\obsidian-cli\index.db"
+"$env:APPDATA\obsidian-cli\config.toml", $index, "${index}-wal", "${index}-shm" |
+  Where-Object { Test-Path -LiteralPath $_ } |
+  ForEach-Object { Remove-Item -LiteralPath $_ }
+```
+
+```sh
+# macOS
+app_dir="$HOME/Library/Application Support/obsidian-cli"
+rm -f "$app_dir/config.toml" "$app_dir/index.db" "$app_dir/index.db-wal" "$app_dir/index.db-shm"
+
+# Linux
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/obsidian-cli"
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/obsidian-cli"
+rm -f "$config_dir/config.toml" "$data_dir/index.db" "$data_dir/index.db-wal" "$data_dir/index.db-shm"
+```
 
 ---
 
@@ -208,6 +242,8 @@ Full tool catalog and argument schemas: **[docs/MCP.md](docs/MCP.md)** · engine
 | [`@bitefoundry/sharepoint`](https://github.com/BiteFoundry/sharepoint) | `sharepoint`, `bitefoundry-onedrive` | Microsoft SharePoint & OneDrive (Sites, Libraries & Lists) | TUI · CLI · HTTP · MCP |
 | [`@bitefoundry/atlassian`](https://github.com/BiteFoundry/atlassian) | `atlassian`, `confluence`, `conf` | Atlassian Jira (Kanban, Sprints, JQL) & Confluence Wiki | TUI · CLI · HTTP · MCP |
 | [`@bitefoundry/notion`](https://github.com/BiteFoundry/notion) | `notion` | Notion (Editorial Pages, Interactive Blocks & Databases) | TUI · CLI · HTTP · MCP |
+| [`@bitefoundry/gdocs`](https://github.com/BiteFoundry/google) | `gdocs` | Google Docs & Drive (Documents, Shared Files & Comments) | TUI · CLI · HTTP · MCP |
+| [`@bitefoundry/linear`](https://github.com/BiteFoundry/linear) | `linear` | Linear (Issues, Cycles, Projects & Triage) | TUI · CLI · HTTP · MCP |
 | **`@bitefoundry/obsidian`** *(this repo)* | `bitefoundry-obsidian` | Obsidian (Local Vaults, Backlinks & Interactive Knowledge Graph) | TUI · CLI · HTTP · MCP |
 
 ---
