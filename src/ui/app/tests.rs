@@ -98,6 +98,112 @@ fn sidebar_wheel_scrolls_twenty_visible_rows_without_moving_canvas_focus() {
 }
 
 #[test]
+fn quick_switcher_finds_body_only_matches_without_duplicate_notes() {
+    use crate::ui::overlays::quick_switcher::{QuickSwitcherOverlay, SwitcherItem};
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("Alpha.md"),
+        "# Alpha\n\nContains zirconium.\n",
+    )
+    .unwrap();
+    let (app, _) = make_harness(tmp.path(), "SearchVault");
+    let mut switcher = QuickSwitcherOverlay::new();
+    for query in ["zirconium", "alpha"] {
+        switcher.query = query.into();
+        let items = switcher.items(&app);
+        let paths: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                SwitcherItem::Note { rel_path, .. } => Some(rel_path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paths, ["Alpha.md"], "query: {query}");
+    }
+    switcher.query = ">zirconium".into();
+    assert!(switcher.items(&app).is_empty());
+}
+
+#[test]
+fn ascii_workspace_draws_ascii_chrome_with_sidebar_hidden() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("Alpha.md"),
+        "# Alpha\n\nA selected paragraph.\n\n- [ ] Task\n- Bullet point\n\n> [!tip] Tip title\n> Callout content\n\n---\n\n## Section\n\nSee [[Beta]] and [[Missing]].\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("Beta.md"),
+        "# Beta\n\nBacklink to [[Alpha]].\n",
+    )
+    .unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "ASCII Vault");
+    app.open_note(&mut ui, "Alpha.md", false);
+    ui.icons = bitefoundry_tui_chrome::IconSet::ascii();
+    ui.show_sidebar = false;
+    ui.show_inspector = true;
+    ui.focus = Focus::Canvas;
+    ui.canvas_selected_block = 1;
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    terminal
+        .draw(|frame| {
+            ui::draw(frame, &app, &mut ui);
+        })
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    for cell in &buffer.content {
+        assert!(cell.symbol().is_ascii(), "non-ASCII cell: {cell:?}");
+    }
+    let content: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+    for expected in [
+        "[S] * ASCII Vault v",
+        "[e Edit]",
+        "[ ] Task",
+        "| i TIP",
+        "Linked Mentions",
+        "Outgoing Links",
+        "Outline",
+    ] {
+        assert!(content.contains(expected), "missing {expected}");
+    }
+}
+
+#[test]
+fn quit_confirm_prompts_for_a_dirty_inline_edit_before_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("Alpha.md");
+    let original = "# Alpha\n\nOriginal text.\n";
+    fs::write(&path, original).unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "QuitVault");
+    app.open_note(&mut ui, "Alpha.md", false);
+    app.dispatch(Action::OpenNoteEditor, &mut ui);
+    app.dispatch(Action::Paste("Pending text".into()), &mut ui);
+    assert!(ui.inline_editor.as_ref().unwrap().dirty);
+
+    app.dispatch(Action::QuitConfirm, &mut ui);
+    assert!(!ui.should_quit);
+    let Some(Overlay::Confirm(confirm)) = &ui.overlay else {
+        panic!("expected discard confirmation");
+    };
+    assert_eq!(confirm.on_confirm, Action::ForceQuitDiscard);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+    app.dispatch(Action::CloseOverlay, &mut ui);
+    assert!(ui
+        .inline_editor
+        .as_ref()
+        .unwrap()
+        .composer
+        .text()
+        .contains("Pending text"));
+    app.dispatch(Action::QuitConfirm, &mut ui);
+    app.dispatch(Action::Activate, &mut ui);
+    assert!(ui.should_quit);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+}
+
+#[test]
 fn p0_overlay_backdrop_closes_modal_without_clickthrough_or_esc_trap() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("Alpha.md"), "# Alpha\n\nBody A\n").unwrap();
@@ -778,7 +884,7 @@ fn test_ctrl_m_toggles_live_preview_and_source_mode() {
 }
 
 #[test]
-fn test_click_rendered_note_line_and_enter_launch_live_preview_without_breaking_direct_actions() {
+fn test_click_rendered_note_line_edits_and_enter_preserves_navigation() {
     use crate::ui::inline_editor::EditorMode;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -836,11 +942,12 @@ fn test_click_rendered_note_line_and_enter_launch_live_preview_without_breaking_
     app.dispatch(Action::FinishInlineEdit, &mut ui);
     assert!(ui.inline_editor.is_none());
 
-    // 2. Pressing Enter on an ordinary text block enters Rendered mode immediately
+    // 2. Pressing Enter on an ordinary text block keeps the reader open.
     ui.focus = Focus::Canvas;
     ui.canvas_selected_block = para_idx;
     app.dispatch(Action::Activate, &mut ui);
-    assert!(ui.inline_editor.is_some());
+    assert!(ui.inline_editor.is_none());
+    app.dispatch(Action::OpenNoteEditor, &mut ui);
     assert_eq!(
         ui.inline_editor.as_ref().unwrap().mode,
         EditorMode::Rendered

@@ -11,8 +11,8 @@ use crate::{
     models::GraphNode,
     ui::{
         app::{AppState, UiState},
-        chrome::truncate_width,
         hitmap::{ButtonId, HitMap, HitTarget},
+        render::{chrome_border, truncate_chrome},
     },
 };
 
@@ -25,12 +25,19 @@ pub(super) fn draw_header_hud(
 ) {
     let theme = &ui.theme;
     let graph = &app.graph;
+    let ascii = ui.icons.is_ascii();
+    let sep = if ascii { "|" } else { "·" };
+    let (focal, hop1, hop2, ghost) = if ascii {
+        ("@", "*", "o", ".")
+    } else {
+        ("◉", "●", "○", "◌")
+    };
 
     let scope_label = if ui.graph_global {
         "Global Vault Graph".to_string()
     } else {
         format!(
-            "Local Graph · Depth {} · {}",
+            "Local Graph {sep} Depth {} {sep} {}",
             ui.graph_depth,
             app.active_note
                 .as_ref()
@@ -43,11 +50,8 @@ pub(super) fn draw_header_hud(
     let zoom_pct_text = format!(" {:>3.0}% ", ui.graph_sim.zoom * 100.0);
     let zoom_in_pill = "[+]";
     let reset_pill = "[Reset]";
-    let scope_pill = if ui.graph_global {
-        "[l Global ▾]"
-    } else {
-        "[l Local ▾]"
-    };
+    let scope = if ui.graph_global { "Global" } else { "Local" };
+    let scope_pill = format!("[l {scope} {}]", ui.icons.chevron_down);
 
     let zoom_out_w = zoom_out_pill.width() as u16;
     let zoom_pct_w = zoom_pct_text.width() as u16;
@@ -58,13 +62,13 @@ pub(super) fn draw_header_hud(
     let show_controls = header_area.width > controls_w + 10;
 
     let left_w = if show_controls {
-        header_area.width.saturating_sub(controls_w)
+        header_area.width.saturating_sub(controls_w + 1)
     } else {
         header_area.width
     };
     let counts_str = if left_w >= 44 {
         format!(
-            "   {} nodes · {} edges",
+            "   {} nodes {sep} {} edges",
             graph.nodes.len(),
             graph.edges.len()
         )
@@ -76,34 +80,53 @@ pub(super) fn draw_header_hud(
 
     let header_line = Line::from(vec![
         Span::styled(
-            " ◉ ",
+            format!(" {focal} "),
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            truncate_width(&scope_label, title_budget),
+            truncate_chrome(&scope_label, title_budget, ascii),
             Style::default()
                 .fg(theme.fg_primary)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(counts_str, theme.muted_style()),
     ]);
-    let legend_line = Line::from(vec![
+    let legend = [
         Span::styled(
-            "   ◉ Focal  ",
+            format!("   {focal} Focal"),
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled("● 1-hop  ", Style::default().fg(theme.accent_soft)),
-        Span::styled("○ 2-hop  ", Style::default().fg(theme.info)),
-        Span::styled("◌ Ghost  ", theme.muted_style()),
         Span::styled(
-            "  [Wheel/+/-] Zoom  [0/r] Reset  [Drag] Move/Pan  [l] Scope  [[/]] Depth  [Enter] Open",
-            theme.subtle_style(),
+            format!("  {hop1} 1-hop"),
+            Style::default().fg(theme.accent_soft),
         ),
-    ]);
+        Span::styled(format!("  {hop2} 2-hop"), Style::default().fg(theme.info)),
+        Span::styled(format!("  {ghost} Ghost"), theme.muted_style()),
+    ];
+    let hints = [
+        "    [Wheel/+/-] Zoom",
+        "  [0/r] Reset",
+        "  [Drag] Move/Pan",
+        "  [l] Scope",
+        "  [[/]] Depth",
+        "  [Enter] Open",
+    ];
+    let mut available = usize::from(header_area.width);
+    let legend_line = Line::from_iter(
+        legend
+            .into_iter()
+            .chain(hints.map(|hint| Span::styled(hint, theme.subtle_style())))
+            .take_while(|span| {
+                let width = span.width();
+                let fits = width <= available;
+                available = available.saturating_sub(width);
+                fits
+            }),
+    );
 
     frame.render_widget(
         Paragraph::new(header_line).style(Style::default().bg(theme.bg_canvas)),
@@ -129,7 +152,7 @@ pub(super) fn draw_header_hud(
             zoom_in_w,
             reset_pill,
             reset_w,
-            scope_pill,
+            &scope_pill,
             scope_pill_w,
         );
     }
@@ -233,7 +256,8 @@ pub(super) fn draw_footer_bar(
     ui: &UiState,
 ) {
     let theme = &ui.theme;
-    let footer_block = Block::default()
+    let ascii = ui.icons.is_ascii();
+    let footer_block = chrome_border(Block::default(), ascii)
         .borders(Borders::TOP)
         .border_style(Style::default().fg(theme.divider))
         .style(Style::default().bg(theme.bg_card));
@@ -241,27 +265,41 @@ pub(super) fn draw_footer_bar(
     frame.render_widget(footer_block, footer_area);
 
     if let Some(sel) = selected_node {
+        let prefix = " Selected: ";
         let status = if sel.resolved {
-            format!("in: {} · out: {}", sel.in_degree, sel.out_degree)
+            let sep = if ascii { "|" } else { "·" };
+            format!("   (in: {} {sep} out: {})", sel.in_degree, sel.out_degree)
         } else {
-            "unresolved link (Enter to create)".to_string()
+            "   (unresolved link (Enter to create))".to_string()
         };
+        let available = usize::from(footer_inner.width).saturating_sub(prefix.width());
+        let status = if available > status.width() {
+            status.as_str()
+        } else {
+            ""
+        };
+        let title = truncate_chrome(&sel.title, available - status.width(), ascii);
+        let mut available = available.saturating_sub(title.width() + status.width());
         let mut spans = vec![
-            Span::styled(" Selected: ", theme.muted_style()),
+            Span::styled(prefix, theme.muted_style()),
             Span::styled(
-                sel.title.clone(),
+                title,
                 Style::default()
                     .fg(theme.accent_soft)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!("   ({status})"), theme.muted_style()),
+            Span::styled(status, theme.muted_style()),
         ];
-        if !sel.tags.is_empty() {
-            spans.push(Span::raw("   "));
-            for t in sel.tags.iter().take(3) {
-                spans.push(Span::styled(format!(" #{t} "), theme.tag_pill_style()));
-                spans.push(Span::raw(" "));
+        for (i, tag) in sel.tags.iter().take(3).enumerate() {
+            let gap = if i == 0 { "   " } else { " " };
+            let tag = format!(" #{tag} ");
+            let width = gap.width() + tag.width();
+            if width > available {
+                break;
             }
+            spans.push(Span::raw(gap));
+            spans.push(Span::styled(tag, theme.tag_pill_style()));
+            available -= width;
         }
         frame.render_widget(Paragraph::new(Line::from(spans)), footer_inner);
     }

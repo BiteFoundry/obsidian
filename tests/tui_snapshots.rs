@@ -319,6 +319,16 @@ fn snapshot_main_narrow_layout_80x24() {
 }
 
 #[test]
+fn narrow_header_uses_space_left_by_hidden_action_pills() {
+    let mut fx = SnapshotFixture::new();
+    let rendered = render_snapshot(&fx.app, &mut fx.ui, 60, 20);
+    let header = rendered.lines().next().unwrap();
+    assert!(header.contains("Acme Second Brain"));
+    assert!(header.contains("/ Projects / Q4 Architecture"));
+    assert!(!header.contains("[Graph g r]"));
+}
+
+#[test]
 fn snapshot_inline_editor_rendered_120x36() {
     let mut fx = SnapshotFixture::new();
     fx.app.dispatch(Action::OpenNoteEditor, &mut fx.ui);
@@ -365,6 +375,31 @@ fn snapshot_graph_view_braille_120x36() {
     fx.ui.toasts.clear();
     let rendered = render_snapshot(&fx.app, &mut fx.ui, 120, 36);
     insta::assert_snapshot!(rendered);
+}
+
+#[test]
+fn graph_hud_at_120x40_fits_controls_hints_and_complete_tags() {
+    let mut fx = SnapshotFixture::new();
+    fx.app.dispatch(Action::ToggleGraphView, &mut fx.ui);
+    fx.ui.show_inspector = false;
+    fx.ui.graph_selected = fx
+        .app
+        .graph
+        .nodes
+        .iter()
+        .position(|node| node.resolved)
+        .unwrap();
+    fx.app.active_note.as_mut().unwrap().summary.title = "A very long name ".repeat(6);
+    let node = &mut fx.app.graph.nodes[fx.ui.graph_selected];
+    node.title = "Short title".into();
+    node.tags = vec!["first-tag".into(), "oversized-tag".repeat(8)];
+
+    let rendered = render_snapshot(&fx.app, &mut fx.ui, 120, 40);
+    let rows: Vec<_> = rendered.lines().collect();
+    assert!(rows[1].contains("edges [-]"));
+    assert!(rows[2].ends_with("[Drag] Move/Pan"));
+    assert!(rows[38].contains("#first-tag"));
+    assert!(!rows[38].contains("oversized"));
 }
 
 #[test]
