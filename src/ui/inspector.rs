@@ -17,8 +17,9 @@ use crate::{
     models::{BacklinkEntry, NoteDetail},
     ui::{
         app::{AppState, Focus, UiState},
-        chrome::{selection_offset, truncate_width},
+        chrome::selection_offset,
         hitmap::{HitMap, HitTarget},
+        render::{chrome_border, truncate_chrome},
     },
 };
 
@@ -75,7 +76,8 @@ pub fn draw(
     let theme = &ui.theme;
     let focused = ui.focus == Focus::Inspector;
 
-    let outer = Block::default()
+    let ascii = ui.icons.is_ascii();
+    let outer = chrome_border(Block::default(), ascii)
         .borders(Borders::LEFT)
         .border_style(theme.border_style(focused))
         .style(Style::default().bg(theme.bg_sidebar).fg(theme.fg));
@@ -154,7 +156,7 @@ pub fn draw(
         );
     }
 
-    let stats_block = Block::default()
+    let stats_block = chrome_border(Block::default(), ascii)
         .borders(Borders::TOP)
         .border_style(Style::default().fg(theme.divider))
         .style(Style::default().bg(theme.bg_card));
@@ -173,14 +175,15 @@ fn build_stats_lines(detail: &NoteDetail, ui: &UiState, w: usize) -> Vec<Line<'s
     let theme = &ui.theme;
     let done_tasks = detail.parsed.tasks.iter().filter(|t| t.checked).count();
     let total_tasks = detail.parsed.tasks.len();
-    let mtime_label = format_mtime_short(detail.summary.mtime_ms);
+    let ascii = ui.icons.is_ascii();
+    let mtime_label = format_mtime_short(detail.summary.mtime_ms, ascii);
     let stat_cont = [Span::raw("  ")];
     let stat_prefix = WrapPrefix {
         first: &[],
         cont: &stat_cont,
     };
     let mut stats_lines: Vec<Line<'static>> = vec![Line::from(Span::styled(
-        truncate_width(&format!(" {} Note Stats", ui.icons.comment), w),
+        truncate_chrome(&format!(" {} Note Stats", ui.icons.comment), w, ascii),
         Style::default()
             .fg(theme.accent)
             .add_modifier(Modifier::BOLD),
@@ -245,10 +248,13 @@ fn draw_backlinks_section(
     let theme = &ui.theme;
     let w = bl_area.width as usize;
     let total_bl = detail.backlinks.len();
+    let ascii = ui.icons.is_ascii();
+    let arrow = if ascii { "<" } else { "←" };
+    let bullet = if ascii { "*" } else { "▪" };
 
     frame.render_widget(
         Paragraph::new(Line::from(vec![Span::styled(
-            truncate_width(&format!(" ← Linked Mentions ({total_bl}) "), w),
+            truncate_chrome(&format!(" {arrow} Linked Mentions ({total_bl}) "), w, ascii),
             Style::default()
                 .fg(if focused && total_bl > 0 && sel < total_bl {
                     theme.accent
@@ -300,11 +306,18 @@ fn draw_backlinks_section(
         };
         let title_line = Line::from(vec![
             Span::styled(
-                if is_sel { " ▸ " } else { " ▪ " },
+                format!(
+                    " {} ",
+                    if is_sel {
+                        ui.icons.chevron_right
+                    } else {
+                        bullet
+                    }
+                ),
                 Style::default().fg(theme.accent),
             ),
             Span::styled(
-                truncate_width(&bl.source_title, w.saturating_sub(4)),
+                truncate_chrome(&bl.source_title, w.saturating_sub(4), ascii),
                 Style::default()
                     .fg(theme.fg_primary)
                     .add_modifier(Modifier::BOLD),
@@ -322,7 +335,7 @@ fn draw_backlinks_section(
             let snip = Line::from(vec![
                 Span::raw("   "),
                 Span::styled(
-                    truncate_width(&bl.context_snippet, w.saturating_sub(4)),
+                    truncate_chrome(&bl.context_snippet, w.saturating_sub(4), ascii),
                     theme.muted_style(),
                 ),
             ]);
@@ -348,10 +361,12 @@ fn draw_outgoing_section(
     let theme = &ui.theme;
     let w = ol_area.width as usize;
     let total_ol = detail.outgoing_links.len();
+    let ascii = ui.icons.is_ascii();
+    let (arrow, unresolved) = if ascii { (">", "o") } else { ("→", "◌") };
 
     frame.render_widget(
         Paragraph::new(Line::from(vec![Span::styled(
-            truncate_width(&format!(" → Outgoing Links ({total_ol}) "), w),
+            truncate_chrome(&format!(" {arrow} Outgoing Links ({total_ol}) "), w, ascii),
             Style::default()
                 .fg(
                     if focused && total_ol > 0 && sel >= total_bl && sel < total_bl + total_ol {
@@ -408,7 +423,7 @@ fn draw_outgoing_section(
         } else {
             theme.bg_sidebar
         };
-        let glyph = if ol.resolved { "→" } else { "◌" };
+        let glyph = if ol.resolved { arrow } else { unresolved };
         let style = if ol.resolved {
             Style::default().fg(theme.fg_primary)
         } else {
@@ -423,7 +438,10 @@ fn draw_outgoing_section(
                     theme.warning
                 }),
             ),
-            Span::styled(truncate_width(&ol.target_title, w.saturating_sub(5)), style),
+            Span::styled(
+                truncate_chrome(&ol.target_title, w.saturating_sub(5), ascii),
+                style,
+            ),
         ]);
         let r = Rect::new(ol_area.x, y, ol_area.width, 1);
         frame.render_widget(Paragraph::new(line).style(Style::default().bg(row_bg)), r);
@@ -445,10 +463,12 @@ fn draw_outline_section(
     let theme = &ui.theme;
     let w = out_area.width as usize;
     let heading_cnt = detail.parsed.headings.len();
+    let ascii = ui.icons.is_ascii();
+    let section = if ascii { "#" } else { "§" };
 
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            truncate_width(&format!(" § Outline ({heading_cnt}) "), w),
+            truncate_chrome(&format!(" {section} Outline ({heading_cnt}) "), w, ascii),
             Style::default()
                 .fg(if focused && heading_cnt > 0 && sel >= outline_base {
                     theme.accent
@@ -508,7 +528,7 @@ fn draw_outline_section(
                 theme.bg_sidebar
             };
             let indent = " ".repeat((h.level.saturating_sub(1) as usize).min(3));
-            let marker = if is_sel { "▸" } else { " " };
+            let marker = if is_sel { ui.icons.chevron_right } else { " " };
             let avail = w.saturating_sub(indent.len() + 5);
             let line = Line::from(vec![
                 Span::styled(
@@ -525,7 +545,7 @@ fn draw_outline_section(
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    truncate_width(&h.text, avail),
+                    truncate_chrome(&h.text, avail, ascii),
                     Style::default()
                         .fg(theme.fg_primary)
                         .add_modifier(if is_sel {
@@ -555,7 +575,10 @@ fn draw_outline_section(
             .join(" ");
         frame.render_widget(
             Paragraph::new(Span::styled(
-                format!(" {}", truncate_width(&tags_joined, w.saturating_sub(2))),
+                format!(
+                    " {}",
+                    truncate_chrome(&tags_joined, w.saturating_sub(2), ascii)
+                ),
                 Style::default().fg(theme.tag_fg),
             ))
             .style(Style::default().bg(theme.bg_sidebar)),
@@ -564,12 +587,13 @@ fn draw_outline_section(
     }
 }
 
-fn format_mtime_short(mtime_ms: i64) -> String {
+fn format_mtime_short(mtime_ms: i64, ascii: bool) -> String {
+    let missing = if ascii { "-" } else { "—" };
     if mtime_ms <= 0 {
-        return "—".to_string();
+        return missing.to_string();
     }
     let secs = mtime_ms / 1000;
     let dt: Option<DateTime<Local>> = Local.timestamp_opt(secs, 0).single();
     dt.map(|d| d.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_else(|| "—".to_string())
+        .unwrap_or_else(|| missing.to_string())
 }

@@ -23,6 +23,15 @@ impl AppState {
                     .filter(|e| e.dirty)
                     .map(|e| e.note_path.clone())
                 {
+                    if matches!(action, Action::QuitConfirm) {
+                        ui.open_overlay(Overlay::Confirm(ConfirmOverlay::new(
+                            "Unsaved Edits",
+                            format!("'{note_path}' has unsaved inline edits. Discard and quit?"),
+                            "Discard & Quit",
+                            Action::ForceQuitDiscard,
+                        )));
+                        return;
+                    }
                     if !self.flush_inline_save(ui) {
                         // Never recreate a deleted note, overwrite external edits, or drop a conflict draft on exit.
                         if !matches!(ui.overlay, Some(Overlay::Confirm(_))) {
