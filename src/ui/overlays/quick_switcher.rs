@@ -13,9 +13,10 @@ use ratatui::{
 use crate::ui::{
     action::{Action, OBSIDIAN_ACTIONS},
     app::{AppState, UiState},
-    chrome::{selection_offset, truncate_width},
+    chrome::selection_offset,
     hitmap::{HitMap, HitTarget},
     overlays::{centered_rect, OverlayOutcome},
+    render::{modal_border, truncate_chrome},
 };
 
 #[derive(Debug, Clone)]
@@ -227,19 +228,23 @@ impl QuickSwitcherOverlay {
         hitmap: &mut HitMap,
     ) {
         let theme = &ui.theme;
+        let ascii = ui.icons.is_ascii();
         let max_w = area.width.saturating_sub(8).clamp(40, 82);
         let max_h = area.height.saturating_sub(6).clamp(10, 20);
         let rect = centered_rect(area, max_w, max_h);
         bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
-        let block = Block::default()
+        let block = modal_border(Block::default().border_type(BorderType::Rounded), ascii)
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
             .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
             .border_style(theme.border_style(true))
             .title(Line::from(Span::styled(
-                " Quick Switcher · Enter Open ",
+                if ascii {
+                    " Quick Switcher | Enter Open "
+                } else {
+                    " Quick Switcher · Enter Open "
+                },
                 theme.title(true),
             )));
         let inner = block.inner(rect);
@@ -250,6 +255,7 @@ impl QuickSwitcherOverlay {
 
         // Input bar
         let input_rect = Rect::new(inner.x, inner.y, inner.width, 1);
+        let cursor = if ascii { "|" } else { "▏" };
         let prompt_line = Line::from(vec![
             Span::styled(
                 format!(" {} ", ui.icons.search),
@@ -264,7 +270,7 @@ impl QuickSwitcherOverlay {
                 )
             } else {
                 Span::styled(
-                    format!("{}▏", self.query),
+                    format!("{}{cursor}", self.query),
                     Style::default().fg(theme.fg_primary),
                 )
             },
@@ -276,8 +282,9 @@ impl QuickSwitcherOverlay {
 
         // Divider
         let div_rect = Rect::new(inner.x, inner.y + 1, inner.width, 1);
+        let divider = if ascii { "-" } else { "─" };
         frame.render_widget(
-            Paragraph::new("─".repeat(inner.width as usize))
+            Paragraph::new(divider.repeat(inner.width as usize))
                 .style(Style::default().fg(theme.divider)),
             div_rect,
         );
@@ -329,9 +336,12 @@ impl QuickSwitcherOverlay {
                                 .fg(theme.accent)
                                 .add_modifier(Modifier::BOLD),
                         ),
-                        Span::styled("▪ ", Style::default().fg(theme.accent_soft)),
                         Span::styled(
-                            truncate_width(title, 34),
+                            if ascii { "* " } else { "▪ " },
+                            Style::default().fg(theme.accent_soft),
+                        ),
+                        Span::styled(
+                            truncate_chrome(title, 34, ascii),
                             Style::default()
                                 .fg(theme.fg_primary)
                                 .add_modifier(if is_sel {
@@ -343,7 +353,7 @@ impl QuickSwitcherOverlay {
                     ];
                     if !folder.is_empty() {
                         spans.push(Span::styled(
-                            format!("  {}", truncate_width(folder, 18)),
+                            format!("  {}", truncate_chrome(folder, 18, ascii)),
                             theme.muted_style(),
                         ));
                     }
@@ -354,7 +364,11 @@ impl QuickSwitcherOverlay {
                         ));
                     }
                     if *backlinks > 0 {
-                        spans.push(Span::styled(format!("  ←{backlinks}"), theme.muted_style()));
+                        let arrow = if ascii { "<-" } else { "←" };
+                        spans.push(Span::styled(
+                            format!("  {arrow}{backlinks}"),
+                            theme.muted_style(),
+                        ));
                     }
                     Line::from(spans)
                 }
@@ -366,9 +380,12 @@ impl QuickSwitcherOverlay {
                                 .fg(theme.accent)
                                 .add_modifier(Modifier::BOLD),
                         ),
-                        Span::styled("◈ ", Style::default().fg(theme.info)),
                         Span::styled(
-                            truncate_width(title, 34),
+                            if ascii { "# " } else { "◈ " },
+                            Style::default().fg(theme.info),
+                        ),
+                        Span::styled(
+                            truncate_chrome(title, 34, ascii),
                             Style::default()
                                 .fg(theme.fg_primary)
                                 .add_modifier(if is_sel {
@@ -381,7 +398,7 @@ impl QuickSwitcherOverlay {
                     ];
                     if !folder.is_empty() {
                         spans.push(Span::styled(
-                            format!("  {}", truncate_width(folder, 18)),
+                            format!("  {}", truncate_chrome(folder, 18, ascii)),
                             theme.muted_style(),
                         ));
                     }
@@ -396,9 +413,12 @@ impl QuickSwitcherOverlay {
                             .fg(theme.accent)
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled("⚡ ", Style::default().fg(theme.warning)),
                     Span::styled(
-                        truncate_width(label, (inner.width as usize).saturating_sub(18)),
+                        if ascii { "! " } else { "⚡ " },
+                        Style::default().fg(theme.warning),
+                    ),
+                    Span::styled(
+                        truncate_chrome(label, (inner.width as usize).saturating_sub(18), ascii),
                         Style::default().fg(theme.fg_primary),
                     ),
                     Span::styled(format!("  [{shortcut}]"), theme.muted_style()),

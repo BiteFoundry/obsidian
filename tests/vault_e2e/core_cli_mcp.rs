@@ -36,6 +36,55 @@ use tokio::sync::{mpsc, watch};
 use crate::common::*;
 
 #[test]
+fn doctor_checks_the_sqlite_index_without_writing_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("data/index.db");
+    let doctor_json = || -> Value {
+        let output = isolated_cli_base(tmp.path())
+            .args(["--json", "doctor"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+
+    let missing = doctor_json();
+    assert_eq!(missing["db_exists"], false);
+    assert!(missing["db_healthy"].is_null());
+    assert!(!db_path.exists());
+
+    fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("CREATE TABLE notes (id INTEGER PRIMARY KEY);")
+        .unwrap();
+    let healthy = doctor_json();
+    assert_eq!(healthy["db_exists"], true);
+    assert_eq!(healthy["db_healthy"], true);
+    assert!(healthy["db_error"].is_null());
+
+    let corrupt = [0u8; 4096];
+    fs::write(&db_path, corrupt).unwrap();
+    let report = doctor_json();
+    assert_eq!(report["db_exists"], true);
+    assert_eq!(report["db_healthy"], false);
+    assert!(report["db_error"]
+        .as_str()
+        .is_some_and(|err| !err.is_empty()));
+
+    let text = isolated_cli_base(tmp.path())
+        .arg("doctor")
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{text:?}");
+    let stdout = String::from_utf8(text.stdout).unwrap();
+    assert!(stdout.contains("Warning: SQLite index check failed"));
+    assert!(stdout.contains("bitefoundry-obsidian reindex"));
+    assert_eq!(fs::read(&db_path).unwrap(), corrupt);
+    assert_eq!(fs::read_dir(db_path.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
 fn test_vault_engine_backlinks_graph_orphans_daily_task_toggle_and_korean_search() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("AcmeVault");

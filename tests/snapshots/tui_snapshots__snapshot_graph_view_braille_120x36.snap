@@ -3,7 +3,7 @@ source: tests/tui_snapshots.rs
 expression: rendered
 ---
 [◧] ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC       [Graph g r] [Daily D] [Backlinks B] [Cfg ,] [? Help]
- 1F  2T  3M  4O  5T    │ ◉ Local Graph · Depth…  8 nodes [-] 100% [+] [Reset] [l Local ▾] │ ← Linked Mentions (5)
+ 1F  2#  3M  4O  5T    │ ◉ Local Graph · Depth 2 · Q4 A…  8 nodes [-] 100% [+] [l Local ▾]│ ← Linked Mentions (5)
  Files (8)             │   ◉ Focal  ● 1-hop  ○ 2-hop  ◌ Ghost    [Wheel/+/-] Zoom         │ ▪ 2026-11-20
  ▾ Daily Notes (1)     │                                                                  │   Review Q4 Architecture R…
    ▪ 2026-11-20        │                                                                  │ ▪ Graph Layout

@@ -170,6 +170,77 @@ fn ascii_workspace_draws_ascii_chrome_with_all_panes_visible() {
 }
 
 #[test]
+fn no_nerd_fonts_draws_ascii_settings_switcher_graph_and_help() {
+    use crate::ui::overlays::build_help_lines;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let beta = "Beta With A Long Enough Title To Need Truncation";
+    fs::write(
+        tmp.path().join("Alpha.md"),
+        format!("# Alpha\n\n[[{beta}]]\n"),
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join(format!("{beta}.md")),
+        format!("# {beta}\n\n[[Alpha]]\n"),
+    )
+    .unwrap();
+    let (mut app, _) = make_harness(tmp.path(), "ASCII Vault");
+    let mut ui = UiState::from_config_with_options(&app.cfg, None, true);
+    assert!(ui.icons.is_ascii());
+    ui.show_sidebar = true;
+    ui.show_inspector = true;
+    app.open_note(&mut ui, "Alpha.md", false);
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    let mut render_ascii = |app: &AppState, ui: &mut UiState| -> String {
+        terminal
+            .draw(|frame| {
+                ui::draw(frame, app, ui);
+            })
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| {
+                assert!(cell.symbol().is_ascii(), "non-ASCII cell: {cell:?}");
+                cell.symbol()
+            })
+            .collect()
+    };
+
+    app.dispatch(Action::OpenOverlay(OverlayKind::Settings), &mut ui);
+    assert!(render_ascii(&app, &mut ui).contains("Settings | Enter/Left/Right"));
+    ui.close_overlay();
+
+    app.dispatch(Action::OpenOverlay(OverlayKind::QuickSwitcher), &mut ui);
+    let Some(Overlay::QuickSwitcher(switcher)) = ui.overlay.as_mut() else {
+        panic!("missing Quick Switcher");
+    };
+    switcher.query = "beta".into();
+    let switcher = render_ascii(&app, &mut ui);
+    assert!(switcher.contains("beta|"));
+    assert!(switcher.contains("* Beta"));
+    assert!(switcher.contains("<-1"));
+    ui.close_overlay();
+
+    app.dispatch(Action::ToggleGraphView, &mut ui);
+    let graph = render_ascii(&app, &mut ui);
+    assert!(graph.contains("Local Graph | Depth 2"));
+    assert!(graph.contains("@ Alpha"));
+    assert!(graph.contains("* Beta With A Long ."), "{graph}");
+
+    app.dispatch(Action::OpenOverlay(OverlayKind::Help), &mut ui);
+    assert!(render_ascii(&app, &mut ui).contains("[x Esc]"));
+    assert!(build_help_lines(&ui)
+        .iter()
+        .flat_map(|line| &line.spans)
+        .all(|span| span.content.is_ascii()));
+}
+
+#[test]
 fn quit_confirm_prompts_for_a_dirty_inline_edit_before_writing() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("Alpha.md");
