@@ -186,6 +186,14 @@ fn push_note_header_lines(
                 .filter_map(|i| i.as_str())
                 .collect::<Vec<_>>()
                 .join(", "),
+            serde_json::Value::Object(map) => map
+                .iter()
+                .map(|(key, value)| match value {
+                    serde_json::Value::String(s) => format!("{key}: {s}"),
+                    _ => format!("{key}: {value}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
             _ => continue,
         };
         if !prop_spans.is_empty() {
@@ -224,9 +232,7 @@ fn push_note_header_lines(
         }
     }
 
-    // Fallback: if the note has a `--- ... ---` frontmatter block containing freeform/invalid YAML
-    // lines (e.g. text typed inside frontmatter before closing `---`), display them visibly so
-    // edited text never silently disappears in reader view.
+    // Keep source lines such as YAML comments visible when frontmatter has no properties.
     if detail.parsed.body_start_line > 2 && detail.summary.frontmatter.is_empty() {
         let raw_no_bom = detail
             .raw_markdown

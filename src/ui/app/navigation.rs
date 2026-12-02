@@ -162,6 +162,7 @@ impl AppState {
         }
         // Collapsing hides the whole subtree, so keep the selection inside the list.
         self.clamp_selections(ui);
+        ui.sidebar_follow_selected = true;
     }
 
     pub(super) fn toggle_folder(&self, ui: &mut UiState, path: String) {
@@ -188,6 +189,7 @@ impl AppState {
                 let first_child = entries.get(sel + 1).and_then(SidebarEntry::tree_depth);
                 if first_child.is_some_and(|child_depth| child_depth > *depth) {
                     ui.sidebar_selected = sel + 1;
+                    ui.sidebar_follow_selected = true;
                 }
             }
             Some(SidebarEntry::Note { .. } | SidebarEntry::HtmlFile { .. }) => {
@@ -210,6 +212,7 @@ impl AppState {
             Some(_) => {
                 if let Some(parent) = tree_parent_index(&entries, sel) {
                     ui.sidebar_selected = parent;
+                    ui.sidebar_follow_selected = true;
                 }
             }
             None => {}

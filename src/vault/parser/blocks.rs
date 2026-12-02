@@ -379,7 +379,7 @@ impl BodyParserState<'_> {
             fn_def.spans.extend(spans);
             return;
         }
-        let Some((start_off, line_no, has_complex_html)) = self.active_para.take() else {
+        let Some((start_off, line_no, has_block_html_tag)) = self.active_para.take() else {
             return;
         };
         let embed_cand = self.para_line_embed.take();
@@ -389,7 +389,7 @@ impl BodyParserState<'_> {
         self.para_line_has_other = false;
 
         let raw_slice = self.src.get(start_off..range_end).unwrap_or("").trim();
-        if has_complex_html || looks_like_standalone_html_paragraph(raw_slice) {
+        if has_block_html_tag && looks_like_standalone_html_paragraph(raw_slice) {
             self.cur_spans.clear();
             push_html_embed_block(
                 raw_slice.to_string(),

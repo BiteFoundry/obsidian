@@ -143,6 +143,7 @@ impl AppState {
             Action::MoveUp => match ui.focus {
                 Focus::Sidebar => {
                     ui.sidebar_selected = ui.sidebar_selected.saturating_sub(1);
+                    ui.sidebar_follow_selected = true;
                 }
                 Focus::Canvas => {
                     if ui.canvas_mode == CanvasMode::Graph {
@@ -162,6 +163,7 @@ impl AppState {
             },
             Action::MoveDown => match ui.focus {
                 Focus::Sidebar => {
+                    ui.sidebar_follow_selected = true;
                     let len = build_sidebar_entries(self, ui).len();
                     if len > 0 {
                         ui.sidebar_selected = (ui.sidebar_selected + 1).min(len - 1);
@@ -192,6 +194,7 @@ impl AppState {
             Action::PageUp => match ui.focus {
                 Focus::Sidebar => {
                     ui.sidebar_selected = ui.sidebar_selected.saturating_sub(10);
+                    ui.sidebar_follow_selected = true;
                 }
                 Focus::Inspector => {
                     ui.inspector_selected = ui.inspector_selected.saturating_sub(10);
@@ -204,6 +207,7 @@ impl AppState {
             },
             Action::PageDown => match ui.focus {
                 Focus::Sidebar => {
+                    ui.sidebar_follow_selected = true;
                     let len = build_sidebar_entries(self, ui).len();
                     if len > 0 {
                         ui.sidebar_selected = (ui.sidebar_selected + 10).min(len - 1);
@@ -227,7 +231,10 @@ impl AppState {
                 }
             },
             Action::JumpTop => match ui.focus {
-                Focus::Sidebar => ui.sidebar_selected = 0,
+                Focus::Sidebar => {
+                    ui.sidebar_selected = 0;
+                    ui.sidebar_follow_selected = true;
+                }
                 Focus::Inspector => ui.inspector_selected = 0,
                 Focus::Canvas | Focus::Overlay => {
                     ui.canvas_selected_block = 0;
@@ -239,6 +246,7 @@ impl AppState {
                 Focus::Sidebar => {
                     let len = build_sidebar_entries(self, ui).len();
                     ui.sidebar_selected = len.saturating_sub(1);
+                    ui.sidebar_follow_selected = true;
                 }
                 Focus::Inspector => {
                     if let Some(d) = &self.active_note {
@@ -411,6 +419,8 @@ impl AppState {
                 ui.zoomed_pane = None;
                 ui.sidebar_tab = tab;
                 ui.sidebar_selected = 0;
+                ui.sidebar_scroll = 0;
+                ui.sidebar_follow_selected = true;
                 ui.show_sidebar = true;
                 ui.focus = Focus::Sidebar;
                 self.clamp_selections(ui);

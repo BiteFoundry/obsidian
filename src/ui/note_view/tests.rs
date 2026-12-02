@@ -31,6 +31,7 @@ fn render_note_lines(md: &str, title: &str, width: usize) -> (NoteDetail, Vec<Re
         summary: NoteSummary {
             rel_path: "Test.md".into(),
             title: title.into(),
+            frontmatter: parsed.frontmatter.clone(),
             ..Default::default()
         },
         raw_markdown: md.to_string(),
@@ -55,6 +56,14 @@ fn lines_to_text(rendered: &[RenderedLine]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn nested_yaml_frontmatter_object_renders_a_property_pill() {
+    let md = "---\ntracking:\n  owner: Mira\n  progress:\n    finished: true\n  sessions: 3\n---\n\nBody";
+    let (_, rendered) = render_note_lines(md, "Properties", 80);
+    let text = lines_to_text(&rendered);
+    assert!(text.contains("tracking: owner: Mira, progress: {\"finished\":true}, sessions: 3"));
 }
 
 #[test]
@@ -750,7 +759,7 @@ fn test_centered_and_full_width_modes_lossless_parity() {
         let side_rect = Rect::new(0, 0, 24, 20);
         terminal
             .draw(|f| {
-                crate::ui::sidebar::draw(f, side_rect, &app, &ui, &mut hitmap);
+                crate::ui::sidebar::draw(f, side_rect, &app, &mut ui, &mut hitmap);
             })
             .unwrap();
         let buf = terminal.backend().buffer();

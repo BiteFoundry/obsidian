@@ -20,7 +20,7 @@ use crate::{
 
 use super::tree::{build_sidebar_entries, cached_file_tree, tree_indent_levels, SidebarEntry};
 
-pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap: &mut HitMap) {
+pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hitmap: &mut HitMap) {
     let theme = &ui.theme;
     let focused = ui.focus == Focus::Sidebar;
 
@@ -143,11 +143,21 @@ fn draw_entries_list(
     frame: &mut Frame,
     list_area: Rect,
     app: &AppState,
-    ui: &UiState,
+    ui: &mut UiState,
     entries: &[SidebarEntry],
     focused: bool,
     hitmap: &mut HitMap,
 ) {
+    let visible = list_area.height as usize;
+    let sel = ui.sidebar_selected.min(entries.len().saturating_sub(1));
+    let max_offset = entries.len().saturating_sub(visible);
+    let offset = if ui.sidebar_follow_selected {
+        selection_offset(sel, visible, entries.len())
+    } else {
+        ui.sidebar_scroll.min(max_offset)
+    };
+    ui.sidebar_scroll = offset;
+
     let theme = &ui.theme;
     if entries.is_empty() {
         let empty_msg = match ui.sidebar_tab {
@@ -166,9 +176,6 @@ fn draw_entries_list(
         return;
     }
 
-    let visible = list_area.height as usize;
-    let sel = ui.sidebar_selected.min(entries.len().saturating_sub(1));
-    let offset = selection_offset(sel, visible, entries.len());
     let active_rel = app
         .active_note
         .as_ref()
