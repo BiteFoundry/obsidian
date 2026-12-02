@@ -329,6 +329,31 @@ fn narrow_header_uses_space_left_by_hidden_action_pills() {
 }
 
 #[test]
+fn narrow_help_title_descriptions_and_footer_fit_at_60x20() {
+    let mut fx = SnapshotFixture::new();
+    fx.ui.open_overlay(Overlay::Help { scroll: 0 });
+    let rendered = render_snapshot(&fx.app, &mut fx.ui, 60, 20);
+    let title = rendered
+        .lines()
+        .find(|row| row.contains("Obsidian Keybindings"))
+        .unwrap();
+    assert!(title.contains("j/k Scroll"));
+    assert!(title.contains("…─[✕ Esc]╮"), "{title}");
+    assert!(rendered.contains("Ctrl+O / Ctrl+K / Ctrl+P"));
+    assert!(rendered.contains("Quick Switcher &"), "{rendered}");
+    assert!(rendered.contains("Command Palette"), "{rendered}");
+    let footer = rendered.lines().last().unwrap();
+    for hint in ["/ Search", "g r Graph", ", Cfg", "T Theme", "? Help"] {
+        assert!(footer.contains(hint), "missing {hint}: {footer}");
+    }
+    assert!(rendered
+        .lines()
+        .nth(1)
+        .unwrap()
+        .contains("1F  2#  3M  4O  5T"));
+}
+
+#[test]
 fn snapshot_inline_editor_rendered_120x36() {
     let mut fx = SnapshotFixture::new();
     fx.app.dispatch(Action::OpenNoteEditor, &mut fx.ui);
@@ -400,6 +425,17 @@ fn graph_hud_at_120x40_fits_controls_hints_and_complete_tags() {
     assert!(rows[2].ends_with("[Drag] Move/Pan"));
     assert!(rows[38].contains("#first-tag"));
     assert!(!rows[38].contains("oversized"));
+}
+
+#[test]
+fn graph_hud_shows_local_depth_with_all_panes_at_120x40() {
+    let mut fx = SnapshotFixture::new();
+    fx.app.dispatch(Action::ToggleGraphView, &mut fx.ui);
+    let rendered = render_snapshot(&fx.app, &mut fx.ui, 120, 40);
+    let hud = rendered.lines().nth(1).unwrap();
+    assert!(hud.contains("Local Graph · Depth 2"), "{hud}");
+    assert!(hud.contains("[+]"));
+    assert!(!hud.contains("[Reset]"));
 }
 
 #[test]

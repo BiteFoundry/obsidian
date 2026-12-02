@@ -49,7 +49,11 @@ pub(super) fn draw_header_hud(
     let zoom_out_pill = "[-]";
     let zoom_pct_text = format!(" {:>3.0}% ", ui.graph_sim.zoom * 100.0);
     let zoom_in_pill = "[+]";
-    let reset_pill = "[Reset]";
+    let reset_pill = if header_area.width >= 74 {
+        "[Reset]"
+    } else {
+        ""
+    };
     let scope = if ui.graph_global { "Global" } else { "Local" };
     let scope_pill = format!("[l {scope} {}]", ui.icons.chevron_down);
 
@@ -58,7 +62,8 @@ pub(super) fn draw_header_hud(
     let zoom_in_w = zoom_in_pill.width() as u16;
     let reset_w = reset_pill.width() as u16;
     let scope_pill_w = scope_pill.width() as u16;
-    let controls_w = zoom_out_w + zoom_pct_w + zoom_in_w + 1 + reset_w + 1 + scope_pill_w + 1;
+    let reset_group_w = if reset_w > 0 { reset_w + 1 } else { 0 };
+    let controls_w = zoom_out_w + zoom_pct_w + zoom_in_w + 1 + reset_group_w + scope_pill_w;
     let show_controls = header_area.width > controls_w + 10;
 
     let left_w = if show_controls {
@@ -220,13 +225,14 @@ fn draw_zoom_controls(
     hitmap.add_line(rx, py, zoom_in_w, HitTarget::Button(ButtonId::GraphZoomIn));
     rx += zoom_in_w + 1;
 
-    // [Reset]
-    frame.render_widget(
-        Paragraph::new(Span::styled(reset_pill, btn_style)),
-        Rect::new(rx, py, reset_w, 1),
-    );
-    hitmap.add_line(rx, py, reset_w, HitTarget::Button(ButtonId::GraphResetView));
-    rx += reset_w + 1;
+    if reset_w > 0 {
+        frame.render_widget(
+            Paragraph::new(Span::styled(reset_pill, btn_style)),
+            Rect::new(rx, py, reset_w, 1),
+        );
+        hitmap.add_line(rx, py, reset_w, HitTarget::Button(ButtonId::GraphResetView));
+        rx += reset_w + 1;
+    }
 
     // [l Local/Global ▾]
     let scope_style = if ui.graph_global {

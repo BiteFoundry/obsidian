@@ -11,6 +11,9 @@ pub mod quick_switcher;
 pub mod settings;
 pub mod vault_switcher;
 
+use std::borrow::Cow;
+
+use bitefoundry_tui_chrome::wrap_plain_text;
 use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
@@ -18,11 +21,13 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph},
     Frame,
 };
+use unicode_width::UnicodeWidthStr;
 
 use crate::ui::{
     action::{Action, OBSIDIAN_ACTIONS},
     app::{AppState, UiState},
     hitmap::{ButtonId, HitMap, HitTarget},
+    render::{modal_border, truncate_chrome},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,13 +88,13 @@ impl Overlay {
             Self::Confirm(ov) => ov.handle(action),
             Self::ContextMenu(ov) => ov.handle(action),
             Self::Help { scroll } => {
-                let max_cap = help_total_lines().saturating_sub(1).min(u16::MAX as usize) as u16;
+                // The renderer clamps the offset after wrapping at the current width.
                 match action {
                     Action::CloseOverlay | Action::Input('q') | Action::Input('?') => {
                         OverlayOutcome::Close
                     }
                     Action::MoveDown | Action::Input('j') | Action::MouseScrollDown { .. } => {
-                        *scroll = scroll.saturating_add(1).min(max_cap);
+                        *scroll = scroll.saturating_add(1);
                         OverlayOutcome::Handled
                     }
                     Action::MoveUp | Action::Input('k') | Action::MouseScrollUp { .. } => {
@@ -97,7 +102,7 @@ impl Overlay {
                         OverlayOutcome::Handled
                     }
                     Action::PageDown => {
-                        *scroll = scroll.saturating_add(10).min(max_cap);
+                        *scroll = scroll.saturating_add(10);
                         OverlayOutcome::Handled
                     }
                     Action::PageUp => {
@@ -109,7 +114,7 @@ impl Overlay {
                         OverlayOutcome::Handled
                     }
                     Action::CursorEnd | Action::JumpBottom | Action::Input('G') => {
-                        *scroll = max_cap;
+                        *scroll = u16::MAX;
                         OverlayOutcome::Handled
                     }
                     Action::Quit | Action::QuitConfirm => OverlayOutcome::NotHandled,
@@ -214,14 +219,6 @@ fn handle_theme_picker(
     }
 }
 
-fn help_total_lines() -> usize {
-    OBSIDIAN_ACTIONS
-        .help_groups()
-        .iter()
-        .map(|(_, items)| items.len() + 2)
-        .sum()
-}
-
 pub fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     let w = width.min(area.width);
     let h = height.min(area.height);
@@ -230,32 +227,48 @@ pub fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-/// Builds the formatted lines rendered inside the `?` Keyboard Shortcuts Help overlay
-/// directly from [`OBSIDIAN_ACTIONS`].
+/// Builds the unwrapped Keyboard Shortcuts Help lines from [`OBSIDIAN_ACTIONS`].
 pub fn build_help_lines(ui: &UiState) -> Vec<Line<'static>> {
+    build_help_lines_at_width(ui, u16::MAX)
+}
+
+fn build_help_lines_at_width(ui: &UiState, width: u16) -> Vec<Line<'static>> {
     let theme = &ui.theme;
+    let ascii = ui.icons.is_ascii();
+    let width = usize::from(width);
+    let indent = 4.min(width / 4);
+    let key_style = Style::default()
+        .fg(theme.accent_soft)
+        .add_modifier(Modifier::BOLD);
+    let desc_style = Style::default().fg(theme.fg_primary);
     let mut lines: Vec<Line<'static>> = Vec::new();
     for (section, items) in OBSIDIAN_ACTIONS.help_groups() {
         lines.push(Line::from(Span::styled(
-            format!("  {section}"),
+            truncate_chrome(&format!("  {section}"), width, ascii),
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )));
         for item in items {
-            let keys = item.keys.join(" ");
+            let keys = truncate_chrome(&item.keys.join(" "), width / 2, ascii);
+            let key_w = (width / 2)
+                .saturating_sub(indent)
+                .min(26)
+                .max(keys.width() + 1);
+            let desc_x = indent + key_w;
+            let label = if ascii {
+                Cow::Owned(item.label.replace('·', "|"))
+            } else {
+                Cow::Borrowed(item.label)
+            };
+            let mut wrapped = wrap_plain_text(&label, width.saturating_sub(desc_x)).into_iter();
             lines.push(Line::from(vec![
-                Span::styled(
-                    format!("    {keys:<26}"),
-                    Style::default()
-                        .fg(theme.accent_soft)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    item.label.to_string(),
-                    Style::default().fg(theme.fg_primary),
-                ),
+                Span::styled(format!("{:indent$}{keys:<key_w$}", ""), key_style),
+                Span::styled(wrapped.next().unwrap_or_default(), desc_style),
             ]));
+            lines.extend(wrapped.map(|label| {
+                Line::from(Span::styled(format!("{:desc_x$}{label}", ""), desc_style))
+            }));
         }
         lines.push(Line::from(""));
     }
@@ -270,6 +283,7 @@ pub fn draw_help_overlay(
     scroll: &mut u16,
 ) {
     let theme = &ui.theme;
+    let ascii = ui.icons.is_ascii();
     let rect = centered_rect(
         area,
         area.width.saturating_sub(6).clamp(40, 86),
@@ -278,20 +292,25 @@ pub fn draw_help_overlay(
     bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
     hitmap.add(rect, HitTarget::OverlayBody);
 
-    let block = Block::default()
+    let close_label = if ascii { "[x Esc]" } else { "[✕ Esc]" };
+    let close_w = close_label.width() as u16;
+    let title = if ascii {
+        " Obsidian Keybindings | j/k Scroll | Esc Close "
+    } else {
+        " Obsidian Keybindings · j/k Scroll · Esc Close "
+    };
+    let title_w = rect.width.saturating_sub(close_w + 3);
+    let block = modal_border(Block::default().border_type(BorderType::Rounded), ascii)
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
         .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
         .border_style(theme.border_style(true))
         .title(Line::from(Span::styled(
-            " Obsidian Keybindings · j/k Scroll · Esc Close ",
+            truncate_chrome(title, usize::from(title_w), ascii),
             theme.title(true),
         )));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
 
-    let close_label = "[✕ Esc]";
-    let close_w = unicode_width::UnicodeWidthStr::width(close_label) as u16;
     if rect.width > close_w + 4 {
         let close_x = rect.right().saturating_sub(close_w + 1);
         frame.render_widget(
@@ -309,7 +328,7 @@ pub fn draw_help_overlay(
         );
     }
 
-    let lines = build_help_lines(ui);
+    let lines = build_help_lines_at_width(ui, inner.width);
 
     let max_scroll = lines
         .len()

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::{bail, Result};
+use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
 
 use super::{DaemonCmd, VaultsCmd};
@@ -274,11 +275,31 @@ pub(super) fn handle_doctor(
     let caps = crate::img_preview::detect_graphics_caps(cfg.image_protocol);
     let db_path_buf = crate::config::db_path();
     let db_on_network_fs = bitefoundry_sqlite::is_network_filesystem(&db_path_buf);
+    let db_exists = db_path_buf.exists();
+    let db_error = if db_exists {
+        let check = Connection::open_with_flags(
+            &db_path_buf,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .and_then(|conn| {
+            conn.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))
+        });
+        match check {
+            Ok(status) if status == "ok" => None,
+            Ok(status) => Some(status),
+            Err(err) => Some(err.to_string()),
+        }
+    } else {
+        None
+    };
     let report = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "config_file": crate::config::config_file_path(),
         "db_path": db_path_buf,
         "db_on_network_fs": db_on_network_fs,
+        "db_exists": db_exists,
+        "db_healthy": db_exists.then_some(db_error.is_none()),
+        "db_error": db_error,
         "native_obsidian_json": native_cfg,
         "native_obsidian_json_exists": native_cfg.as_ref().is_some_and(|p| p.is_file()),
         "discovered_and_registered_vaults": vaults.len(),
@@ -305,6 +326,13 @@ pub(super) fn handle_doctor(
             "  SQLite Index:  {}{db_mode_hint}",
             sanitize_terminal_inline(&db_path)
         );
+        if let Some(err) = db_error {
+            println!(
+                "  Warning: SQLite index check failed: {}",
+                sanitize_terminal_inline(&err)
+            );
+            println!("  Run `bitefoundry-obsidian reindex` to rebuild the index.");
+        }
         println!("  obsidian.json: {}", sanitize_terminal_inline(&native_str));
         println!("  Vaults found:  {}", vaults.len());
         if let Some(v) = active {

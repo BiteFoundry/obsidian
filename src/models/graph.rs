@@ -144,6 +144,16 @@ impl SidebarTab {
         }
     }
 
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Files => "1F",
+            Self::Tags => "2#",
+            Self::Bookmarks => "3M",
+            Self::Outline => "4O",
+            Self::Tasks => "5T",
+        }
+    }
+
     pub fn key_num(self) -> char {
         match self {
             Self::Files => '1',

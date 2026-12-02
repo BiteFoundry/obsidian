@@ -63,13 +63,17 @@ fn draw_tab_bar(frame: &mut Frame, tab_area: Rect, ui: &UiState, hitmap: &mut Hi
     let theme = &ui.theme;
     let mut tab_spans: Vec<Span<'static>> = Vec::new();
     let mut cur_x = tab_area.x;
-    for tab in SidebarTab::all() {
+    let tabs = SidebarTab::all();
+    let full_width: usize = tabs.iter().map(|tab| tab.label().len() + 3).sum();
+    let width = usize::from(tab_area.width);
+    for tab in tabs {
         let active = ui.sidebar_tab == *tab;
-        let label = format!("{}{}", tab.key_num(), &tab.label()[..1]);
-        let full_label = if tab_area.width >= 30 {
+        let full_label = if width >= full_width {
             format!(" {}{} ", tab.key_num(), tab.label())
+        } else if width >= tabs.len() * 4 {
+            format!(" {} ", tab.short_label())
         } else {
-            format!(" {label} ")
+            format!(" {}", tab.short_label())
         };
         let style = if active {
             Style::default()

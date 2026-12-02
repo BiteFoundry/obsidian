@@ -17,8 +17,8 @@ use crate::{
     models::{GraphData, GraphNode},
     ui::{
         app::{AppState, Focus, UiState},
-        chrome::truncate_width,
         hitmap::{HitMap, HitTarget},
+        render::truncate_chrome,
     },
 };
 
@@ -77,7 +77,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
     };
     let focal_id = focal_node_id(graph);
 
-    draw_braille_canvas(
+    draw_edge_canvas(
         frame,
         canvas_area,
         graph,
@@ -99,7 +99,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap:
     draw_footer_bar(frame, chunks[2], selected_node, ui);
 }
 
-fn draw_braille_canvas(
+fn draw_edge_canvas(
     frame: &mut Frame,
     canvas_area: Rect,
     graph: &GraphData,
@@ -118,7 +118,11 @@ fn draw_braille_canvas(
     let bg_canvas = theme.bg_canvas;
 
     let canvas = Canvas::default()
-        .marker(Marker::Braille)
+        .marker(if ui.icons.is_ascii() {
+            Marker::Custom('.')
+        } else {
+            Marker::Braille
+        })
         .background_color(bg_canvas)
         .x_bounds([0.0, 1.0])
         .y_bounds([0.0, 1.0])
@@ -333,23 +337,29 @@ fn place_single_node_pill(
     let is_hovered = ui.graph_sim.hovered_node == Some(idx);
     let is_dragging = ui.graph_sim.dragging_node == Some(idx);
 
-    let glyph = if is_dragging {
-        "✥"
-    } else if is_focal {
-        "◉"
-    } else if !node.resolved {
-        "◌"
-    } else if node.depth <= 1 {
-        "●"
+    let ascii = ui.icons.is_ascii();
+    let (dragging, focal, ghost, hop1, hop2) = if ascii {
+        ("+", "@", ".", "*", "o")
     } else {
-        "○"
+        ("✥", "◉", "◌", "●", "○")
+    };
+    let glyph = if is_dragging {
+        dragging
+    } else if is_focal {
+        focal
+    } else if !node.resolved {
+        ghost
+    } else if node.depth <= 1 {
+        hop1
+    } else {
+        hop2
     };
 
     let show_title =
         !low_zoom || is_focal || is_sel || is_hovered || is_dragging || top_hubs.contains(&idx);
     // Consistent width across hover/select/normal states (NEVER widens on hover!)
     let badge = if show_title {
-        let short_title = truncate_width(&node.title, title_max_w);
+        let short_title = truncate_chrome(&node.title, title_max_w, ascii);
         format!(" {glyph} {short_title} ")
     } else {
         format!(" {glyph} ")

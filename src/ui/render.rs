@@ -6,7 +6,6 @@ use bitefoundry_tui_mouse::{
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
-    symbols::border,
     text::{Line, Span},
     widgets::{Block, Paragraph},
     Frame,
@@ -22,22 +21,15 @@ use crate::ui::{
     toast::ToastKind,
 };
 
-pub(super) fn chrome_border(block: Block<'_>, ascii: bool) -> Block<'_> {
+pub(super) fn modal_border(block: Block<'_>, ascii: bool) -> Block<'_> {
     if ascii {
-        block.border_set(border::Set {
-            top_left: "+",
-            top_right: "+",
-            bottom_left: "+",
-            bottom_right: "+",
-            vertical_left: "|",
-            vertical_right: "|",
-            horizontal_top: "-",
-            horizontal_bottom: "-",
-        })
+        block.border_set(bitefoundry_tui_chrome::ASCII_BORDER_SET)
     } else {
         block
     }
 }
+
+pub(super) use modal_border as chrome_border;
 
 pub(super) fn truncate_chrome(text: &str, width: usize, ascii: bool) -> String {
     let mut label = truncate_width(text, width);
@@ -541,7 +533,9 @@ fn draw_status_bar(
         format!(" ↻ {} notes · {} tags ", app.notes.len(), app.tags.len())
     };
     let stats_w = stats_right.width() as u16;
-    let left_limit = if area.width > stats_w + 10 {
+    let narrow = area.width < 80;
+    let show_stats = !narrow && area.width > stats_w + 10;
+    let left_limit = if show_stats {
         area.x + area.width.saturating_sub(stats_w)
     } else {
         area.x + area.width
@@ -573,13 +567,29 @@ fn draw_status_bar(
             ("H HTML", Some(ButtonId::HtmlPreview)),
         ],
     };
+    let graph_toggle = if ui.canvas_mode == CanvasMode::Graph {
+        "g r Note"
+    } else {
+        "g r Graph"
+    };
+    let compact_items = [
+        ("/ Search", Some(ButtonId::QuickSwitcher)),
+        (graph_toggle, Some(ButtonId::ToggleGraph)),
+        (", Cfg", Some(ButtonId::Settings)),
+        ("T Theme", None),
+        ("? Help", Some(ButtonId::Help)),
+    ];
+    let base_items = if narrow { &compact_items } else { base_items };
 
     let sep_glyph = if ui.icons.is_ascii() { " | " } else { " · " };
     let mut items: Vec<(&str, Option<ButtonId>)> = Vec::with_capacity(base_items.len() + 1);
-    if ui.zoomed_pane.is_some() {
+    if ui.zoomed_pane.is_some() && !narrow {
         items.push(("[z] Unzoom", Some(ButtonId::ToggleZoom)));
     }
     items.extend_from_slice(base_items);
+    if ui.zoomed_pane.is_some() && narrow {
+        items.push(("[z] Unzoom", Some(ButtonId::ToggleZoom)));
+    }
 
     let mut cur_x = area.x.saturating_add(1);
     let mut spans: Vec<Span<'static>> = vec![Span::raw(" ")];
@@ -606,7 +616,7 @@ fn draw_status_bar(
         Rect::new(area.x, area.y, left_limit.saturating_sub(area.x), 1),
     );
 
-    if area.width > stats_w + 10 {
+    if show_stats {
         let rx = area.x + area.width - stats_w;
         frame.render_widget(
             Paragraph::new(Span::styled(stats_right, theme.subtle_style()))

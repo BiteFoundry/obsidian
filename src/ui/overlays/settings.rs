@@ -15,6 +15,7 @@ use crate::{
         app::{AppState, UiState},
         hitmap::{HitMap, HitTarget},
         overlays::{centered_rect, OverlayKind, OverlayOutcome},
+        render::modal_border,
     },
 };
 
@@ -130,17 +131,21 @@ impl SettingsOverlay {
         hitmap: &mut HitMap,
     ) {
         let theme = &ui.theme;
+        let ascii = ui.icons.is_ascii();
         let rect = centered_rect(area, area.width.saturating_sub(6).clamp(44, 78), 17);
         bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
-        let block = Block::default()
+        let block = modal_border(Block::default().border_type(BorderType::Rounded), ascii)
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
             .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
             .border_style(theme.border_style(true))
             .title(Line::from(Span::styled(
-                " Settings · Enter/←/→ Change · Esc Close ",
+                if ascii {
+                    " Settings | Enter/Left/Right Change | Esc Close "
+                } else {
+                    " Settings · Enter/←/→ Change · Esc Close "
+                },
                 theme.title(true),
             )));
         let inner = block.inner(rect);
@@ -185,6 +190,8 @@ impl SettingsOverlay {
             ("Image Protocol", self.image_protocol.label().to_string()),
         ];
 
+        let marker = if ascii { " > " } else { " ▸ " };
+        let (left, right) = if ascii { ("<", ">") } else { ("‹", "›") };
         for (idx, (label, value)) in rows.iter().enumerate() {
             let y = inner.y + 1 + idx as u16;
             if y >= inner.y + inner.height.saturating_sub(4) {
@@ -194,7 +201,7 @@ impl SettingsOverlay {
             let is_sel = idx == self.selected;
             let line = Line::from(vec![
                 Span::styled(
-                    if is_sel { " ▸ " } else { "   " },
+                    if is_sel { marker } else { "   " },
                     Style::default()
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
@@ -210,7 +217,7 @@ impl SettingsOverlay {
                         }),
                 ),
                 Span::styled(
-                    format!("‹ {value} ›"),
+                    format!("{left} {value} {right}"),
                     Style::default()
                         .fg(theme.accent_soft)
                         .add_modifier(Modifier::BOLD),
