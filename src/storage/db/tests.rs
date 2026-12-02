@@ -26,6 +26,7 @@ fn corrupt_header_is_quarantined_and_reopened() {
         .unwrap();
     fs::write(tmp.path().join("index.db-wal"), b"dummy wal").unwrap();
     fs::write(tmp.path().join("index.db-shm"), b"dummy shm").unwrap();
+    fs::write(tmp.path().join("index.db-journal"), b"\0journal").unwrap();
 
     let storage = Storage::open(&db_path).unwrap();
     let backup_name = fs::read_dir(tmp.path())
@@ -40,6 +41,10 @@ fn corrupt_header_is_quarantined_and_reopened() {
     assert!(fs::read(tmp.path().join(&backup_name))
         .unwrap()
         .starts_with(&[0u8; 4096]));
+    assert_eq!(
+        fs::read(tmp.path().join(format!("{backup_name}-journal"))).unwrap(),
+        b"\0journal"
+    );
     assert_ne!(
         fs::read(tmp.path().join("index.db-wal")).ok().as_deref(),
         Some(b"dummy wal".as_slice())
