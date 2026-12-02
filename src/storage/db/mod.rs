@@ -22,8 +22,9 @@ pub use search::should_use_short_cjk_like;
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{anyhow, Result};
@@ -53,8 +54,33 @@ pub struct Storage {
 impl Storage {
     pub fn open(path: &Path) -> Result<Self> {
         ensure_parent(path)?;
-        let pool = SqlitePool::open(path)?;
-        Self::from_pool(pool)
+        match SqlitePool::open(path).and_then(Self::from_pool) {
+            Err(err) if bitefoundry_sqlite::is_corruption_error(&err) && path.exists() => {
+                let timestamp = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis();
+                let mut backup = path.as_os_str().to_os_string();
+                backup.push(format!(".corrupt-{timestamp}"));
+                let backup = PathBuf::from(backup);
+                if std::fs::rename(path, &backup).is_err() {
+                    return Err(err);
+                }
+                for suffix in ["-wal", "-shm"] {
+                    let mut original_sidecar = path.as_os_str().to_os_string();
+                    let mut backup_sidecar = backup.as_os_str().to_os_string();
+                    original_sidecar.push(suffix);
+                    backup_sidecar.push(suffix);
+                    let _ = std::fs::rename(original_sidecar, backup_sidecar);
+                }
+                eprintln!(
+                    "Warning: moved corrupt SQLite index to {}; opening a fresh index.",
+                    backup.display()
+                );
+                SqlitePool::open(path).and_then(Self::from_pool)
+            }
+            result => result,
+        }
     }
 
     pub fn open_default() -> Result<Self> {
