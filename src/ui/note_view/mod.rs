@@ -60,14 +60,14 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
         let msg = vec![
             Line::from(""),
             Line::from(Span::styled(
-                "   ◆ Obsidian Terminal Workspace",
+                format!("   {} Obsidian Terminal Workspace", ui.icons.bullet),
                 Style::default()
                     .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             )),
             Line::from(""),
             Line::from(Span::styled(
-                "   Press Ctrl+O to open a note, D for Today's Daily Note, n to create a note, or G for Knowledge Graph.",
+                "   Press / to find a note, D for Today's Daily Note, n to create a note, or g r for Knowledge Graph.",
                 theme.muted_style(),
             )),
         ];

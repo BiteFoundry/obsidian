@@ -2,7 +2,7 @@
 source: tests/tui_snapshots.rs
 expression: rendered
 ---
-[◧] ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC         [Graph G] [Daily D] [Backlinks B] [Cfg ,] [? Help]
+[◧] ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC       [Graph g r] [Daily D] [Backlinks B] [Cfg ,] [? Help]
  1F  2T  3M  4O  5T    │ Q4 Architecture RFC ★                                            │ ← Linked Mentions (5)
  Files (8)             │ [★ Mark] [w Wide] [a Append] [n New] [✎ Edit] [u Links]          │ ▪ 2026-11-20
  ▾ Daily Notes (1)     │ [h Hrefs] [v Img] [H: HTML]                                      │   Review Q4 Architecture R…
@@ -37,4 +37,4 @@ expression: rendered
                        │                                                                  │  Words: 66  Tags: 3
                        │                                                                  │  In: 5  Out: 4  Tasks: 1/3
                        │                                                                  │  Updated: —
- Ctrl+O Switch · G Graph · D Daily · a Append · n New · e Edit · u Links · h Hrefs · v Img · H HTML ↻ 8 notes · 13 tags
+ / Search · g r Graph · D Daily · a Append · n New · e Edit · , Settings · T Theme · u Links        ↻ 8 notes · 13 tags

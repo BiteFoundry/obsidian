@@ -143,7 +143,7 @@ fn test_inline_editor_renders_header_pills_syntax_highlighting_click_to_cursor_a
     );
     let screen = buffer_text(&terminal);
     assert!(screen.contains("✎ EDITING"));
-    assert!(screen.contains("✓ Live Saved"));
+    assert!(screen.contains("✓ Auto-saved"));
     assert!(screen.contains("[Render]"));
     assert!(screen.contains("[✓ Done]"));
     assert!(screen.contains("[Ctrl+S Save]"));

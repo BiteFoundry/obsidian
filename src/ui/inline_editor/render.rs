@@ -179,7 +179,7 @@ impl InlineNoteEditor {
     fn draw_header_bar(&self, frame: &mut Frame, area: Rect, theme: &Theme, hitmap: &mut HitMap) {
         let header_bg = theme.bg_header;
         let (status_full, status_short, status_color) = match &self.save_status {
-            InlineSaveStatus::Saved => ("✓ Live Saved", "✓ Saved", theme.success),
+            InlineSaveStatus::Saved => ("✓ Auto-saved", "✓ Auto-saved", theme.success),
             InlineSaveStatus::Editing => ("● Editing...", "● Editing", theme.warning),
             InlineSaveStatus::Conflict(ExternalConflict::Modified) => {
                 ("⚠ Conflict: modified on disk", "⚠ Conflict", theme.error)

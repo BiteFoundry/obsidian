@@ -132,7 +132,8 @@ pub(super) fn render_block_into(
         } => render_task_block(ctx, &meta, *checked, *indent, spans, *line_no, out),
         NoteBlock::BulletItem { indent, spans, .. } => {
             let pad = " ".repeat((*indent).min(8));
-            render_list_item_block(ctx, &meta, format!("{pad}  • "), spans, out);
+            let bullet = if ctx.ui.icons.is_ascii() { "-" } else { "•" };
+            render_list_item_block(ctx, &meta, format!("{pad}  {bullet} "), spans, out);
         }
         NoteBlock::NumberedItem {
             number,
@@ -201,6 +202,7 @@ fn render_heading_block(
     }
     let theme = ctx.theme;
     let prefix = match level {
+        1 if ctx.ui.icons.is_ascii() => "# ",
         1 => "▍ ",
         2 => "## ",
         3 => "### ",
@@ -259,7 +261,11 @@ fn render_paragraph_block(
     let mut first_pfx = meta.outer_prefix.to_vec();
     if meta.top_level && meta.is_sel {
         first_pfx.push(Span::styled(
-            "▎ ",
+            if ctx.ui.icons.is_ascii() {
+                "| "
+            } else {
+                "▎ "
+            },
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
@@ -287,12 +293,17 @@ fn render_display_math_block(
 ) {
     let theme = ctx.theme;
     let width = ctx.width;
+    let (top_border, side_border, bottom_border) = if ctx.ui.icons.is_ascii() {
+        ("+- math", "| ", "+-")
+    } else {
+        ("┌─ math", "│ ", "└─")
+    };
     let outer_pfx = WrapPrefix {
         first: meta.outer_prefix,
         cont: meta.outer_prefix,
     };
     let top = wrap_styled_spans(
-        &[Span::styled("┌─ math", theme.muted_style())],
+        &[Span::styled(top_border, theme.muted_style())],
         width,
         outer_pfx,
     );
@@ -302,7 +313,7 @@ fn render_display_math_block(
         .fg(theme.accent_soft)
         .add_modifier(Modifier::ITALIC);
     let mut body_pfx = meta.outer_prefix.to_vec();
-    body_pfx.push(Span::styled("│ ", Style::default().fg(theme.border)));
+    body_pfx.push(Span::styled(side_border, Style::default().fg(theme.border)));
     let trimmed = text.trim_matches('\n');
     let body = wrap_styled_spans(
         &[Span::styled(trimmed.to_string(), math_style)],
@@ -314,7 +325,11 @@ fn render_display_math_block(
     );
     push_rendered_lines(body, meta.b_idx, false, meta.sel_bg, out);
 
-    let bot = wrap_styled_spans(&[Span::styled("└─", theme.muted_style())], width, outer_pfx);
+    let bot = wrap_styled_spans(
+        &[Span::styled(bottom_border, theme.muted_style())],
+        width,
+        outer_pfx,
+    );
     push_rendered_lines(bot, meta.b_idx, false, meta.sel_bg, out);
     if meta.top_level {
         push_plain(out, Line::from(""), None);
@@ -337,21 +352,32 @@ fn render_callout_block(
     } else {
         theme.bg_card
     };
-    let fold = if collapsed { "▸ " } else { "" };
+    let icons = &ctx.ui.icons;
+    let ascii = icons.is_ascii();
+    let fold = if collapsed {
+        format!("{} ", icons.chevron_right)
+    } else {
+        String::new()
+    };
+    let glyph = if ascii {
+        icons.info
+    } else {
+        callout_kind.glyph()
+    };
     let bar = Span::styled(
-        "┃ ",
+        if ascii { "| " } else { "┃ " },
         Style::default().fg(c_color).add_modifier(Modifier::BOLD),
     );
     let mut nested_prefix = meta.outer_prefix.to_vec();
     nested_prefix.push(bar);
 
     let mut header_content = vec![Span::styled(
-        format!("{fold}{} {} ", callout_kind.glyph(), callout_kind.label()),
+        format!("{fold}{glyph} {} ", callout_kind.label()),
         Style::default().fg(c_color).add_modifier(Modifier::BOLD),
     )];
     if !title.eq_ignore_ascii_case(callout_kind.label()) {
         header_content.push(Span::styled(
-            format!("· {title}"),
+            format!("{} {title}", if ascii { "-" } else { "·" }),
             Style::default()
                 .fg(theme.fg_primary)
                 .add_modifier(Modifier::BOLD),
@@ -395,7 +421,14 @@ fn render_blockquote_block(
 ) {
     let quote_style = ctx.theme.quote_style();
     let mut nested_prefix = meta.outer_prefix.to_vec();
-    nested_prefix.push(Span::styled("▎ ", Style::default().fg(ctx.theme.fg_muted)));
+    nested_prefix.push(Span::styled(
+        if ctx.ui.icons.is_ascii() {
+            "| "
+        } else {
+            "▎ "
+        },
+        Style::default().fg(ctx.theme.fg_muted),
+    ));
     for child in blocks {
         render_block_into(
             ctx,
@@ -427,11 +460,15 @@ fn render_task_block(
     let theme = ctx.theme;
     let pad = " ".repeat(indent.min(8));
     let cursor = if meta.top_level && meta.is_sel {
-        "▸ "
+        ctx.ui.icons.chevron_right
     } else {
-        "  "
+        " "
     };
-    let checkbox = if checked { "☑ " } else { "☐ " };
+    let checkbox = if checked {
+        ctx.ui.icons.check_on
+    } else {
+        ctx.ui.icons.check_off
+    };
     let base_style = if checked {
         theme.muted_style().add_modifier(Modifier::CROSSED_OUT)
     } else {
@@ -440,20 +477,21 @@ fn render_task_block(
     };
     let mut first_pfx = meta.outer_prefix.to_vec();
     first_pfx.push(Span::styled(
-        format!("{pad}{cursor}"),
+        format!("{pad}{cursor} "),
         Style::default()
             .fg(theme.accent)
             .add_modifier(Modifier::BOLD),
     ));
     first_pfx.push(Span::styled(
-        checkbox.to_string(),
+        format!("{checkbox} "),
         Style::default()
             .fg(if checked { theme.success } else { theme.accent })
             .add_modifier(Modifier::BOLD),
     ));
     let marker_w = UnicodeWidthStr::width(pad.as_str())
         + UnicodeWidthStr::width(cursor)
-        + UnicodeWidthStr::width(checkbox);
+        + UnicodeWidthStr::width(checkbox)
+        + 2;
     let mut cont_pfx = meta.outer_prefix.to_vec();
     cont_pfx.push(Span::raw(" ".repeat(marker_w)));
 
@@ -555,7 +593,7 @@ fn render_divider_block(
     let dash_w = ctx.width.saturating_sub(meta.prefix_w).clamp(1, 72);
     let wrapped = wrap_styled_spans(
         &[Span::styled(
-            "─".repeat(dash_w),
+            if ctx.ui.icons.is_ascii() { "-" } else { "─" }.repeat(dash_w),
             Style::default().fg(ctx.theme.divider),
         )],
         ctx.width,

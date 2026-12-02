@@ -265,21 +265,11 @@ impl AppState {
                         self.open_note(ui, &node.id, true);
                     }
                 } else if let Some(d) = &self.active_note {
-                    match d.parsed.blocks.get(ui.canvas_selected_block) {
-                        Some(block) if block.first_wikilink().is_some() => {
-                            self.dispatch_core(Action::FollowSelectedWikilink, ui);
-                        }
-                        Some(NoteBlock::Task { .. }) => {
-                            self.dispatch_core(Action::FollowSelectedWikilink, ui);
-                        }
-                        Some(NoteBlock::ImageEmbed { .. } | NoteBlock::HtmlEmbed { .. }) => {}
-                        Some(block) => {
-                            let target_line = block.line_no().saturating_sub(1);
-                            self.open_inline_edit_at(ui, Some(target_line), None);
-                        }
-                        None => {
-                            self.open_inline_edit_at(ui, Some(0), None);
-                        }
+                    let block = d.parsed.blocks.get(ui.canvas_selected_block);
+                    if block.is_some_and(|block| {
+                        matches!(block, NoteBlock::Task { .. }) || block.first_wikilink().is_some()
+                    }) {
+                        self.dispatch_core(Action::FollowSelectedWikilink, ui);
                     }
                 }
             }
