@@ -39,6 +39,7 @@ impl AppState {
         if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
             return;
         }
+        ui.drag_selection.clear();
         // `unresolved:<name>` is the graph's node ID for a link target that has no note yet.
         let (target, creation_target) = match note_ref.strip_prefix("unresolved:") {
             Some(name) => (name, true),

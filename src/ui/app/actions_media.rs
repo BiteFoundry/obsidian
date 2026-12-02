@@ -111,6 +111,11 @@ impl AppState {
             Action::CopyUrlToClipboard(text) => {
                 copy_to_clipboard(ui, &text, "Copied to clipboard");
             }
+            Action::CopySelectionOrMarkdown if ui.drag_selection.has_selection() => {
+                let text = ui.drag_selection.selected_text().unwrap_or_default();
+                let msg = format!("Copied selection ({} chars)", text.chars().count());
+                copy_to_clipboard(ui, &text, msg);
+            }
             Action::CopySelectionOrMarkdown => {
                 if let Some(d) = &self.active_note {
                     let (payload, label) = match d.parsed.blocks.get(ui.canvas_selected_block) {

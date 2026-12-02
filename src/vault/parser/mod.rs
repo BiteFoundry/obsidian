@@ -288,6 +288,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn closing_bold_after_punctuation_before_cjk_parses_as_bold() {
+        let md = "**M2 (v0.13.0)**는 **\"핵심\"**을 보세요.\n\n`a)**b` (**괄호**)";
+        let parsed = parse_markdown("Cjk.md", "Cjk", md);
+        let [NoteBlock::Paragraph { spans, line_no: 1 }, NoteBlock::Paragraph {
+            spans: tail,
+            line_no: 3,
+        }] = parsed.blocks.as_slice()
+        else {
+            panic!(
+                "expected two paragraphs on lines 1 and 3, got {:?}",
+                parsed.blocks
+            );
+        };
+        let bold: Vec<&str> = spans
+            .iter()
+            .filter_map(|s| match s {
+                InlineSpan::Bold { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bold, ["M2 (v0.13.0)", "\"핵심\""]);
+        assert_eq!(spans_to_plain(spans), "M2 (v0.13.0)는 \"핵심\"을 보세요.");
+        // Inline code stays verbatim and an opening `**` after punctuation still opens.
+        assert!(matches!(&tail[0], InlineSpan::Code { text } if text == "a)**b"));
+        assert!(tail
+            .iter()
+            .any(|s| matches!(s, InlineSpan::Bold { text } if text == "괄호")));
+    }
+
+    #[test]
     fn invalid_frontmatter_delimiters_leave_markdown_in_the_body() {
         let md = "---\n\n## Body heading\n\n**Body paragraph.**\n\n---\n\nAfter the divider.";
         let parsed = parse_markdown("Body.md", "Body", md);

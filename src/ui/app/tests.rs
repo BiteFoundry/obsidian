@@ -1796,18 +1796,18 @@ fn wave_m1_drag_selection_extracts_korean_text_and_preserves_graph_priority() {
     );
     assert!(ui.drag_selection.is_active());
 
-    // Render frame while selection is active: verify REVERSED highlight & buffer snapshot.
+    // Render frame while selection is active: verify REVERSED highlight.
     terminal
         .draw(|f| {
             let _ = ui::draw(f, &app, &mut ui);
         })
         .unwrap();
-    assert!(ui.last_frame_buf.is_some());
     assert!(terminal.backend().buffer()[(pane.x, title_row)]
         .modifier
         .contains(ratatui::style::Modifier::REVERSED));
 
-    // Release -> extracts Korean text, queues OSC 52, and shows toast.
+    // Release commits the selection without copying; explicit Ctrl+C copies the Korean text,
+    // queues OSC 52, and shows a toast.
     app.dispatch(
         Action::MouseUp {
             col: pane.x + 15,
@@ -1815,7 +1815,10 @@ fn wave_m1_drag_selection_extracts_korean_text_and_preserves_graph_priority() {
         },
         &mut ui,
     );
-    assert!(!ui.drag_selection.is_active());
+    assert!(ui.drag_selection.has_selection());
+    assert!(ui.pending_osc52.is_none());
+    press(&mut app, &mut ui, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!ui.should_quit);
     let osc52 = ui
         .pending_osc52
         .as_deref()
@@ -2800,4 +2803,293 @@ fn wave_dd_drag_note_to_folder_and_vault_root_updates_links_and_handles_cancel()
     assert!(ui.overlay.is_some());
     assert!(tmp.path().join("Mover.md").is_file());
     assert!(!tmp.path().join("Archive/Mover.md").exists());
+}
+
+fn press(app: &mut AppState, ui: &mut UiState, code: KeyCode, modifiers: KeyModifiers) {
+    if let Some(action) = ui::event::resolve_key_with_leader(KeyEvent::new(code, modifiers), ui) {
+        app.dispatch(action, ui);
+    }
+}
+
+fn screen_rows(terminal: &Terminal<TestBackend>) -> Vec<String> {
+    let buf = terminal.backend().buffer();
+    (0..buf.area.height)
+        .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+        .collect()
+}
+
+/// Screen cell where the ASCII `needle` starts, if it is visible.
+fn find_on_screen(terminal: &Terminal<TestBackend>, needle: &str) -> Option<(u16, u16)> {
+    let buf = terminal.backend().buffer();
+    (0..buf.area.height).find_map(|y| {
+        let cells: Vec<&str> = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+        (0..cells.len())
+            .find(|&i| cells[i..].concat().starts_with(needle))
+            .map(|x| (x as u16, y))
+    })
+}
+
+/// Drags across seven cells starting at `needle` and releases; returns the start cell.
+fn drag_select(
+    app: &mut AppState,
+    ui: &mut UiState,
+    terminal: &mut Terminal<TestBackend>,
+    needle: &str,
+) -> (u16, u16) {
+    terminal.draw(|f| drop(ui::draw(f, app, ui))).unwrap();
+    let (x, y) = find_on_screen(terminal, needle).expect(needle);
+    app.dispatch(Action::MouseClick { col: x, row: y }, ui);
+    app.dispatch(Action::MouseDrag { col: x + 6, row: y }, ui);
+    terminal.draw(|f| drop(ui::draw(f, app, ui))).unwrap();
+    app.dispatch(Action::MouseUp { col: x + 6, row: y }, ui);
+    (x, y)
+}
+
+#[test]
+fn b3_mouse_up_keeps_selection_until_explicit_copy_or_clear() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Keep.md"), "Body line here.\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "KeepVault");
+    app.open_note(&mut ui, "Keep.md", false);
+    ui.focus = Focus::Canvas;
+    let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
+
+    // Read-only inspector text: `y` is a normal-mode key here, not inline-editor input.
+    let (x, y) = drag_select(&mut app, &mut ui, &mut terminal, "Words:");
+    assert!(ui.inline_editor.is_none());
+    assert!(
+        ui.drag_selection.has_selection(),
+        "mouse-up must keep the selection"
+    );
+    assert!(ui.pending_osc52.is_none(), "mouse-up must not auto-copy");
+    let text = ui.drag_selection.selected_text().unwrap();
+    assert!(text.starts_with("Words"), "{text:?}");
+    let toast = format!("Copied selection ({} chars)", text.chars().count());
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert!(terminal.backend().buffer()[(x, y)]
+        .modifier
+        .contains(ratatui::style::Modifier::REVERSED));
+
+    for (code, mods) in [
+        (KeyCode::Char('c'), KeyModifiers::CONTROL),
+        (KeyCode::Char('y'), KeyModifiers::NONE),
+    ] {
+        ui.pending_osc52 = None;
+        press(&mut app, &mut ui, code, mods);
+        assert!(!ui.should_quit && ui.overlay.is_none() && ui.leader.is_none());
+        assert!(
+            ui.pending_osc52.is_some(),
+            "{code:?} must copy the selection"
+        );
+        assert_eq!(
+            ui.toasts.latest().map(|t| t.message.as_str()),
+            Some(toast.as_str())
+        );
+        assert!(ui.drag_selection.has_selection());
+    }
+
+    press(&mut app, &mut ui, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(
+        !ui.drag_selection.has_selection(),
+        "Esc clears the selection"
+    );
+
+    drag_select(&mut app, &mut ui, &mut terminal, "Words:");
+    assert!(ui.drag_selection.has_selection());
+    app.dispatch(Action::MouseClick { col: x + 2, row: y }, &mut ui);
+    app.dispatch(Action::MouseUp { col: x + 2, row: y }, &mut ui);
+    assert!(
+        !ui.drag_selection.has_selection(),
+        "a plain click clears the selection"
+    );
+
+    // Without a selection, Ctrl+C keeps its quit behavior.
+    press(&mut app, &mut ui, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(ui.should_quit);
+}
+
+#[test]
+fn b3_scrolled_drag_selection_copies_offscreen_top_and_visible_bottom_lines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body: String = (1..=60).map(|n| format!("Line {n:02}\n\n")).collect();
+    fs::write(tmp.path().join("Long.md"), body).unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "LongVault");
+    app.open_note(&mut ui, "Long.md", false);
+    ui.focus = Focus::Canvas;
+    let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+
+    // A plain click on body text opens the inline editor; drag inside the settled editor.
+    let (x, y) = find_on_screen(&terminal, "Line 01").expect("Line 01 visible");
+    app.dispatch(Action::MouseClick { col: x, row: y }, &mut ui);
+    app.dispatch(Action::MouseUp { col: x, row: y }, &mut ui);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert!(ui.inline_editor.is_some());
+    let pane = ui.last_note_content_area;
+    let (x, y) = find_on_screen(&terminal, "Line 01").expect("Line 01 in editor");
+
+    app.dispatch(Action::MouseClick { col: x, row: y }, &mut ui);
+    // Hold the pointer below the pane: every drag event edge-scrolls the note one row.
+    for _ in 0..12 {
+        app.dispatch(
+            Action::MouseDrag {
+                col: x + 7,
+                row: pane.bottom(),
+            },
+            &mut ui,
+        );
+        terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    }
+    let edge_scroll = ui.selection_scroll();
+    // The activating drag only records the viewport; each later edge drag scrolls one row.
+    assert_eq!(edge_scroll, 11, "edge drag must scroll");
+    // A wheel scroll while dragging moves further down.
+    app.dispatch(
+        Action::MouseScrollDown {
+            col: x + 2,
+            row: pane.y + 3,
+        },
+        &mut ui,
+    );
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert!(
+        ui.selection_scroll() > edge_scroll,
+        "wheel must scroll while dragging"
+    );
+    assert!(
+        find_on_screen(&terminal, "Line 01").is_none(),
+        "start row must be scrolled off"
+    );
+    app.dispatch(
+        Action::MouseUp {
+            col: x + 7,
+            row: pane.bottom(),
+        },
+        &mut ui,
+    );
+
+    let rows = screen_rows(&terminal);
+    let bottom_line = (pane.y..pane.bottom())
+        .rev()
+        .find_map(|r| {
+            let row = &rows[r as usize];
+            row.find("Line ").map(|i| row[i..i + 7].to_string())
+        })
+        .expect("a visible Line row");
+
+    press(&mut app, &mut ui, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!ui.should_quit);
+    let text = ui.drag_selection.selected_text().unwrap();
+    assert!(
+        text.starts_with("Line 01"),
+        "off-screen start row missing: {text:?}"
+    );
+    assert!(text.contains("Line 05"), "{text:?}");
+    assert!(
+        text.contains(&bottom_line),
+        "visible bottom {bottom_line:?} missing: {text:?}"
+    );
+    assert_eq!(
+        ui.pending_osc52.as_deref(),
+        Some(bitefoundry_tui_mouse::encode_osc52_auto(&text).as_str())
+    );
+}
+
+#[test]
+fn b4_theme_button_opens_picker_and_html_is_contextual() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Plain.md"), "Just **Markdown**.\n").unwrap();
+    fs::write(
+        tmp.path().join("Rich.md"),
+        "Intro\n\n```html\n<b>hi</b>\n```\n",
+    )
+    .unwrap();
+    fs::create_dir(tmp.path().join("other")).unwrap();
+    fs::write(tmp.path().join("other/page.html"), "<p>unrelated</p>").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "HtmlVault");
+    app.open_note(&mut ui, "Plain.md", false);
+    ui.focus = Focus::Canvas;
+
+    let map = draw_frame(&app, &mut ui, 120, 34);
+    let r = map
+        .region_of(HitTarget::Button(ButtonId::ThemePicker))
+        .expect("T Theme button rect");
+    app.dispatch(
+        Action::MouseClick {
+            col: r.x + 1,
+            row: r.y,
+        },
+        &mut ui,
+    );
+    assert!(matches!(ui.overlay, Some(Overlay::ThemePicker(_))));
+    app.dispatch(Action::CloseOverlay, &mut ui);
+
+    let mut terminal = Terminal::new(TestBackend::new(140, 34)).unwrap();
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    let screen = screen_rows(&terminal).join("\n");
+    assert!(
+        !screen.contains("[H: HTML]") && !screen.contains("H HTML"),
+        "{screen}"
+    );
+
+    app.open_note(&mut ui, "Rich.md", false);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    let screen = screen_rows(&terminal).join("\n");
+    assert!(screen.contains("[H: HTML]"), "note pill missing:\n{screen}");
+    assert!(screen.contains("H HTML"), "footer hint missing:\n{screen}");
+    press(&mut app, &mut ui, KeyCode::Char('H'), KeyModifiers::SHIFT);
+    assert!(matches!(ui.overlay, Some(Overlay::HtmlPreview(_))));
+    app.dispatch(Action::CloseOverlay, &mut ui);
+
+    app.open_note(&mut ui, "Plain.md", false);
+    press(&mut app, &mut ui, KeyCode::Char('H'), KeyModifiers::SHIFT);
+    assert!(
+        ui.overlay.is_none(),
+        "H must not open an unrelated vault .html file"
+    );
+    assert!(ui
+        .toasts
+        .latest()
+        .is_some_and(|t| t.message == "No HTML content in active note"));
+}
+
+#[test]
+fn b1_read_mode_headings_render_without_raw_hash_markers() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("Heads.md"),
+        "Intro.\n\n# Alpha Head\n\n## Beta Head\n\n### Gamma Head\n\n#### Delta Head\n\nBody.\n",
+    )
+    .unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "HeadVault");
+    app.open_note(&mut ui, "Heads.md", false);
+    for ascii in [false, true] {
+        if ascii {
+            ui.icons = bitefoundry_tui_chrome::IconSet::ascii();
+        }
+        let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
+        terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+        let pane = ui.last_note_content_area;
+        let buf = terminal.backend().buffer();
+        let rows: Vec<String> = (pane.y..pane.bottom())
+            .map(|y| {
+                let row: String = (pane.x..pane.right())
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect();
+                row.trim().to_string()
+            })
+            .collect();
+        for head in ["Alpha Head", "Beta Head", "Gamma Head", "Delta Head"] {
+            assert!(
+                rows.iter().any(|r| r == head),
+                "{head} not bare (ascii={ascii}): {rows:?}"
+            );
+        }
+        for raw in ["# ", "## ", "### ", "#### ", "▍ "] {
+            assert!(
+                !rows.iter().any(|r| r.contains(raw)),
+                "raw {raw:?} (ascii={ascii})"
+            );
+        }
+    }
 }

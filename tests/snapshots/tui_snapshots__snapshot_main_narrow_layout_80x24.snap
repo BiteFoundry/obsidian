@@ -5,7 +5,7 @@ expression: rendered
 [◧] ◆ Acme Second Brain ▾ [Graph g r] [Daily D] [Backlinks B] [Cfg ,] [? Help]
  1F  2#  3M  4O  5T  │ Q4 Architecture RFC ★
  Files (8)           │ [★ Mark] [w Wide] [a Append] [n New] [✎ Edit] [u Links]
- ▾ Daily Notes (1)   │ [h Hrefs] [v Img] [H: HTML]
+ ▾ Daily Notes (1)   │ [h Hrefs] [v Img]
    ▪ 2026-11-20      │  created: 2026-11-12   owner: Alex Rivera   status:
  ▾ Engineering (5)   │ active   alias: RFC-042, Core Architecture
    ▪ Benchmarks      │  #architecture   #knowledge-graph   #rust
@@ -15,7 +15,7 @@ expression: rendered
    ▪ Storage Engine  │ ┃ incremental  mtime_ms  indexing and <2ms FTS5 queries.
  ▾ Projects (2)      │
 ▎  ★ Q4 Architectur… │
-   ▪ Release Checkl… │ ## Core Pillars
+   ▪ Release Checkl… │ Core Pillars
                      │   ☑ Incremental SQLite WAL + FTS5 index in SQLite
                      │     Storage
                      │   ☐ Interactive Braille graph renderer in Graph Layout

@@ -6,18 +6,19 @@
 //! 3. Active `ScrollbarDrag`
 //! 4. Domain-specific Knowledge Graph node drag / canvas pan (`CanvasMode::Graph`)
 //! 5. Native sidebar item drag-and-drop (`item_drag`)
-//! 6. Universal buffer-based `DragSelectionState` + clipboard & OSC 52 copy
+//! 6. Universal scroll-aware `DragSelectionState` (copied on explicit `Ctrl+C` / `y`)
 
 mod click;
 mod drag_drop;
 
-use bitefoundry_tui_mouse::{encode_osc52_auto, extract_selection_text, DragDropOutcome, DragStep};
+use bitefoundry_tui_mouse::{DragDropOutcome, DragStep};
 use ratatui::layout::{Position, Rect};
 
 use crate::ui::{
     action::Action,
     hitmap::{ButtonId, DividerId, HitTarget, ScrollId},
     overlays::{Overlay, OverlayKind},
+    sidebar::build_sidebar_entries,
 };
 
 use super::{AppState, CanvasMode, UiState};
@@ -88,8 +89,24 @@ impl AppState {
             return;
         }
 
-        // Priority 5: Universal buffer-based drag text selection (outside Graph drag/pan & item_drag).
-        let _ = ui.drag_selection.on_drag(Position::new(col, row));
+        // Priority 5: Scroll-aware drag text selection (outside Graph drag/pan & item_drag); holding
+        // the pointer past the pane's top/bottom edge scrolls that pane one row per drag event.
+        let pos = Position::new(col, row);
+        let _ = ui.drag_selection.on_drag_at(pos, ui.selection_scroll());
+        // Scroll past the edge only after a render captured the anchor row, so a fast flick
+        // can't scroll the first selected line away unrecorded.
+        let anchor_recorded = matches!(&ui.drag_selection,
+            bitefoundry_tui_mouse::DragSelectionState::Active { lines, anchor_row, .. }
+                if lines.contains_key(anchor_row));
+        let delta = if anchor_recorded {
+            ui.drag_selection.edge_scroll_delta(row)
+        } else {
+            0
+        };
+        if delta != 0 {
+            self.edge_scroll_selection_pane(delta, ui);
+            let _ = ui.drag_selection.on_drag_at(pos, ui.selection_scroll());
+        }
     }
 
     pub(super) fn handle_mouse_up(&mut self, col: u16, row: u16, ui: &mut UiState) {
@@ -150,20 +167,30 @@ impl AppState {
             return;
         }
 
-        // Priority 5: Complete universal buffer drag text selection -> clipboard + OSC 52 + toast.
-        if let Some((pane, anchor, cursor)) = ui.drag_selection.on_up(Position::new(col, row)) {
-            if let Some(buf) = ui.last_frame_buf.as_ref() {
-                let text = extract_selection_text(buf, pane, anchor, cursor);
-                if !text.is_empty() {
-                    if let Ok(mut cb) = arboard::Clipboard::new() {
-                        let _ = cb.set_text(text.clone());
-                    }
-                    ui.pending_osc52 = Some(encode_osc52_auto(&text));
-                    let chars = text.chars().count();
-                    ui.toasts
-                        .success(format!("Copied selection ({chars} chars)"));
-                }
-            }
+        // Priority 5: Commit the drag selection. It stays highlighted (no auto-copy) until
+        // `Ctrl+C` / `y` copies it or `Esc` / a click clears it.
+        let _ = ui
+            .drag_selection
+            .on_up_at(Position::new(col, row), ui.selection_scroll());
+    }
+
+    fn edge_scroll_selection_pane(&mut self, delta: isize, ui: &mut UiState) {
+        let Some(pane) = ui.drag_selection.pane() else {
+            return;
+        };
+        if pane == ui.last_sidebar_inner {
+            let max = build_sidebar_entries(self, ui).len().saturating_sub(1);
+            ui.sidebar_follow_selected = false;
+            ui.sidebar_scroll = ui.sidebar_scroll.saturating_add_signed(delta).min(max);
+        } else if pane == ui.last_inspector_inner {
+            // The inspector windows its rows around the selection; it has no scroll offset.
+        } else if let Some(ed) = ui.inline_editor.as_mut() {
+            ed.follow_cursor = false;
+            ed.scroll_y = ed.scroll_y.saturating_add_signed(delta as i16);
+        } else {
+            // The canvas render clamps this to the note's last page.
+            ui.canvas_follow_selected = false;
+            ui.canvas_scroll = ui.canvas_scroll.saturating_add_signed(delta);
         }
     }
 
@@ -213,10 +240,20 @@ impl AppState {
     }
 
     fn note_selection_pane(ui: &UiState) -> Rect {
-        if ui.last_note_content_area.width > 0 && ui.last_note_content_area.height > 0 {
+        let area = if ui.last_note_content_area.width > 0 && ui.last_note_content_area.height > 0 {
             ui.last_note_content_area
         } else {
             ui.last_canvas_pane_area
+        };
+        match ui.inline_editor {
+            // The inline editor scrolls only its body: below a 1-row header, left of a scrollbar.
+            Some(_) => Rect::new(
+                area.x,
+                area.y.saturating_add(1),
+                area.width.saturating_sub(1),
+                area.height.saturating_sub(1),
+            ),
+            None => area,
         }
     }
 
@@ -231,6 +268,9 @@ impl AppState {
             ButtonId::Help => self.dispatch_core(Action::OpenOverlay(OverlayKind::Help), ui),
             ButtonId::Settings => {
                 self.dispatch_core(Action::OpenOverlay(OverlayKind::Settings), ui);
+            }
+            ButtonId::ThemePicker => {
+                self.dispatch_core(Action::OpenOverlay(OverlayKind::ThemePicker), ui);
             }
             ButtonId::QuickSwitcher => {
                 self.dispatch_core(Action::OpenOverlay(OverlayKind::QuickSwitcher), ui);

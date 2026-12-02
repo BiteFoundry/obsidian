@@ -292,18 +292,6 @@ fn render_print_heading(
     if top_level && !out.is_empty() {
         out.push(Line::from(""));
     }
-    let prefix = match level {
-        1 => {
-            if ctx.ascii() {
-                "# "
-            } else {
-                "▍ "
-            }
-        }
-        2 => "## ",
-        3 => "### ",
-        _ => "#### ",
-    };
     let style = match level {
         1 => Style::default()
             .fg(ctx.theme.accent)
@@ -315,17 +303,13 @@ fn render_print_heading(
             .fg(ctx.theme.fg_primary)
             .add_modifier(Modifier::BOLD),
     };
-    let mut first = outer_prefix.to_vec();
-    first.push(Span::styled(prefix.to_string(), style));
-    let mut cont = outer_prefix.to_vec();
-    cont.push(Span::raw(" ".repeat(UnicodeWidthStr::width(prefix))));
     let rendered = render_inline_spans(spans, ctx.theme, true, style);
     out.extend(wrap_styled_spans(
         &rendered,
         ctx.width,
         WrapPrefix {
-            first: &first,
-            cont: &cont,
+            first: outer_prefix,
+            cont: outer_prefix,
         },
     ));
 }

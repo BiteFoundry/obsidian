@@ -186,6 +186,7 @@ pub enum Action {
         col: u16,
         row: u16,
     },
+    /// Cancels a sidebar drag-and-drop gesture and clears any committed mouse text selection.
     CancelDragDrop,
     MouseMove {
         col: u16,

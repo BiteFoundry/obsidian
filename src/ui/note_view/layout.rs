@@ -37,7 +37,6 @@ pub(super) struct BlockRenderCtx<'a> {
 
 fn push_note_header_lines(
     detail: &NoteDetail,
-    app: &AppState,
     ui: &UiState,
     theme: &Theme,
     width: usize,
@@ -81,8 +80,7 @@ fn push_note_header_lines(
         } else {
             format!("[v Img({})]", detail.images.len())
         };
-        let has_html = note_has_html(detail) || !app.html_files.is_empty();
-        let pills: Vec<(String, bool, ButtonId)> = vec![
+        let mut pills: Vec<(String, bool, ButtonId)> = vec![
             (
                 bm_label.to_string(),
                 detail.summary.is_bookmarked,
@@ -107,8 +105,10 @@ fn push_note_header_lines(
                 ButtonId::ToggleHrefs,
             ),
             (img_label, !detail.images.is_empty(), ButtonId::ImagePreview),
-            ("[H: HTML]".to_string(), has_html, ButtonId::HtmlPreview),
         ];
+        if note_has_html(detail) {
+            pills.push(("[H: HTML]".to_string(), true, ButtonId::HtmlPreview));
+        }
 
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut hit_pills: SmallVec<[(u16, u16, ButtonId); 2]> = SmallVec::new();
@@ -290,7 +290,7 @@ pub(super) fn build_canvas_note_incremental(
     frame: u64,
 ) -> CachedCanvasNote {
     let mut out: Vec<RenderedLine> = Vec::new();
-    push_note_header_lines(detail, app, ui, theme, width, &mut out);
+    push_note_header_lines(detail, ui, theme, width, &mut out);
 
     let env_sig = compute_block_env_sig(app, ui, theme);
     let width_u16 = width.min(u16::MAX as usize) as u16;
@@ -400,7 +400,7 @@ pub(super) fn build_canvas_lines(
     focused: bool,
 ) -> Vec<RenderedLine> {
     let mut out: Vec<RenderedLine> = Vec::new();
-    push_note_header_lines(detail, app, ui, theme, width, &mut out);
+    push_note_header_lines(detail, ui, theme, width, &mut out);
 
     // 3. Rendered Obsidian Markdown blocks
     let mut ctx = BlockRenderCtx {

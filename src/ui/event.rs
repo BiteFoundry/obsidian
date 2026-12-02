@@ -28,6 +28,22 @@ pub fn resolve_key_with_leader(key: KeyEvent, ui: &mut UiState) -> Option<Action
     }
 
     let text_input = ui.is_text_input_active();
+    // A committed mouse selection owns `Ctrl+C` / `y` (copy, never quit) and `Esc` (clear).
+    if ui.overlay.is_none() && ui.drag_selection.has_selection() {
+        let norm = normalize_ime_key(key);
+        let ctrl = norm.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = norm.modifiers.contains(KeyModifiers::ALT);
+        match norm.code {
+            KeyCode::Char('c' | 'C') if ctrl && !alt => {
+                return Some(Action::CopySelectionOrMarkdown)
+            }
+            KeyCode::Char('y') if !ctrl && !alt && !text_input => {
+                return Some(Action::CopySelectionOrMarkdown);
+            }
+            KeyCode::Esc => return Some(Action::CancelDragDrop),
+            _ => {}
+        }
+    }
     let now = Instant::now();
     if let Some(leader) = ui.leader {
         if leader.is_expired(now, WHICH_KEY_TIMEOUT) || ui.overlay.is_some() || text_input {
