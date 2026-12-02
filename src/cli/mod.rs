@@ -129,7 +129,10 @@ pub async fn run(cli: Cli) -> Result<()> {
             };
             serve::run_http_server_with_options(cfg, vault, storage, &bind, port, opts).await
         }
-        Some(Commands::Mcp) => {
+        Some(Commands::Mcp {
+            read_only,
+            max_output_chars,
+        }) => {
             let vault = match cli
                 .vault
                 .as_deref()
@@ -140,7 +143,9 @@ pub async fn run(cli: Cli) -> Result<()> {
                 None => resolve_active_vault(&cfg, None).ok(),
             };
             let storage = Storage::open_default()?;
-            let server = McpServer::new_optional(cfg, vault, storage);
+            let server = McpServer::new_optional(cfg, vault, storage)
+                .with_read_only(read_only)
+                .with_max_output_chars(max_output_chars);
             server.run_stdio().await
         }
         Some(Commands::Alias { action }) => shell_alias::cmd_alias(action, cli.json),
