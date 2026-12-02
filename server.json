@@ -3,7 +3,7 @@
   "name": "io.github.BiteFoundry/obsidian",
   "title": "Obsidian Vault (TUI, CLI & MCP)",
   "description": "Local Obsidian vault MCP server, CLI, and TUI in Rust with Braille graph & safe edits.",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "websiteUrl": "https://bitefoundry.dev/#app-obsidian",
   "repository": {
     "url": "https://github.com/BiteFoundry/obsidian",
