@@ -6,6 +6,7 @@ use bitefoundry_tui_mouse::{
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
+    symbols::border,
     text::{Line, Span},
     widgets::{Block, Paragraph},
     Frame,
@@ -20,6 +21,32 @@ use crate::ui::{
     inspector, note_view, sidebar,
     toast::ToastKind,
 };
+
+pub(super) fn chrome_border(block: Block<'_>, ascii: bool) -> Block<'_> {
+    if ascii {
+        block.border_set(border::Set {
+            top_left: "+",
+            top_right: "+",
+            bottom_left: "+",
+            bottom_right: "+",
+            vertical_left: "|",
+            vertical_right: "|",
+            horizontal_top: "-",
+            horizontal_bottom: "-",
+        })
+    } else {
+        block
+    }
+}
+
+pub(super) fn truncate_chrome(text: &str, width: usize, ascii: bool) -> String {
+    let mut label = truncate_width(text, width);
+    if ascii && text.width() > width && label.ends_with('…') {
+        label.pop();
+        label.push('.');
+    }
+    label
+}
 
 pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
     let area = frame.area();
@@ -178,7 +205,7 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
     // Right-aligned action pills
     let pills: [(&str, bool, ButtonId); 5] = [
         (
-            "Graph G",
+            "Graph g r",
             ui.canvas_mode == CanvasMode::Graph,
             ButtonId::ToggleGraph,
         ),
@@ -194,8 +221,15 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
         .sum::<u16>()
         + 1;
 
+    let show_right = area.width > right_width + 12;
+    let left_width = if show_right {
+        area.width.saturating_sub(right_width)
+    } else {
+        area.width
+    };
     let left_prefix_w = (sidebar_w + vault_w + zoom_w) as usize;
-    let left_avail = area.width.saturating_sub(right_width + 2) as usize;
+    let left_avail = left_width.saturating_sub(2) as usize;
+    let ascii = ui.icons.is_ascii();
     let mut left_spans = vec![
         Span::styled(sidebar_pill, sidebar_style),
         Span::styled(
@@ -221,13 +255,13 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
         left_spans.push(Span::styled(" / ", theme.subtle_style()));
         if !folder.is_empty() && crumb_budget > 20 {
             left_spans.push(Span::styled(
-                truncate_width(folder, crumb_budget / 2),
+                truncate_chrome(folder, crumb_budget / 2, ascii),
                 theme.muted_style(),
             ));
             left_spans.push(Span::styled(" / ", theme.subtle_style()));
         }
         left_spans.push(Span::styled(
-            truncate_width(title, crumb_budget.saturating_sub(6)),
+            truncate_chrome(title, crumb_budget.saturating_sub(6), ascii),
             Style::default()
                 .fg(theme.fg_primary)
                 .add_modifier(Modifier::BOLD),
@@ -236,12 +270,12 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
 
     frame.render_widget(
         Paragraph::new(Line::from(left_spans)).style(Style::default().bg(theme.bg_header)),
-        Rect::new(area.x, area.y, area.width.saturating_sub(right_width), 1),
+        Rect::new(area.x, area.y, left_width, 1),
     );
 
     // Draw right pills
-    if area.width > right_width + 12 {
-        let mut rx = area.x + area.width.saturating_sub(right_width);
+    if show_right {
+        let mut rx = area.x + left_width;
         for (label, active, btn) in pills {
             let text = format!("[{label}]");
             let w = text.width() as u16;
@@ -476,11 +510,15 @@ fn draw_status_bar(
         } else {
             area.x + area.width
         };
-        let hint =
-            " Esc Done · Ctrl+M Render/Live/Src · Ctrl+S Save · Ctrl+Z/Y Undo/Redo · Ctrl+V Paste · Ctrl+E External $EDITOR";
+        let ascii = ui.icons.is_ascii();
+        let hint = if ascii {
+            " Esc Done | Ctrl+M Render/Live/Src | Ctrl+S Save | Ctrl+Z/Y Undo/Redo | Ctrl+V Paste | Ctrl+E External $EDITOR"
+        } else {
+            " Esc Done · Ctrl+M Render/Live/Src · Ctrl+S Save · Ctrl+Z/Y Undo/Redo · Ctrl+V Paste · Ctrl+E External $EDITOR"
+        };
         frame.render_widget(
             Paragraph::new(Span::styled(
-                truncate_width(hint, left_limit.saturating_sub(area.x) as usize),
+                truncate_chrome(hint, left_limit.saturating_sub(area.x) as usize, ascii),
                 theme.muted_style(),
             ))
             .style(Style::default().bg(theme.bg_header)),
@@ -511,26 +549,28 @@ fn draw_status_bar(
 
     let base_items: &[(&str, Option<ButtonId>)] = match ui.canvas_mode {
         CanvasMode::Graph => &[
-            ("G Note", Some(ButtonId::ToggleGraph)),
+            ("g n Note", Some(ButtonId::ToggleGraph)),
             ("l Local/Global", Some(ButtonId::GraphToggleScope)),
             ("+/- Zoom", None),
             ("0/r Reset", Some(ButtonId::GraphResetView)),
             ("[/] Depth", None),
-            ("Ctrl+O Switch", Some(ButtonId::QuickSwitcher)),
-            ("Ctrl+, Theme", Some(ButtonId::Settings)),
+            ("/ Search", Some(ButtonId::QuickSwitcher)),
+            (", Settings", Some(ButtonId::Settings)),
+            ("T Theme", None),
         ],
         CanvasMode::Note => &[
-            ("Ctrl+O Switch", Some(ButtonId::QuickSwitcher)),
-            ("G Graph", Some(ButtonId::ToggleGraph)),
+            ("/ Search", Some(ButtonId::QuickSwitcher)),
+            ("g r Graph", Some(ButtonId::ToggleGraph)),
             ("D Daily", Some(ButtonId::OpenDaily)),
             ("a Append", Some(ButtonId::QuickAppend)),
             ("n New", Some(ButtonId::NewNote)),
             ("e Edit", Some(ButtonId::EditNote)),
+            (", Settings", Some(ButtonId::Settings)),
+            ("T Theme", None),
             ("u Links", Some(ButtonId::LinkExtractor)),
             ("h Hrefs", Some(ButtonId::ToggleHrefs)),
             ("v Img", Some(ButtonId::ImagePreview)),
             ("H HTML", Some(ButtonId::HtmlPreview)),
-            ("Ctrl+, Theme", Some(ButtonId::Settings)),
         ],
     };
 

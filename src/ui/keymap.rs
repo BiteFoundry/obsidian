@@ -109,6 +109,8 @@ impl KeyMap {
         match key.code {
             KeyCode::Char('q') => Some(KeyCommand::Quit),
             KeyCode::Char('?') => Some(KeyCommand::Help),
+            KeyCode::Char('/') => Some(KeyCommand::QuickSwitcher),
+            KeyCode::Char(',') => Some(KeyCommand::Settings),
             KeyCode::Char('z') | KeyCode::Char('Z') => Some(KeyCommand::ToggleZoom),
             KeyCode::Char('[') => Some(KeyCommand::ToggleSidebar),
             KeyCode::Char('g') => Some(KeyCommand::StartLeader('g')),
@@ -131,5 +133,27 @@ impl KeyMap {
             KeyCode::Char('r') => Some(KeyCommand::Refresh),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_and_settings_shortcuts_preserve_text_input() {
+        for (code, command) in [
+            ('/', KeyCommand::QuickSwitcher),
+            (',', KeyCommand::Settings),
+        ] {
+            let key = KeyEvent::new(KeyCode::Char(code), KeyModifiers::NONE);
+            assert_eq!(KeyMap.resolve_global(&key, false), Some(command));
+            assert_eq!(KeyMap.resolve_global(&key, true), None);
+        }
+        let alias = KeyEvent::new(KeyCode::Char(','), KeyModifiers::CONTROL);
+        assert_eq!(
+            KeyMap.resolve_global(&alias, false),
+            Some(KeyCommand::Settings)
+        );
     }
 }

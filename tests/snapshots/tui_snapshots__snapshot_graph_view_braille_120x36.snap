@@ -2,9 +2,9 @@
 source: tests/tui_snapshots.rs
 expression: rendered
 ---
-[◧] ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC         [Graph G] [Daily D] [Backlinks B] [Cfg ,] [? Help]
- 1F  2T  3M  4O  5T    │ ◉ Local Graph · Depth …  8 nodes[-] 100% [+] [Reset] [l Local ▾] │ ← Linked Mentions (5)
- Files (8)             │   ◉ Focal  ● 1-hop  ○ 2-hop  ◌ Ghost    [Wheel/+/-] Zoom  [0/r] R│ ▪ 2026-11-20
+[◧] ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC       [Graph g r] [Daily D] [Backlinks B] [Cfg ,] [? Help]
+ 1F  2T  3M  4O  5T    │ ◉ Local Graph · Depth…  8 nodes [-] 100% [+] [Reset] [l Local ▾] │ ← Linked Mentions (5)
+ Files (8)             │   ◉ Focal  ● 1-hop  ○ 2-hop  ◌ Ghost    [Wheel/+/-] Zoom         │ ▪ 2026-11-20
  ▾ Daily Notes (1)     │                                                                  │   Review Q4 Architecture R…
    ▪ 2026-11-20        │                                                                  │ ▪ Graph Layout
  ▾ Engineering (5)     │                                                                  │   Deterministic radial + F…
@@ -36,5 +36,5 @@ expression: rendered
                        │                                                                  │ ◈ Note Stats
                        │                                                                  │  Words: 66  Tags: 3
                        │──────────────────────────────────────────────────────────────────│  In: 5  Out: 4  Tasks: 1/3
-                       │ Selected: Storage Engine   (in: 5 · out: 4)    #architecture   #p│  Updated: —
- G Note · l Local/Global · +/- Zoom · 0/r Reset · [/] Depth · Ctrl+O Switch · Ctrl+, Theme          ↻ 8 notes · 13 tags
+                       │ Selected: Storage Engine   (in: 5 · out: 4)    #architecture     │  Updated: —
+ g n Note · l Local/Global · +/- Zoom · 0/r Reset · [/] Depth · / Search · , Settings · T Theme     ↻ 8 notes · 13 tags

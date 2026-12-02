@@ -365,14 +365,14 @@ pub fn init_starter_vault(dir: &Path) -> Result<VaultProfile> {
             "---\ncreated: {today}\ntags: [welcome, second-brain]\naliases: [Home, Index]\n---\n\n\
 # Welcome to Your Vault\n\n\
 > [!tip] Keyboard-First Knowledge Graph\n\
-> Press `G` for interactive Knowledge Graph View, `Ctrl+O` for Quick Switcher, `D` for Today's Daily Note, and `B` for Backlinks.\n\n\
+> Press `g r` for interactive Knowledge Graph View, `Ctrl+O` for Quick Switcher, `D` for Today's Daily Note, and `B` for Backlinks.\n\n\
 ## Quick Links\n\n\
 - [[Daily Notes/{today}|Today's Daily Note]]\n\
 - [[Getting Started]]\n\n\
 ## Starter Checklist\n\n\
 - [x] Initialize local Obsidian vault\n\
 - [ ] Explore [[Getting Started]] and link your first notes\n\
-- [ ] Press `G` to inspect the live knowledge graph\n"
+- [ ] Press `g r` to inspect the live knowledge graph\n"
         );
         write_atomic(&welcome_path, welcome.as_bytes())?;
     }

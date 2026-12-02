@@ -592,7 +592,7 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
         .map(|c| c.symbol())
         .collect();
     assert!(initial_screen.contains("✎ EDITING"));
-    assert!(initial_screen.contains("✓ Live Saved"));
+    assert!(initial_screen.contains("✓ Auto-saved"));
     assert!(initial_screen.contains("Linked Mentions"));
     assert!(initial_screen.contains("Files ("));
     assert!(ui.cursor_pos.is_some());

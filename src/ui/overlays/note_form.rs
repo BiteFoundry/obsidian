@@ -211,23 +211,63 @@ impl NoteFormOverlay {
                     Rect::new(inner.x, inner.y + 1, inner.width, 1),
                 );
 
-                let input = Line::from(vec![
-                    Span::styled(
-                        " > ",
-                        Style::default()
-                            .fg(theme.accent)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        format!("{}▏", self.text),
-                        Style::default().fg(theme.fg_primary),
-                    ),
-                ]);
+                let prefix_style = Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD);
+                let text_style = Style::default().fg(theme.fg_primary);
+                let cursor = if ui.icons.is_ascii() { "|" } else { "▏" };
+                let mut pasted = self.text.rsplit('\n').take(3).peekable();
+                let mut input = Vec::with_capacity(3);
+                while let Some(text) = pasted.next() {
+                    let prefix = if pasted.peek().is_none() {
+                        " > "
+                    } else {
+                        "   "
+                    };
+                    let suffix = if input.is_empty() { cursor } else { "" };
+                    input.push(Line::from(vec![
+                        Span::styled(prefix, prefix_style),
+                        Span::styled(format!("{text}{suffix}"), text_style),
+                    ]));
+                }
+                input.reverse();
                 frame.render_widget(
                     Paragraph::new(input).style(Style::default().bg(theme.bg_composer)),
                     Rect::new(inner.x, inner.y + 3, inner.width, 3),
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    use super::*;
+    use crate::config::AppConfig;
+
+    #[test]
+    fn quick_append_renders_pasted_lines_on_separate_rows() {
+        let mut form = NoteFormOverlay::quick_append("A note".into());
+        form.handle(&Action::Paste("Line one\nLine two\nLine three".into()));
+        let mut ui = UiState::from_config(&AppConfig::default());
+        ui.icons = bitefoundry_tui_chrome::IconSet::unicode();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| form.draw(frame, frame.area(), &ui, &mut HitMap::new()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let lines: Vec<String> = buffer
+            .content
+            .chunks(80)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+            .collect();
+        let start = lines
+            .iter()
+            .position(|line| line.contains(" > Line one"))
+            .unwrap();
+        assert!(lines[start + 1].contains("   Line two"));
+        assert!(lines[start + 2].contains("   Line three▏"));
     }
 }

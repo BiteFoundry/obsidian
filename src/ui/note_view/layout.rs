@@ -59,7 +59,14 @@ fn push_note_header_lines(
 
     // 1b. Interactive Note Action Pill Bar (Bookmark, Width, Append, New, Edit, Links, Hrefs, Img)
     {
-        let bm_label = if detail.summary.is_bookmarked {
+        let ascii = ui.icons.is_ascii();
+        let bm_label = if ascii {
+            if detail.summary.is_bookmarked {
+                "[* Mark]"
+            } else {
+                "[b Mark]"
+            }
+        } else if detail.summary.is_bookmarked {
             "[★ Mark]"
         } else {
             "[☆ Mark]"
@@ -87,7 +94,11 @@ fn push_note_header_lines(
             ),
             ("[a Append]".to_string(), false, ButtonId::QuickAppend),
             ("[n New]".to_string(), false, ButtonId::NewNote),
-            ("[✎ Edit]".to_string(), false, ButtonId::EditNote),
+            (
+                if ascii { "[e Edit]" } else { "[✎ Edit]" }.to_string(),
+                false,
+                ButtonId::EditNote,
+            ),
             ("[u Links]".to_string(), false, ButtonId::LinkExtractor),
             (
                 "[h Hrefs]".to_string(),
@@ -261,7 +272,7 @@ fn push_note_header_lines(
     push_plain(
         out,
         Line::from(Span::styled(
-            "─".repeat(width.min(84)),
+            if ui.icons.is_ascii() { "-" } else { "─" }.repeat(width.min(84)),
             Style::default().fg(theme.divider),
         )),
         None,

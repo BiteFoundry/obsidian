@@ -1,6 +1,6 @@
-//! Obsidian Quick Switcher & Command Palette (`Ctrl+O` / `Ctrl+K` / `Ctrl+P`).
+//! Obsidian Quick Switcher & Command Palette (`/` / `Ctrl+O` / `Ctrl+K` / `Ctrl+P`).
 //!
-//! Fuzzy searches notes (by title, path, tags, aliases) plus workspace commands (`>` prefix or inline).
+//! Fuzzy searches note metadata and full-text indexes, plus commands (`>` prefix or inline).
 
 use ratatui::{
     layout::Rect,
@@ -77,6 +77,32 @@ impl QuickSwitcherOverlay {
             scored.sort_by_key(|a| std::cmp::Reverse(a.0));
             out.extend(scored.into_iter().take(40).map(|(_, item)| item));
 
+            if needle.chars().count() >= 2 {
+                for hit in app
+                    .storage
+                    .search_notes(&app.active_vault.id, raw, 20)
+                    .unwrap_or_default()
+                {
+                    if out.iter().any(|item| {
+                        matches!(item, SwitcherItem::Note { rel_path, .. } if *rel_path == hit.rel_path)
+                    }) {
+                        continue;
+                    }
+                    let backlinks = app
+                        .notes
+                        .iter()
+                        .find(|note| note.rel_path == hit.rel_path)
+                        .map_or(0, |note| note.backlink_count);
+                    out.push(SwitcherItem::Note {
+                        rel_path: hit.rel_path,
+                        title: hit.title,
+                        folder: hit.folder,
+                        tags: hit.tags,
+                        backlinks,
+                    });
+                }
+            }
+
             for h in &app.html_files {
                 if needle.is_empty()
                     || h.title.to_ascii_lowercase().contains(&needle)
@@ -115,11 +141,12 @@ impl QuickSwitcherOverlay {
     }
 
     pub fn handle(&mut self, action: &Action, app: &AppState) -> OverlayOutcome {
-        let list = self.items(app);
+        let items = || self.items(app);
         match action {
             Action::CloseOverlay => OverlayOutcome::Close,
             Action::Quit | Action::QuitConfirm => OverlayOutcome::NotHandled,
             Action::MoveUp => {
+                let list = items();
                 if !list.is_empty() {
                     let cur = self.selected.min(list.len() - 1);
                     self.selected = (cur + list.len() - 1) % list.len();
@@ -127,6 +154,7 @@ impl QuickSwitcherOverlay {
                 OverlayOutcome::Handled
             }
             Action::MoveDown | Action::Tab => {
+                let list = items();
                 if !list.is_empty() {
                     let cur = self.selected.min(list.len() - 1);
                     self.selected = (cur + 1) % list.len();
@@ -134,6 +162,7 @@ impl QuickSwitcherOverlay {
                 OverlayOutcome::Handled
             }
             Action::MouseScrollUp { .. } => {
+                let list = items();
                 if !list.is_empty() {
                     let cur = self.selected.min(list.len() - 1);
                     self.selected = cur.saturating_sub(1);
@@ -141,6 +170,7 @@ impl QuickSwitcherOverlay {
                 OverlayOutcome::Handled
             }
             Action::MouseScrollDown { .. } => {
+                let list = items();
                 if !list.is_empty() {
                     let cur = self.selected.min(list.len() - 1);
                     self.selected = (cur + 1).min(list.len() - 1);
@@ -167,6 +197,7 @@ impl QuickSwitcherOverlay {
                 OverlayOutcome::Handled
             }
             Action::Activate | Action::OverlaySubmit => {
+                let list = items();
                 if list.is_empty() {
                     return OverlayOutcome::Close;
                 }
@@ -208,7 +239,7 @@ impl QuickSwitcherOverlay {
             .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
             .border_style(theme.border_style(true))
             .title(Line::from(Span::styled(
-                " Quick Switcher · Type note name or >command · Enter Open ",
+                " Quick Switcher · Enter Open ",
                 theme.title(true),
             )));
         let inner = block.inner(rect);
@@ -227,7 +258,10 @@ impl QuickSwitcherOverlay {
                     .add_modifier(Modifier::BOLD),
             ),
             if self.query.is_empty() {
-                Span::styled("Find a note or run >command...", theme.muted_style())
+                Span::styled(
+                    "Find notes (title or body) or >command...",
+                    theme.muted_style(),
+                )
             } else {
                 Span::styled(
                     format!("{}▏", self.query),
