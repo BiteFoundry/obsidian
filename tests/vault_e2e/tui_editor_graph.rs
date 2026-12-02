@@ -877,7 +877,9 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
         },
         &mut ui,
     );
-    assert_eq!(ui.sidebar_selected, 1);
+    assert_eq!(ui.sidebar_scroll, 3);
+    assert_eq!(ui.sidebar_selected, 0);
+    assert_eq!(ui.inline_editor.as_ref().unwrap().scroll_y, 9);
 
     // Click inside InlineEditorBody places cursor on that line/col
     let body_rect = ui
@@ -1099,7 +1101,8 @@ fn test_graph_stability_click_hover_cursor_centered_wheel_zoom_pan_and_keys() {
         &mut ui,
     );
     assert_eq!(ui.graph_sim.zoom, zoom_before_sidebar_scroll);
-    assert_eq!(ui.sidebar_selected, 1);
+    assert_eq!(ui.sidebar_scroll, 3);
+    assert_eq!(ui.sidebar_selected, 0);
 
     // 4. Dragging empty GraphCanvas pans smoothly
     let pan_before = (ui.graph_sim.pan_x, ui.graph_sim.pan_y);

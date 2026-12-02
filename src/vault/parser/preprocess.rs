@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use bitefoundry_html::pulldown_cmark::{Event, Parser, Tag};
+
 use super::link_spans::{find_inline_code_end, is_code_fence_opener};
 
 pub(super) fn compute_line_starts(text: &str) -> Vec<usize> {
@@ -23,9 +25,10 @@ pub(super) fn line_index_at(line_starts: &[usize], byte_offset: usize) -> usize 
 /// 1. Strips non-newline characters inside paired `%%...%%` comments.
 /// 2. Escapes unescaped `|` inside `[[...]]` / `![[...]]` on table-like lines so `pulldown-cmark`
 ///    never splits `| **Bold** [[Note|Alias]] |` across columns.
+/// 3. Escapes unclosed HTML comment openers to keep subsequent Markdown visible.
 pub(super) fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
     if !body.contains("%%") && (!body.contains("[[") || !body.contains('|')) {
-        return Cow::Borrowed(body);
+        return escape_unclosed_html_comments(Cow::Borrowed(body));
     }
     let mut out = String::with_capacity(body.len());
     let bytes = body.as_bytes();
@@ -104,7 +107,67 @@ pub(super) fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
         i += ch.len_utf8();
     }
 
-    Cow::Owned(out)
+    escape_unclosed_html_comments(Cow::Owned(out))
+}
+
+fn escape_unclosed_html_comments(body: Cow<'_, str>) -> Cow<'_, str> {
+    let Some(last_open) = body.rfind("<!--") else {
+        return body;
+    };
+    let last_close = body.rfind("-->").unwrap_or(0);
+    if last_open + 4 <= last_close {
+        return body;
+    }
+
+    let mut escaped = String::with_capacity(body.len());
+    let mut escapes = Vec::new();
+    let mut copied = 0;
+    for (offset, _) in body
+        .match_indices("<!--")
+        .filter(|(i, _)| i + 4 > last_close)
+    {
+        let backslashes = body.as_bytes()[..offset]
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte == b'\\')
+            .count();
+        if backslashes.is_multiple_of(2) {
+            escaped.push_str(&body[copied..offset]);
+            escapes.push(escaped.len());
+            escaped.push('\\');
+            copied = offset;
+        }
+    }
+    if escapes.is_empty() {
+        return body;
+    }
+    escaped.push_str(&body[copied..]);
+
+    // Escape first so an unclosed comment cannot hide later code ranges from the parser.
+    {
+        let mut code_ranges = Parser::new(&escaped)
+            .into_offset_iter()
+            .filter_map(|(event, range)| {
+                matches!(event, Event::Start(Tag::CodeBlock(_)) | Event::Code(_)).then_some(range)
+            })
+            .peekable();
+        escapes.retain(|offset| {
+            while code_ranges.next_if(|range| range.end <= *offset).is_some() {}
+            code_ranges
+                .peek()
+                .is_some_and(|range| range.contains(offset))
+        });
+    }
+    if !escapes.is_empty() {
+        let mut escapes = escapes.into_iter().peekable();
+        let mut offset = 0;
+        escaped.retain(|ch| {
+            let keep = escapes.next_if_eq(&offset).is_none();
+            offset += ch.len_utf8();
+            keep
+        });
+    }
+    Cow::Owned(escaped)
 }
 
 fn try_consume_fenced_line(

@@ -63,6 +63,41 @@ fn draw_frame(app: &AppState, ui: &mut UiState, width: u16, height: u16) -> HitM
 }
 
 #[test]
+fn sidebar_wheel_scrolls_twenty_visible_rows_without_moving_canvas_focus() {
+    let tmp = tempfile::tempdir().unwrap();
+    for i in 0..50 {
+        fs::write(tmp.path().join(format!("Note{i:02}.md")), "# Note\n").unwrap();
+    }
+    let (mut app, mut ui) = make_harness(tmp.path(), "SidebarScrollVault");
+    ui.focus = Focus::Canvas;
+    let hitmap = draw_frame(&app, &mut ui, 120, 24);
+    let top = hitmap.region_of(HitTarget::SidebarRow(0)).unwrap();
+    assert!(hitmap.region_of(HitTarget::SidebarRow(19)).is_some());
+    assert!(hitmap.region_of(HitTarget::SidebarRow(20)).is_none());
+    let (col, row) = (top.x, top.y);
+
+    app.dispatch(Action::MouseScrollDown { col, row }, &mut ui);
+    assert_eq!(ui.sidebar_scroll, 3);
+    let hitmap = draw_frame(&app, &mut ui, 120, 24);
+    assert_eq!(hitmap.hit(row, col), Some(HitTarget::SidebarRow(3)));
+    assert!(hitmap.region_of(HitTarget::SidebarRow(22)).is_some());
+    assert_eq!(ui.focus, Focus::Canvas);
+    assert_eq!(ui.sidebar_selected, 0);
+
+    app.dispatch(Action::MouseScrollUp { col, row }, &mut ui);
+    assert_eq!(ui.sidebar_scroll, 0);
+    let hitmap = draw_frame(&app, &mut ui, 120, 24);
+    assert_eq!(hitmap.hit(row, col), Some(HitTarget::SidebarRow(0)));
+
+    ui.focus = Focus::Sidebar;
+    app.dispatch(Action::JumpBottom, &mut ui);
+    let hitmap = draw_frame(&app, &mut ui, 120, 24);
+    assert_eq!(ui.sidebar_scroll, 30);
+    assert_eq!(hitmap.hit(row, col), Some(HitTarget::SidebarRow(30)));
+    assert_eq!(ui.sidebar_selected, 49);
+}
+
+#[test]
 fn p0_overlay_backdrop_closes_modal_without_clickthrough_or_esc_trap() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("Alpha.md"), "# Alpha\n\nBody A\n").unwrap();

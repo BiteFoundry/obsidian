@@ -77,6 +77,8 @@ impl AppState {
                     ui.collapsed_folders.clear();
                     ui.item_drag.cancel();
                     ui.sidebar_selected = 0;
+                    ui.sidebar_scroll = 0;
+                    ui.sidebar_follow_selected = true;
                     ui.canvas_selected_block = 0;
                     ui.canvas_scroll = 0;
                     ui.canvas_follow_selected = true;
@@ -195,7 +197,8 @@ impl AppState {
                 } else {
                     match self.scroll_pane_at(col, row, ui) {
                         Focus::Sidebar => {
-                            ui.sidebar_selected = ui.sidebar_selected.saturating_sub(1);
+                            ui.sidebar_follow_selected = false;
+                            ui.sidebar_scroll = ui.sidebar_scroll.saturating_sub(3);
                         }
                         Focus::Inspector => {
                             ui.inspector_selected = ui.inspector_selected.saturating_sub(1);
@@ -215,9 +218,11 @@ impl AppState {
                     match self.scroll_pane_at(col, row, ui) {
                         Focus::Sidebar => {
                             let len = build_sidebar_entries(self, ui).len();
-                            if len > 0 {
-                                ui.sidebar_selected = (ui.sidebar_selected + 1).min(len - 1);
-                            }
+                            ui.sidebar_follow_selected = false;
+                            ui.sidebar_scroll = ui
+                                .sidebar_scroll
+                                .saturating_add(3)
+                                .min(len.saturating_sub(1));
                         }
                         Focus::Inspector => {
                             if let Some(d) = &self.active_note {

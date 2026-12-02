@@ -1,6 +1,9 @@
 use crate::models::{InlineSpan, MarkdownLinkRef};
 
-use super::body_state::{ActiveLink, BodyParserState, InlineHtmlTagKind, InlineStyleFlags};
+use super::{
+    body_state::{ActiveLink, BodyParserState, InlineHtmlTagKind, InlineStyleFlags},
+    embeds::looks_like_standalone_html_paragraph,
+};
 
 impl BodyParserState<'_> {
     pub(super) fn handle_inline_html(&mut self, raw_tag: &str, line_no: usize) {
@@ -38,14 +41,12 @@ impl BodyParserState<'_> {
             "sub" => self.toggle_sub(is_closing),
             "sup" => self.toggle_sup(is_closing),
             "a" => self.handle_inline_anchor(is_closing, tag_body, line_no),
-            "div" | "details" | "summary" | "svg" | "canvas" | "style" | "script" | "iframe"
-            | "form" | "button" | "input" | "select" | "textarea" | "table" => {
-                if let Some((_, _, has_complex)) = self.active_para.as_mut() {
-                    *has_complex = true;
+            // Strip the tag itself, tracking block HTML for standalone paragraph detection.
+            _ => {
+                if let Some((_, _, has_block_html_tag)) = self.active_para.as_mut() {
+                    *has_block_html_tag |= looks_like_standalone_html_paragraph(trimmed);
                 }
             }
-            // Other benign inline tags (`<span>`, `<kbd>`, etc.) are silently stripped so raw tags never leak.
-            _ => {}
         }
     }
 

@@ -206,7 +206,10 @@ pub fn parse_frontmatter(lines: &[&str]) -> (BTreeMap<String, Value>, usize) {
         return (BTreeMap::new(), 0);
     };
     let yaml = lines[1..=end].join("\n") + "\n";
-    (read_properties(&yaml).unwrap_or_default(), end + 2)
+    match read_properties(&yaml) {
+        Ok(properties) => (properties, end + 2),
+        Err(_) => (BTreeMap::new(), 0),
+    }
 }
 
 fn extract_string_list(v: &Value) -> Vec<String> {
@@ -283,6 +286,80 @@ pub fn spans_to_plain(spans: &[InlineSpan]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_frontmatter_delimiters_leave_markdown_in_the_body() {
+        let md = "---\n\n## Body heading\n\n**Body paragraph.**\n\n---\n\nAfter the divider.";
+        let parsed = parse_markdown("Body.md", "Body", md);
+
+        assert!(parsed.frontmatter.is_empty());
+        assert_eq!(parsed.body_start_line, 1);
+        assert_eq!(parsed.headings[0].text, "Body heading");
+        assert_eq!(parsed.headings[0].line_no, 3);
+        assert!(parsed.blocks.iter().any(|block| matches!(
+            block,
+            NoteBlock::Paragraph { spans, line_no: 5 }
+                if matches!(spans.as_slice(), [InlineSpan::Bold { text }] if text == "Body paragraph.")
+        )));
+
+        let (properties, body_start) = parse_frontmatter(&["---", "---", "# Body"]);
+        assert!(properties.is_empty());
+        assert_eq!(body_start, 2);
+    }
+
+    #[test]
+    fn unclosed_html_comment_keeps_body_and_original_line_numbers() {
+        let code = "`<!--`\n\n```html\n<!--\n```\n\n> ~~~html\n> <!--\n> ~~~\n\n";
+        let md = format!("{code}<!-- draft\n\n## After\n\nVisible paragraph.");
+        let preprocessed = preprocess_obsidian_body(&md);
+        assert_eq!(
+            preprocessed,
+            format!("{code}\\<!-- draft\n\n## After\n\nVisible paragraph.")
+        );
+
+        let parsed = parse_markdown("Body.md", "Body", &md);
+        assert_eq!(parsed.headings[0].text, "After");
+        assert_eq!(parsed.headings[0].line_no, 13);
+        assert!(parsed.blocks.iter().any(|block| matches!(
+            block,
+            NoteBlock::Paragraph { spans, line_no: 15 }
+                if spans_to_plain(spans) == "Visible paragraph."
+        )));
+    }
+
+    #[test]
+    fn inline_html_keeps_markdown_spans_through_the_end_of_a_paragraph() {
+        let md = concat!(
+            "Before <div align=\"center\">inside</div> **bold**\n",
+            "line 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10",
+        );
+        let parsed = parse_markdown("Body.md", "Body", md);
+        let [NoteBlock::Paragraph { spans, line_no: 1 }] = parsed.blocks.as_slice() else {
+            panic!("expected a Markdown paragraph, got {:?}", parsed.blocks);
+        };
+
+        assert!(spans
+            .iter()
+            .any(|span| matches!(span, InlineSpan::Bold { text } if text == "bold")));
+        let text = spans_to_plain(spans);
+        assert!(text.contains("Before inside bold"));
+        assert!(text.ends_with("line 10"));
+    }
+
+    #[test]
+    fn closed_html_comment_is_hidden_and_custom_html_block_keeps_its_text() {
+        let comment = "<!-- hidden -->";
+        let parsed = parse_markdown("Body.md", "Body", comment);
+        assert!(parsed.blocks.is_empty());
+
+        let md = format!("{comment}\n\n<custom-tag>\nVisible HTML text.\n</custom-tag>");
+        let parsed = parse_markdown("Body.md", "Body", &md);
+        assert!(matches!(
+            parsed.blocks.as_slice(),
+            [NoteBlock::HtmlEmbed { summary_lines, line_no: 3, .. }]
+                if matches!(summary_lines.as_slice(), [line] if line.trim() == "Visible HTML text.")
+        ));
+    }
 
     #[test]
     fn test_parse_frontmatter_wikilinks_tags_callouts_tasks_headings() {
