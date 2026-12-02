@@ -37,8 +37,17 @@ fn corrupt_header_is_quarantined_and_reopened() {
         })
         .expect("quarantined index.db");
     assert!(tmp.path().join(&backup_name).is_file());
-    assert!(tmp.path().join(format!("{backup_name}-wal")).is_file());
-    assert!(tmp.path().join(format!("{backup_name}-shm")).is_file());
+    assert!(fs::read(tmp.path().join(&backup_name))
+        .unwrap()
+        .starts_with(&[0u8; 4096]));
+    assert_ne!(
+        fs::read(tmp.path().join("index.db-wal")).ok().as_deref(),
+        Some(b"dummy wal".as_slice())
+    );
+    assert_ne!(
+        fs::read(tmp.path().join("index.db-shm")).ok().as_deref(),
+        Some(b"dummy shm".as_slice())
+    );
 
     assert_eq!(storage.sync_vault(&vault).unwrap().total_notes, 1);
     let hits = storage
