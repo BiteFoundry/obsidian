@@ -13,9 +13,9 @@ use crate::{
     models::SidebarTab,
     ui::{
         app::{AppState, Focus, UiState},
-        chrome::{selection_offset, truncate_width},
+        chrome::selection_offset,
         hitmap::{HitMap, HitTarget},
-        render::chrome_border,
+        render::{chrome_border, truncate_chrome},
     },
 };
 
@@ -126,7 +126,7 @@ fn draw_subheader(
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![Span::styled(
-            truncate_width(&sub_title, tab_area.width as usize),
+            truncate_chrome(&sub_title, tab_area.width as usize, ui.icons.is_ascii()),
             Style::default()
                 .fg(if focused {
                     theme.accent
@@ -254,7 +254,7 @@ fn render_entry_line(
                 Span::raw(format!(" {indent}")),
                 Span::styled(format!("{arrow} "), Style::default().fg(theme.accent_soft)),
                 Span::styled(
-                    truncate_width(name, avail),
+                    truncate_chrome(name, avail, ui.icons.is_ascii()),
                     Style::default()
                         .fg(theme.fg_secondary)
                         .add_modifier(Modifier::BOLD),
@@ -296,7 +296,7 @@ fn render_entry_line(
                 Span::raw(indent),
                 Span::styled(html_icon, Style::default().fg(theme.info)),
                 Span::styled(
-                    truncate_width(title, avail),
+                    truncate_chrome(title, avail, ui.icons.is_ascii()),
                     Style::default()
                         .fg(theme.fg_primary)
                         .add_modifier(if is_sel && focused {
@@ -318,7 +318,7 @@ fn render_entry_line(
                 Line::from(vec![
                     Span::styled(down, Style::default().fg(theme.accent)),
                     Span::styled(
-                        format!("#{}", truncate_width(tag, avail)),
+                        format!("#{}", truncate_chrome(tag, avail, ui.icons.is_ascii())),
                         theme.tag_pill_style(),
                     ),
                     Span::styled(suffix, theme.muted_style()),
@@ -326,7 +326,7 @@ fn render_entry_line(
             } else {
                 let full = format!("{down}#{tag}{suffix}");
                 Line::from(Span::styled(
-                    truncate_width(&full, w),
+                    truncate_chrome(&full, w, ui.icons.is_ascii()),
                     theme.tag_pill_style(),
                 ))
             }
@@ -352,7 +352,7 @@ fn render_entry_line(
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!("#{}", truncate_width(tag, avail)),
+                    format!("#{}", truncate_chrome(tag, avail, ui.icons.is_ascii())),
                     if *active_filter {
                         theme.tag_pill_style().add_modifier(Modifier::BOLD)
                     } else {
@@ -374,7 +374,7 @@ fn render_entry_line(
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    truncate_width(text, avail),
+                    truncate_chrome(text, avail, ui.icons.is_ascii()),
                     Style::default().fg(theme.fg_primary),
                 ),
             ])
@@ -400,7 +400,7 @@ fn render_entry_line(
                     }),
                 ),
                 Span::styled(
-                    truncate_width(text, avail),
+                    truncate_chrome(text, avail, ui.icons.is_ascii()),
                     if *checked {
                         theme.muted_style().add_modifier(Modifier::CROSSED_OUT)
                     } else {
@@ -467,7 +467,7 @@ fn render_note_entry_line(
             }),
         ),
         Span::styled(
-            truncate_width(title, avail),
+            truncate_chrome(title, avail, ui.icons.is_ascii()),
             Style::default()
                 .fg(if is_active_note {
                     theme.accent_soft
