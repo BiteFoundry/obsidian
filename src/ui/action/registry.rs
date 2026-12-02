@@ -621,7 +621,7 @@ pub const OBSIDIAN_ACTION_DESCRIPTORS: &[ActionDescriptor<
         group: "Media, Links & System",
         scopes: &[],
         priority: 46,
-        hint_label: None,
+        hint_label: Some("Theme"),
     },
     ActionDescriptor {
         id: ObsidianActionId::Settings,
@@ -632,7 +632,7 @@ pub const OBSIDIAN_ACTION_DESCRIPTORS: &[ActionDescriptor<
         group: "Media, Links & System",
         scopes: &[],
         priority: 14,
-        hint_label: Some("Theme"),
+        hint_label: Some("Settings"),
     },
     ActionDescriptor {
         id: ObsidianActionId::ContextMenu,

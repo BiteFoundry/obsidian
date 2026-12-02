@@ -279,14 +279,7 @@ impl AppState {
             }
         }
 
-        // 3. Fall back to the first `.html`/`.htm`/`.xhtml` file in the vault.
-        if let Some(first_html) = self.html_files.first().cloned() {
-            self.open_html_file(ui, &first_html.rel_path);
-            return;
-        }
-
-        ui.toasts
-            .info("No HTML blocks or .html files found in active note or vault");
+        ui.toasts.info("No HTML content in active note");
     }
 
     pub(crate) fn handle_terminal_resize(&mut self, ui: &mut UiState, w: u16, h: u16) {

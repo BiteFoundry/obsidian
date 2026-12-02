@@ -197,6 +197,7 @@ impl AppState {
             Action::MouseUp { col, row } => self.handle_mouse_up(col, row, ui),
             Action::CancelDragDrop => {
                 ui.item_drag.cancel();
+                ui.drag_selection.clear();
             }
             Action::MouseMove { col, row } => self.handle_mouse_move(col, row, ui),
             Action::MouseScrollUp { col, row } | Action::MouseCtrlScrollUp { col, row } => {

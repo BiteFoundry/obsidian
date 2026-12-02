@@ -171,7 +171,6 @@ pub struct UiState {
     pub divider_drag: PaneDividerDrag<DividerId>,
     pub scrollbar_drag: ScrollbarDrag<ScrollId>,
     pub hover: HoverState,
-    pub last_frame_buf: Option<ratatui::buffer::Buffer>,
     pub pending_mouse_capture_sync: Option<bool>,
     pub pending_osc52: Option<String>,
     pub(crate) sidebar_tree_cache: RefCell<Option<SidebarTreeCache>>,
@@ -269,7 +268,6 @@ impl UiState {
             divider_drag: PaneDividerDrag::new(),
             scrollbar_drag: ScrollbarDrag::new(),
             hover: HoverState::new(),
-            last_frame_buf: None,
             pending_mouse_capture_sync: None,
             pending_osc52: None,
             sidebar_tree_cache: RefCell::new(None),
@@ -308,6 +306,27 @@ impl UiState {
         } else {
             self.prev_focus
         };
+    }
+
+    /// Logical scroll offset of `pane`: the sidebar, the inspector (never scrolled), or the
+    /// note canvas (the inline editor's own offset while it is open).
+    pub fn pane_scroll(&self, pane: ratatui::layout::Rect) -> usize {
+        if pane == self.last_sidebar_inner {
+            self.sidebar_scroll
+        } else if pane == self.last_inspector_inner {
+            0
+        } else {
+            self.inline_editor
+                .as_ref()
+                .map_or(self.canvas_scroll, |ed| usize::from(ed.scroll_y))
+        }
+    }
+
+    /// Scroll offset of the pane holding the current drag selection.
+    pub fn selection_scroll(&self) -> usize {
+        self.drag_selection
+            .pane()
+            .map_or(0, |pane| self.pane_scroll(pane))
     }
 
     pub fn is_text_input_active(&self) -> bool {

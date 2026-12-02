@@ -22,6 +22,8 @@ impl AppState {
         ui: &mut UiState,
     ) {
         ui.leader = None;
+        // Any click drops a committed selection; pane clicks below start a new one.
+        ui.drag_selection.clear();
         let pos = Position::new(col, row);
 
         if ui.overlay.is_some() {
@@ -32,7 +34,6 @@ impl AppState {
 
         let Some(target) = ui.last_hitmap.hit(row, col) else {
             ui.item_drag.cancel();
-            ui.drag_selection.clear();
             return;
         };
 
@@ -308,7 +309,7 @@ impl AppState {
             | HitTarget::ImageChip(_)
             | HitTarget::HtmlChip(_) => {
                 ui.item_drag.cancel();
-                self.handle_canvas_click(target, col, row, note_pane_rect, pos, ui);
+                self.handle_canvas_click(target, col, row, pos, ui);
             }
             HitTarget::InspectorBacklink(_)
             | HitTarget::InspectorOutgoing(_)
@@ -351,11 +352,8 @@ impl AppState {
             Focus::Inspector => ui.last_inspector_inner,
             _ => Rect::default(),
         };
-        if pane.width > 0 && pane.height > 0 {
-            ui.drag_selection.on_down(pane, pos);
-        } else {
-            ui.drag_selection.clear();
-        }
+        ui.drag_selection
+            .on_down_at(pane, pos, ui.pane_scroll(pane));
     }
 
     fn handle_sidebar_click(
@@ -399,9 +397,8 @@ impl AppState {
                 }
                 ui.item_drag.cancel();
                 self.activate_sidebar_selected(ui);
-                if ui.last_sidebar_inner.width > 0 && ui.last_sidebar_inner.height > 0 {
-                    ui.drag_selection.on_down(ui.last_sidebar_inner, pos);
-                }
+                let pane = ui.last_sidebar_inner;
+                ui.drag_selection.on_down_at(pane, pos, ui.sidebar_scroll);
             }
             HitTarget::SidebarTaskCheckbox(idx) => {
                 ui.item_drag.cancel();
@@ -428,7 +425,6 @@ impl AppState {
         target: HitTarget,
         col: u16,
         row: u16,
-        note_pane_rect: Rect,
         pos: Position,
         ui: &mut UiState,
     ) {
@@ -443,9 +439,7 @@ impl AppState {
                     .map(|b| b.line_no().saturating_sub(1));
                 let rel_col = col.saturating_sub(ui.last_note_content_area.x) as usize;
                 self.open_inline_edit_at(ui, target_line, Some(rel_col));
-                if note_pane_rect.width > 0 && note_pane_rect.height > 0 {
-                    ui.drag_selection.on_down(note_pane_rect, pos);
-                }
+                Self::begin_note_selection(pos, ui);
             }
             HitTarget::NoteBodyEmpty => {
                 ui.focus = Focus::Canvas;
@@ -455,18 +449,14 @@ impl AppState {
                     total_lines.saturating_sub(1).max(body_min)
                 });
                 self.open_inline_edit_at(ui, target_line, Some(usize::MAX));
-                if note_pane_rect.width > 0 && note_pane_rect.height > 0 {
-                    ui.drag_selection.on_down(note_pane_rect, pos);
-                }
+                Self::begin_note_selection(pos, ui);
             }
             HitTarget::InlineEditorBody => {
                 ui.focus = Focus::Canvas;
                 if let Some(ref mut ed) = ui.inline_editor {
                     ed.place_cursor_at_screen_pos(col, row);
                 }
-                if note_pane_rect.width > 0 && note_pane_rect.height > 0 {
-                    ui.drag_selection.on_down(note_pane_rect, pos);
-                }
+                Self::begin_note_selection(pos, ui);
             }
             HitTarget::TaskCheckbox { line_no } => {
                 ui.drag_selection.clear();
@@ -543,8 +533,14 @@ impl AppState {
             }
             _ => return,
         }
-        if ui.last_inspector_inner.width > 0 && ui.last_inspector_inner.height > 0 {
-            ui.drag_selection.on_down(ui.last_inspector_inner, pos);
-        }
+        ui.drag_selection
+            .on_down_at(ui.last_inspector_inner, pos, 0);
+    }
+
+    /// Arms a note-pane selection, measured after any inline editor the click just opened.
+    fn begin_note_selection(pos: Position, ui: &mut UiState) {
+        let pane = Self::note_selection_pane(ui);
+        ui.drag_selection
+            .on_down_at(pane, pos, ui.pane_scroll(pane));
     }
 }

@@ -201,13 +201,6 @@ fn render_heading_block(
         push_plain(out, Line::from(""), None);
     }
     let theme = ctx.theme;
-    let prefix = match level {
-        1 if ctx.ui.icons.is_ascii() => "# ",
-        1 => "▍ ",
-        2 => "## ",
-        3 => "### ",
-        _ => "#### ",
-    };
     let style = match level {
         1 => Style::default()
             .fg(theme.accent)
@@ -219,17 +212,14 @@ fn render_heading_block(
             .fg(theme.fg_primary)
             .add_modifier(Modifier::BOLD),
     };
-    let mut first_pfx = meta.outer_prefix.to_vec();
-    first_pfx.push(Span::styled(prefix.to_string(), style));
-    let mut cont_pfx = meta.outer_prefix.to_vec();
-    cont_pfx.push(Span::raw(" ".repeat(UnicodeWidthStr::width(prefix))));
+    // Read mode shows headings like Live Preview: styled text, never raw `#` markers.
     let rendered = render_inline_spans(spans, theme, ctx.ui.show_inline_hrefs, style);
     let wrapped = wrap_styled_spans(
         &rendered,
         ctx.width,
         WrapPrefix {
-            first: &first_pfx,
-            cont: &cont_pfx,
+            first: meta.outer_prefix,
+            cont: meta.outer_prefix,
         },
     );
     push_rendered_lines(wrapped, meta.b_idx, meta.has_wl, meta.sel_bg, out);

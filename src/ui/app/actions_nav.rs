@@ -359,6 +359,7 @@ impl AppState {
                 self.clamp_selections(ui);
             }
             Action::GoNote => {
+                ui.drag_selection.clear();
                 ui.canvas_mode = CanvasMode::Note;
                 ui.focus = Focus::Canvas;
             }
@@ -370,6 +371,7 @@ impl AppState {
                     self.refresh_graph(ui);
                     ui.graph_selected = 0;
                     ui.canvas_mode = CanvasMode::Graph;
+                    ui.drag_selection.clear();
                 }
                 ui.focus = Focus::Canvas;
             }
@@ -434,6 +436,7 @@ impl AppState {
     fn handle_graph_nav_action(&mut self, action: Action, ui: &mut UiState) {
         match action {
             Action::ToggleGraphView => {
+                ui.drag_selection.clear();
                 ui.canvas_mode = match ui.canvas_mode {
                     CanvasMode::Note => {
                         if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {

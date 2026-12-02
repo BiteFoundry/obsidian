@@ -4,6 +4,10 @@ use bitefoundry_html::pulldown_cmark::{Event, Parser, Tag};
 
 use super::link_spans::{find_inline_code_end, is_code_fence_opener};
 
+/// Unicode whitespace (OGHAM SPACE MARK) inserted after a closing `**` that CommonMark would
+/// otherwise reject, and stripped again from every parsed text span.
+pub(super) const BOLD_CLOSE_SENTINEL: char = '\u{1680}';
+
 pub(super) fn compute_line_starts(text: &str) -> Vec<usize> {
     let mut starts = vec![0usize];
     for (idx, b) in text.bytes().enumerate() {
@@ -26,8 +30,10 @@ pub(super) fn line_index_at(line_starts: &[usize], byte_offset: usize) -> usize 
 /// 2. Escapes unescaped `|` inside `[[...]]` / `![[...]]` on table-like lines so `pulldown-cmark`
 ///    never splits `| **Bold** [[Note|Alias]] |` across columns.
 /// 3. Escapes unclosed HTML comment openers to keep subsequent Markdown visible.
+/// 4. Lets a closing `**` after punctuation close before CJK text (`**M2 (v0.13.0)**는`).
 pub(super) fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
-    if !body.contains("%%") && (!body.contains("[[") || !body.contains('|')) {
+    if !body.contains("%%") && !body.contains("**") && (!body.contains("[[") || !body.contains('|'))
+    {
         return escape_unclosed_html_comments(Cow::Borrowed(body));
     }
     let mut out = String::with_capacity(body.len());
@@ -36,6 +42,7 @@ pub(super) fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
     let mut i = 0usize;
     let mut at_line_start = true;
     let mut in_fence: Option<(char, usize)> = None;
+    let mut bold_open = false;
 
     while i < len {
         if at_line_start {
@@ -51,6 +58,7 @@ pub(super) fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
             out.push('\n');
             i += 1;
             at_line_start = true;
+            bold_open = false;
             continue;
         }
 
@@ -91,6 +99,23 @@ pub(super) fn preprocess_obsidian_body(body: &str) -> Cow<'_, str> {
                 }
                 continue;
             }
+        }
+
+        if b == b'*' {
+            let run = bytes[i..].iter().take_while(|&&c| c == b'*').count();
+            let prev = body[..i].chars().next_back();
+            out.push_str(&body[i..i + run]);
+            i += run;
+            if run >= 2 {
+                if bold_open
+                    && prev.is_some_and(|c| !c.is_alphanumeric() && !c.is_whitespace())
+                    && body[i..].chars().next().is_some_and(is_cjk)
+                {
+                    out.push(BOLD_CLOSE_SENTINEL);
+                }
+                bold_open = !bold_open;
+            }
+            continue;
         }
 
         if b == b'[' && i + 1 < len && bytes[i + 1] == b'[' {
@@ -248,6 +273,11 @@ fn try_protect_table_wikilink(body: &str, i: usize, out: &mut String) -> Option<
     }
     out.push_str("]]");
     Some(i + 2 + rel_close + 2)
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3040}'..='\u{30FF}' | '\u{3130}'..='\u{318F}'
+        | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}')
 }
 
 fn find_closing_obsidian_comment(after_open: &str) -> Option<usize> {

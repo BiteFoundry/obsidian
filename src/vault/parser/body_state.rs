@@ -11,7 +11,7 @@ use super::{
     extensions::{
         apply_cross_span_highlights, last_char_of_spans, scan_obsidian_extensions, ExtensionScanCtx,
     },
-    preprocess::line_index_at,
+    preprocess::{line_index_at, BOLD_CLOSE_SENTINEL},
     spans_to_plain,
 };
 
@@ -487,7 +487,8 @@ impl BodyParserState<'_> {
             if self.pending_text.is_empty() {
                 self.pending_text_line = self.line_no_at(range.start);
             }
-            self.pending_text.push_str(t);
+            let text = t.chars().filter(|&c| c != BOLD_CLOSE_SENTINEL);
+            self.pending_text.extend(text);
         }
     }
 

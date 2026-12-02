@@ -58,6 +58,7 @@ pub enum ButtonId {
     GraphResetView,
     ConfirmOk,
     ConfirmCancel,
+    ThemePicker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

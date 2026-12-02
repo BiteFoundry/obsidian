@@ -528,11 +528,12 @@ fn test_centered_and_full_width_modes_lossless_parity() {
                 );
             }
         }
-        // All 9 quick action pills must survive via multi-line flow wrap even at narrow width.
+        // All 8 quick action pills (no `[H: HTML]`: this note has no HTML) must survive via
+        // multi-line flow wrap even at narrow width.
         let total_pills: usize = rendered.iter().map(|rl| rl.action_pills.len()).sum();
         assert_eq!(
-            total_pills, 9,
-            "expected all 9 quick action pills preserved at width {w}, got {total_pills}"
+            total_pills, 8,
+            "expected all 8 quick action pills preserved at width {w}, got {total_pills}"
         );
     }
 
@@ -543,9 +544,9 @@ fn test_centered_and_full_width_modes_lossless_parity() {
     assert!(
         centered_rendered.iter().any(|rl| {
             let s: String = rl.line.spans.iter().map(|sp| sp.content.as_ref()).collect();
-            s.starts_with("   ") && s.contains("줄바꿈되어야")
+            s.starts_with("줄바꿈되어야")
         }),
-        "expected wrapped Heading continuation with 3-space hanging indent in:\n{centered_text}"
+        "expected wrapped Heading continuation aligned with the prefix-free heading in:\n{centered_text}"
     );
     let task_lines: Vec<&RenderedLine> = centered_rendered
         .iter()

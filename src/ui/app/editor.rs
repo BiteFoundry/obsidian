@@ -70,6 +70,7 @@ impl AppState {
         }
         ui.canvas_mode = CanvasMode::Note;
         ui.focus = Focus::Canvas;
+        ui.drag_selection.clear();
         ui.inline_editor = Some(editor);
     }
 
@@ -375,6 +376,7 @@ impl AppState {
             return false;
         }
         if let Some(ed) = ui.inline_editor.take() {
+            ui.drag_selection.clear();
             let cursor_line_1based = ed.cursor_line_col().0;
             let edited_in_session = ed.has_edited;
             let disk_changed = !matches!(

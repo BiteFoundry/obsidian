@@ -1,8 +1,6 @@
 //! Top-level 3-pane Obsidian Terminal UI root renderer.
 
-use bitefoundry_tui_mouse::{
-    divider_hit_rect, render_drag_drop_overlay, render_selection_highlight,
-};
+use bitefoundry_tui_mouse::{divider_hit_rect, render_drag_drop_overlay};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
@@ -13,11 +11,13 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::ui::{
-    app::{AppState, CanvasMode, UiState},
+    app::{AppState, CanvasMode, Focus, UiState},
     chrome::truncate_width,
     graph_view,
     hitmap::{ButtonId, DividerId, HitMap, HitTarget},
-    inspector, note_view, sidebar,
+    inspector, note_view,
+    overlays::html_preview::note_has_html,
+    sidebar::{self, build_sidebar_entries, SidebarEntry},
     toast::ToastKind,
 };
 
@@ -125,14 +125,12 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
         ui.overlay = Some(overlay);
     }
 
-    if ui.drag_selection.is_active() || ui.drag_selection.is_pending() {
-        ui.last_frame_buf = Some(frame.buffer_mut().clone());
-    } else if ui.last_frame_buf.is_some() {
-        ui.last_frame_buf = None;
-    }
-
-    if let Some((pane, anchor, cursor)) = ui.drag_selection.active_range() {
-        render_selection_highlight(frame.buffer_mut(), pane, anchor, cursor, Style::default());
+    // Snapshot rows scrolled through by an active/committed selection and keep it highlighted.
+    // A bare press is skipped: opening the inline editor may re-scroll the pane under it.
+    if ui.drag_selection.is_active_or_selected() {
+        let sel_scroll = ui.selection_scroll();
+        ui.drag_selection
+            .record_and_highlight(frame.buffer_mut(), sel_scroll, Style::default());
     }
 
     ui.last_hitmap = hitmap.clone();
@@ -550,7 +548,7 @@ fn draw_status_bar(
             ("[/] Depth", None),
             ("/ Search", Some(ButtonId::QuickSwitcher)),
             (", Settings", Some(ButtonId::Settings)),
-            ("T Theme", None),
+            ("T Theme", Some(ButtonId::ThemePicker)),
         ],
         CanvasMode::Note => &[
             ("/ Search", Some(ButtonId::QuickSwitcher)),
@@ -560,7 +558,7 @@ fn draw_status_bar(
             ("n New", Some(ButtonId::NewNote)),
             ("e Edit", Some(ButtonId::EditNote)),
             (", Settings", Some(ButtonId::Settings)),
-            ("T Theme", None),
+            ("T Theme", Some(ButtonId::ThemePicker)),
             ("u Links", Some(ButtonId::LinkExtractor)),
             ("h Hrefs", Some(ButtonId::ToggleHrefs)),
             ("v Img", Some(ButtonId::ImagePreview)),
@@ -576,7 +574,7 @@ fn draw_status_bar(
         ("/ Search", Some(ButtonId::QuickSwitcher)),
         (graph_toggle, Some(ButtonId::ToggleGraph)),
         (", Cfg", Some(ButtonId::Settings)),
-        ("T Theme", None),
+        ("T Theme", Some(ButtonId::ThemePicker)),
         ("? Help", Some(ButtonId::Help)),
     ];
     let base_items = if narrow { &compact_items } else { base_items };
@@ -587,6 +585,16 @@ fn draw_status_bar(
         items.push(("[z] Unzoom", Some(ButtonId::ToggleZoom)));
     }
     items.extend_from_slice(base_items);
+    // `H HTML` only when the active note has HTML or the focused sidebar row is an `.html` file.
+    let html_context = app.active_note.as_ref().is_some_and(note_has_html)
+        || (ui.focus == Focus::Sidebar
+            && matches!(
+                build_sidebar_entries(app, ui).get(ui.sidebar_selected),
+                Some(SidebarEntry::HtmlFile { .. })
+            ));
+    if !html_context {
+        items.retain(|&(_, btn)| btn != Some(ButtonId::HtmlPreview));
+    }
     if ui.zoomed_pane.is_some() && narrow {
         items.push(("[z] Unzoom", Some(ButtonId::ToggleZoom)));
     }
