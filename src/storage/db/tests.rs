@@ -4,7 +4,64 @@ use crate::models::TaskFilter;
 use crate::vault::fs::file_mtime_and_size;
 use crate::vault::vault_from_dir;
 use rusqlite::params;
-use std::{collections::HashSet, fs, path::Path, time::Instant};
+use std::{collections::HashSet, fs, io::Write as _, path::Path, time::Instant};
+
+#[test]
+fn corrupt_header_is_quarantined_and_reopened() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault_dir = tmp.path().join("vault");
+    fs::create_dir(&vault_dir).unwrap();
+    fs::write(vault_dir.join("Sample.md"), "# Sample\n\nRecoverytoken\n").unwrap();
+    let vault = vault_from_dir(&vault_dir, None);
+    let db_path = tmp.path().join("index.db");
+    let storage = Storage::open(&db_path).unwrap();
+    assert_eq!(storage.sync_vault(&vault).unwrap().total_notes, 1);
+    drop(storage);
+
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&db_path)
+        .unwrap()
+        .write_all(&[0u8; 4096])
+        .unwrap();
+    fs::write(tmp.path().join("index.db-wal"), b"dummy wal").unwrap();
+    fs::write(tmp.path().join("index.db-shm"), b"dummy shm").unwrap();
+
+    let storage = Storage::open(&db_path).unwrap();
+    let backup_name = fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .find(|name| {
+            name.strip_prefix("index.db.corrupt-")
+                .is_some_and(|timestamp| timestamp.parse::<u128>().is_ok())
+        })
+        .expect("quarantined index.db");
+    assert!(tmp.path().join(&backup_name).is_file());
+    assert!(tmp.path().join(format!("{backup_name}-wal")).is_file());
+    assert!(tmp.path().join(format!("{backup_name}-shm")).is_file());
+
+    assert_eq!(storage.sync_vault(&vault).unwrap().total_notes, 1);
+    let hits = storage
+        .search_notes(&vault.id, "Recoverytoken", 10)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].rel_path, "Sample.md");
+}
+
+#[test]
+fn non_corruption_open_error_is_not_quarantined() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir_path = tmp.path().join("index.db");
+    fs::create_dir(&dir_path).unwrap();
+
+    assert!(Storage::open(&dir_path).is_err());
+    assert!(dir_path.is_dir());
+    assert!(fs::read_dir(tmp.path()).unwrap().all(|entry| !entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .contains(".corrupt-")));
+}
 
 #[test]
 fn backlinks_keep_first_link_order_and_context_for_matching_titles() {

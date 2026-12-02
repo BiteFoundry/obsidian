@@ -272,10 +272,13 @@ pub(super) fn handle_doctor(
     let vaults = merged_vaults(cfg);
     let active = resolve_active_vault(cfg, vault_spec).ok();
     let caps = crate::img_preview::detect_graphics_caps(cfg.image_protocol);
+    let db_path_buf = crate::config::db_path();
+    let db_on_network_fs = bitefoundry_sqlite::is_network_filesystem(&db_path_buf);
     let report = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "config_file": crate::config::config_file_path(),
-        "db_path": crate::config::db_path(),
+        "db_path": db_path_buf,
+        "db_on_network_fs": db_on_network_fs,
         "native_obsidian_json": native_cfg,
         "native_obsidian_json_exists": native_cfg.as_ref().is_some_and(|p| p.is_file()),
         "discovered_and_registered_vaults": vaults.len(),
@@ -288,12 +291,20 @@ pub(super) fn handle_doctor(
     } else {
         println!("@bitefoundry/obsidian v{}", env!("CARGO_PKG_VERSION"));
         let cfg_path = crate::config::config_file_path().display().to_string();
-        let db_path = crate::config::db_path().display().to_string();
+        let db_path = db_path_buf.display().to_string();
+        let db_mode_hint = if db_on_network_fs {
+            " (network FS: safe DELETE mode; set OBSIDIAN_DATA_DIR to local disk for WAL)"
+        } else {
+            ""
+        };
         let native_str = native_cfg
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "not found".into());
         println!("  Config:        {}", sanitize_terminal_inline(&cfg_path));
-        println!("  SQLite Index:  {}", sanitize_terminal_inline(&db_path));
+        println!(
+            "  SQLite Index:  {}{db_mode_hint}",
+            sanitize_terminal_inline(&db_path)
+        );
         println!("  obsidian.json: {}", sanitize_terminal_inline(&native_str));
         println!("  Vaults found:  {}", vaults.len());
         if let Some(v) = active {
