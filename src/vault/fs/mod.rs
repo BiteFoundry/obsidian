@@ -38,8 +38,8 @@ pub use scan::{
     scan_vault_html_subdir, scan_vault_markdown_files, scan_vault_markdown_files_report,
     scan_vault_markdown_subdir, title_from_rel_path, DiskNoteEntry, VaultHtmlFile, VaultScan,
 };
-pub(crate) use write::replace_note_text;
 pub use write::{
-    append_to_note, create_note, move_note, move_note_to_trash, toggle_task_at_line,
-    toggle_task_at_line_verified, update_note_frontmatter,
+    append_to_note, append_to_note_under_heading, create_note, move_note, move_note_to_trash,
+    toggle_task_at_line, toggle_task_at_line_verified, update_note_frontmatter,
 };
+pub(crate) use write::{replace_note_text, vault_write_lock};

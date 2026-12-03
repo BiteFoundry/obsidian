@@ -11,9 +11,9 @@ use crate::{
     models::{NoteOmittedCounts, TaskFilter, VaultSummary},
     vault::{
         fs::{
-            append_to_note, create_note, ensure_daily_note, file_mtime_and_size,
-            move_note_to_trash, safe_vault_path, toggle_task_at_line_verified,
-            update_note_frontmatter,
+            append_to_note, append_to_note_under_heading, create_note, ensure_daily_note,
+            file_mtime_and_size, move_note_to_trash, safe_vault_path, toggle_task_at_line_verified,
+            update_note_frontmatter, vault_write_lock,
         },
         merged_vaults, resolve_request_vault_optional,
     },
@@ -198,6 +198,7 @@ fn handle_create_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     let folder = args.optional_text("folder")?;
     let content = args.optional_text("content")?;
     let tags = args.optional_str_array("tags")?.unwrap_or_default();
+    let _write_lock = vault_write_lock()?;
     let (rel_path, _) = create_note(
         &vault.path,
         &title,
@@ -218,9 +219,14 @@ fn handle_append_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
         .optional_text("text")?
         .filter(|text| !text.is_empty())
         .ok_or_else(|| anyhow!("Missing required string argument 'text'"))?;
+    let heading = args.optional_text("heading")?;
+    let _write_lock = vault_write_lock()?;
     let rel_path = server.storage.resolve_note_path(&vault.id, &note)?;
     let abs = safe_vault_path(&vault.path, &rel_path)?;
-    append_to_note(&abs, &text)?;
+    match heading.as_deref() {
+        Some(h) => append_to_note_under_heading(&abs, &text, h)?,
+        None => append_to_note(&abs, &text)?,
+    }
     let _ = server
         .storage
         .sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
@@ -236,6 +242,7 @@ fn handle_replace_note_text(server: &McpServer, args: &Args<'_>) -> Result<Value
     let replace = args
         .optional_text("replace")?
         .ok_or_else(|| anyhow!("Missing required string argument 'replace'"))?;
+    let _write_lock = vault_write_lock()?;
     Ok(serde_json::to_value(
         server
             .storage
@@ -254,6 +261,7 @@ fn handle_update_frontmatter(server: &McpServer, args: &Args<'_>) -> Result<Valu
     for (k, v) in properties {
         map.insert(k.clone(), v.clone());
     }
+    let _write_lock = vault_write_lock()?;
     let rel_path = server.storage.resolve_note_path(&vault.id, &note)?;
     let abs = safe_vault_path(&vault.path, &rel_path)?;
     update_note_frontmatter(&abs, &map)?;
@@ -273,6 +281,7 @@ fn handle_delete_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     })?;
     let vault = resolve_vault(server, args)?;
     let note = args.required_str("note")?;
+    let _write_lock = vault_write_lock()?;
     let rel_path = server.storage.resolve_note_path(&vault.id, &note)?;
     let trashed = move_note_to_trash(&vault.path, &rel_path)?;
     let _ = server
@@ -290,6 +299,7 @@ fn handle_move_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     let dst = args.required_text("dst")?;
     let vault = resolve_vault_unsynced(server, args)?;
     server.storage.sync_vault(&vault)?;
+    let _write_lock = vault_write_lock()?;
     let moved = server.storage.move_note_with_links(&vault, &src, &dst)?;
     Ok(serde_json::to_value(moved)?)
 }
@@ -298,6 +308,7 @@ fn handle_daily_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     let vault = resolve_vault(server, args)?;
     let date = args.optional_text("date")?;
     let append = args.optional_text("append")?;
+    let _write_lock = vault_write_lock()?;
     let (rel_path, abs, created) = ensure_daily_note(&vault, date.as_deref())?;
     let raw_bytes = if let Some(txt) = append.as_deref().filter(|s| !s.trim().is_empty()) {
         append_to_note(&abs, txt)?;
@@ -427,6 +438,7 @@ fn handle_toggle_task(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     let expected_text = args.optional_text("expected_text")?;
     let expected_checked = args.optional_bool("expected_checked")?;
     let expected_mtime_ms = args.optional_i64("expected_mtime_ms")?;
+    let _write_lock = vault_write_lock()?;
     let rel_path = server.storage.resolve_note_path(&vault.id, &note)?;
     let abs = safe_vault_path(&vault.path, &rel_path)?;
     if let Some(exp_mtime) = expected_mtime_ms {

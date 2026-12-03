@@ -51,13 +51,15 @@ impl Storage {
         force_hash_check: bool,
     ) -> Result<IndexStats> {
         let start = Instant::now();
-        let scan = scan_vault_markdown_files_report(&vault.path)?;
-        let disk_entries = scan.entries;
         let vault_id = vault.id.as_str();
 
         // Snapshot existing metadata briefly, then release the SQLite lock before doing
         // filesystem reads, SHA-256 hashing, and Markdown parsing so concurrent readers stay fast.
+        // The snapshot precedes the scan: a note another writer creates and indexes in between
+        // must look new here, not deleted.
         let existing = self.snapshot_existing_notes(vault_id)?;
+        let scan = scan_vault_markdown_files_report(&vault.path)?;
+        let disk_entries = scan.entries;
         let disk_set: HashSet<String> = disk_entries.iter().map(|e| e.rel_path.clone()).collect();
         // A directory the scan could not read must not look like a deleted one: rows under it
         // stay as they are (bookmark included) until a later scan can read it again.

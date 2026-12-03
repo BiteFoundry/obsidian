@@ -274,6 +274,70 @@ pub fn append_to_note(abs_path: &Path, text: &str) -> Result<()> {
     Ok(write_atomic_no_follow(abs_path, updated.as_bytes())?)
 }
 
+/// Appends text at the end of the section under `heading` (`Log` or `## Log`): after its last
+/// non-blank line, before the next heading of the same or a higher level, or at the end of the file.
+pub fn append_to_note_under_heading(abs_path: &Path, text: &str, heading: &str) -> Result<()> {
+    let target = heading.trim().trim_start_matches('#').trim();
+    if target.is_empty() {
+        return Err(CodedError::new("invalid_argument", "Heading must not be empty").into());
+    }
+    let existing = fs::read_to_string(abs_path)
+        .with_context(|| format!("Failed to read note: {}", abs_path.display()))?;
+    let line_ending = if existing.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let headings = crate::vault::parser::parse_markdown("", "", &existing).headings;
+    let matched = headings
+        .iter()
+        .position(|h| h.text.trim() == target)
+        .or_else(|| {
+            headings
+                .iter()
+                .position(|h| h.text.trim().eq_ignore_ascii_case(target))
+        })
+        .ok_or_else(|| CodedError::new("not_found", format!("Heading not found: '{target}'")))?;
+    let lines: Vec<&str> = existing.split_inclusive('\n').collect();
+    let heading_idx = headings[matched].line_no - 1;
+    let mut insert_at = headings[matched + 1..]
+        .iter()
+        .find(|h| h.level <= headings[matched].level)
+        .map_or(lines.len(), |h| h.line_no - 1);
+    while insert_at > heading_idx + 1 && lines[insert_at - 1].trim().is_empty() {
+        insert_at -= 1;
+    }
+    let offset: usize = lines[..insert_at].iter().map(|l| l.len()).sum();
+    let mut block = String::new();
+    if offset > 0 && !existing[..offset].ends_with('\n') {
+        block.push_str(line_ending);
+    }
+    block.push_str(&text.replace("\r\n", "\n").replace('\n', line_ending));
+    if !block.ends_with('\n') {
+        block.push_str(line_ending);
+    }
+    let mut updated = existing;
+    updated.insert_str(offset, &block);
+    Ok(write_atomic_no_follow(abs_path, updated.as_bytes())?)
+}
+
+/// Exclusive write lock shared across CLI, TUI, HTTP, and MCP processes using the same data dir.
+/// Acquire only at top-level write entry points; re-acquiring on the same thread deadlocks.
+pub fn vault_write_lock() -> Result<fs::File> {
+    let path = crate::config::data_dir().join("vault-write.lock");
+    ensure_parent(&path)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("Failed to open note write lock: {}", path.display()))?;
+    file.lock()
+        .with_context(|| format!("Failed to lock note writes: {}", path.display()))?;
+    Ok(file)
+}
+
 /// Replace a literal string when it occurs exactly once in the Markdown body.
 pub(crate) fn replace_note_text(abs_path: &Path, find: &str, replace: &str) -> Result<usize> {
     let first_char_len = find

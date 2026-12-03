@@ -9,7 +9,7 @@ use crate::{
     safe_text::sanitize_terminal_inline,
     storage::Storage,
     vault::{
-        fs::{safe_vault_path, toggle_task_at_line_verified},
+        fs::{safe_vault_path, toggle_task_at_line_verified, vault_write_lock},
         resolve_active_vault,
     },
 };
@@ -303,6 +303,7 @@ pub(super) fn handle_toggle_task(
     let vault = resolve_active_vault(cfg, vault_spec)?;
     let storage = Storage::open_default()?;
     storage.sync_vault(&vault)?;
+    let _write_lock = vault_write_lock()?;
     let rel_path = storage.resolve_note_path(&vault.id, &note)?;
     let abs = safe_vault_path(&vault.path, &rel_path)?;
     let checked =

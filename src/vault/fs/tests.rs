@@ -542,3 +542,101 @@ fn create_note_rejects_path_traversal_with_accurate_error_message() {
     );
     assert!(!tmp.path().parent().unwrap().join("escape.md").exists());
 }
+
+fn append_under_heading(raw: &str, text: &str, heading: &str) -> anyhow::Result<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("Note.md");
+    fs::write(&note, raw).unwrap();
+    append_to_note_under_heading(&note, text, heading)?;
+    Ok(fs::read_to_string(&note).unwrap())
+}
+
+fn coded_error_code(err: &anyhow::Error) -> Option<&'static str> {
+    err.downcast_ref::<crate::models::CodedError>()
+        .map(|c| c.code)
+}
+
+#[test]
+fn append_to_note_under_heading_inserts_at_section_end_before_next_heading() {
+    let raw = "---\ntags: [x]\n---\n# Title\n\n## Log\n\n- a\n- b\n\n## Next\n\nkeep\n";
+    let expected = "---\ntags: [x]\n---\n# Title\n\n## Log\n\n- a\n- b\n- c\n\n## Next\n\nkeep\n";
+    for heading in ["Log", "## Log", "  ## Log ", "log", "LOG"] {
+        assert_eq!(
+            append_under_heading(raw, "- c", heading).unwrap(),
+            expected,
+            "{heading}"
+        );
+    }
+    // An empty section gets the text right under its heading, keeping the blank separator.
+    assert_eq!(
+        append_under_heading("## Log\n\n## Next\n", "x", "Log").unwrap(),
+        "## Log\nx\n\n## Next\n"
+    );
+}
+
+#[test]
+fn append_to_note_under_heading_prefers_exact_case_match() {
+    let raw = "## log\n\nlower\n\n## Log\n\nupper\n";
+    assert_eq!(
+        append_under_heading(raw, "new", "Log").unwrap(),
+        "## log\n\nlower\n\n## Log\n\nupper\nnew\n"
+    );
+}
+
+#[test]
+fn append_to_note_under_heading_keeps_nested_subsections_inside() {
+    let raw = "# Top\n## Log\n- a\n### Sub\n- s\n\n## Next\n- n\n";
+    assert_eq!(
+        append_under_heading(raw, "- b", "Log").unwrap(),
+        "# Top\n## Log\n- a\n### Sub\n- s\n- b\n\n## Next\n- n\n"
+    );
+    // A higher-level heading also ends the section.
+    let raw = "## Log\n- a\n# Part 2\n";
+    assert_eq!(
+        append_under_heading(raw, "- b", "Log").unwrap(),
+        "## Log\n- a\n- b\n# Part 2\n"
+    );
+}
+
+#[test]
+fn append_to_note_under_heading_ignores_headings_in_code_fences() {
+    let raw = "## Notes\n\n```md\n# Log\n```\n\n## Log\n- a\n";
+    assert_eq!(
+        append_under_heading(raw, "- b", "Log").unwrap(),
+        "## Notes\n\n```md\n# Log\n```\n\n## Log\n- a\n- b\n"
+    );
+    let err = append_under_heading("```\n# Log\n```\n", "x", "Log").unwrap_err();
+    assert_eq!(coded_error_code(&err), Some("not_found"));
+}
+
+#[test]
+fn append_to_note_under_heading_appends_at_eof_for_last_section() {
+    assert_eq!(
+        append_under_heading("# T\n## Log\n- a\n", "- b\n- c", "Log").unwrap(),
+        "# T\n## Log\n- a\n- b\n- c\n"
+    );
+    // No trailing newline: the text still starts on its own line.
+    assert_eq!(
+        append_under_heading("## Log\n- a", "- b", "Log").unwrap(),
+        "## Log\n- a\n- b\n"
+    );
+}
+
+#[test]
+fn append_to_note_under_heading_preserves_crlf() {
+    let raw = "## Log\r\n- a\r\n\r\n## Next\r\n";
+    assert_eq!(
+        append_under_heading(raw, "- b\n- c", "Log").unwrap(),
+        "## Log\r\n- a\r\n- b\r\n- c\r\n\r\n## Next\r\n"
+    );
+}
+
+#[test]
+fn append_to_note_under_heading_reports_missing_or_empty_heading() {
+    let raw = "## Log\n- a\n";
+    let err = append_under_heading(raw, "x", "Missing").unwrap_err();
+    assert_eq!(coded_error_code(&err), Some("not_found"));
+    assert!(err.to_string().contains("Heading not found: 'Missing'"));
+    let err = append_under_heading(raw, "x", " ## ").unwrap_err();
+    assert_eq!(coded_error_code(&err), Some("invalid_argument"));
+}

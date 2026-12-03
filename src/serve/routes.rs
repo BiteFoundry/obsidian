@@ -16,8 +16,8 @@ use crate::{
     models::{CodedError, TaskFilter, VaultSummary},
     vault::{
         fs::{
-            append_to_note, create_note, ensure_daily_note, file_mtime_and_size, safe_vault_path,
-            toggle_task_at_line_verified,
+            append_to_note, append_to_note_under_heading, create_note, ensure_daily_note,
+            file_mtime_and_size, safe_vault_path, toggle_task_at_line_verified, vault_write_lock,
         },
         merged_vaults,
     },
@@ -190,6 +190,7 @@ pub(super) async fn handle_create_note(
     let vault = resolve_req_vault(&state, req.vault.as_deref()).await?;
     let storage = state.serve.storage.clone();
     let (rel_path, detail) = spawn_blocking_api(move || {
+        let _write_lock = vault_write_lock().map_err(|e| ApiError::internal(e.to_string()))?;
         let (rel_path, _) = create_note(
             &vault.path,
             &req.title,
@@ -213,6 +214,7 @@ pub(super) async fn handle_create_note(
 pub(super) struct AppendNoteReq {
     note: String,
     text: String,
+    heading: Option<String>,
     vault: Option<String>,
 }
 
@@ -223,12 +225,21 @@ pub(super) async fn handle_append_note(
     let vault = resolve_req_vault(&state, req.vault.as_deref()).await?;
     let storage = state.serve.storage.clone();
     let rel_path = spawn_blocking_api(move || {
+        let _write_lock = vault_write_lock().map_err(|e| ApiError::internal(e.to_string()))?;
         let rel_path = storage
             .resolve_note_path(&vault.id, &req.note)
             .map_err(|e| ApiError::not_found(e.to_string()))?;
         let abs = safe_vault_path(&vault.path, &rel_path)
             .map_err(|e| ApiError::bad_request(e.to_string()))?;
-        append_to_note(&abs, &req.text).map_err(|e| ApiError::internal(e.to_string()))?;
+        match req.heading.as_deref() {
+            Some(h) => append_to_note_under_heading(&abs, &req.text, h),
+            None => append_to_note(&abs, &req.text),
+        }
+        .map_err(|e| match e.downcast_ref::<CodedError>().map(|c| c.code) {
+            Some("not_found") => ApiError::not_found(e.to_string()),
+            Some("invalid_argument") => ApiError::bad_request(e.to_string()),
+            _ => ApiError::internal(e.to_string()),
+        })?;
         let _ = storage.sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
         Ok(rel_path)
     })
@@ -255,6 +266,7 @@ pub(super) async fn handle_daily_note(
     let vault = resolve_req_vault(&state, req.vault.as_deref()).await?;
     let storage = state.serve.storage.clone();
     let payload = spawn_blocking_api(move || {
+        let _write_lock = vault_write_lock().map_err(|e| ApiError::internal(e.to_string()))?;
         let (rel_path, abs_path, created) = ensure_daily_note(&vault, req.date.as_deref())
             .map_err(|e| {
                 let invalid = e
@@ -436,6 +448,7 @@ pub(super) async fn handle_toggle_task(
     let vault = resolve_req_vault(&state, req.vault.as_deref()).await?;
     let storage = state.serve.storage.clone();
     let payload = spawn_blocking_api(move || {
+        let _write_lock = vault_write_lock().map_err(|e| ApiError::internal(e.to_string()))?;
         let rel_path = storage
             .resolve_note_path(&vault.id, &req.note)
             .map_err(|e| ApiError::not_found(e.to_string()))?;

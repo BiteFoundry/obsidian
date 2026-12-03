@@ -1229,3 +1229,25 @@ fn search_dsl_punctuation_and_cjk_like_fallback() {
     assert_eq!(q("회의 -tag:work"), ["회의2.md"]);
     assert_eq!(q("메모 OR 기록 -path:2"), ["회의.md"]);
 }
+
+#[test]
+fn search_dsl_non_ascii_filters_match_stored_case() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("Über")).unwrap();
+    for (path, body) in [
+        ("Über/Note.md", "plain body #Ärger\n"),
+        ("Other.md", "plain body mentions Ärger\n"),
+        ("Third.md", "plain body\n"),
+    ] {
+        fs::write(tmp.path().join(path), body).unwrap();
+    }
+    let vault = vault_from_dir(tmp.path(), Some("dsl"));
+    let storage = Storage::open_in_memory().unwrap();
+    storage.sync_vault(&vault).unwrap();
+    let q = |query: &str| dsl_paths(&storage, &vault.id, query);
+
+    assert_eq!(q("tag:Ärger"), ["Über/Note.md"]);
+    assert_eq!(q("path:Über"), ["Über/Note.md"]);
+    assert_eq!(q("plain -Ärger"), ["Third.md"]);
+    assert_eq!(q("plain -tag:Ärger -path:Über"), ["Other.md", "Third.md"]);
+}

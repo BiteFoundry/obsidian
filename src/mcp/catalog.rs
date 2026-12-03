@@ -66,7 +66,7 @@ fn note_crud_tools() -> Vec<McpToolDef> {
             json!({
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "Search query string." },
+                    "query": { "type": "string", "description": "Search query. Words are ANDed; uppercase OR separates alternatives; tag:x (incl. nested), path:x, -x excludes; quote exact phrases." },
                     "limit": { "type": "integer", "description": "Maximum results 1..200 (default 20). Out-of-range values are clamped; the response reports the limit used and has_more." },
                     "vault": { "type": "string", "description": VAULT_DESC }
                 },
@@ -137,6 +137,7 @@ fn note_crud_tools() -> Vec<McpToolDef> {
                 "properties": {
                     "note": { "type": "string", "description": "Relative path, note title, or alias." },
                     "text": { "type": "string", "description": "Markdown text to append." },
+                    "heading": { "type": "string", "description": "Optional heading title (e.g. 'Log' or '## Log') to append under instead of EOF" },
                     "vault": { "type": "string", "description": VAULT_DESC }
                 },
                 "required": ["note", "text"],

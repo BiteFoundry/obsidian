@@ -7,7 +7,7 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use super::inline::render_inline_spans;
+use super::inline::{footnote_marker, render_inline_spans};
 use crate::{
     models::{CalloutKind, InlineSpan, NoteBlock, NoteDetail, TableAlignment},
     ui::theme::Theme,
@@ -221,7 +221,7 @@ fn render_print_block_into(
         NoteBlock::FootnoteDef { label, spans, .. } => {
             let mut first = outer_prefix.to_vec();
             first.push(Span::styled(
-                format!("[^{label}]: "),
+                format!("{} ", footnote_marker(label, theme.no_color)),
                 Style::default().fg(theme.accent),
             ));
             let rendered = render_inline_spans(spans, theme, true, theme.muted_style());

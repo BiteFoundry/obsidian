@@ -16,6 +16,15 @@ use crate::{
     vault::{fs::toggle_task_at_line_verified, parser::parse_markdown, vault_from_dir},
 };
 fn render_note_lines(md: &str, title: &str, width: usize) -> (NoteDetail, Vec<RenderedLine>) {
+    render_note_lines_themed(md, title, width, None)
+}
+
+fn render_note_lines_themed(
+    md: &str,
+    title: &str,
+    width: usize,
+    theme: Option<&crate::ui::theme::Theme>,
+) -> (NoteDetail, Vec<RenderedLine>) {
     let tmp = tempfile::tempdir().unwrap();
     let vault = vault_from_dir(tmp.path(), Some("CanvasTestVault"));
     let cfg = AppConfig::default();
@@ -40,7 +49,8 @@ fn render_note_lines(md: &str, title: &str, width: usize) -> (NoteDetail, Vec<Re
         outgoing_links: Vec::new(),
         images: Vec::new(),
     };
-    let rendered = build_canvas_lines(&detail, &app, &ui, &ui.theme, width, 0, true);
+    let theme = theme.unwrap_or(&ui.theme);
+    let rendered = build_canvas_lines(&detail, &app, &ui, theme, width, 0, true);
     (detail, rendered)
 }
 
@@ -989,4 +999,29 @@ fn footnote_refs_render_as_superscript_or_bracket_label() {
     };
     assert_eq!(render(&Theme::obsidian_dark()), "ref¹ many¹² named[note]");
     assert_eq!(render(&Theme::no_color()), "ref[1] many[12] named[note]");
+
+    // Definitions use the same marker in the note view and in `--print` output.
+    let md = "ref[^1]\n\n[^1]: First note\n";
+    for (theme, def) in [
+        (Theme::obsidian_dark(), "¹ First note"),
+        (Theme::no_color(), "[1] First note"),
+    ] {
+        let (detail, rendered) = render_note_lines_themed(md, "Footnotes", 80, Some(&theme));
+        let view = lines_to_text(&rendered);
+        let printed: Vec<String> = render_note_print_lines(
+            &detail,
+            &theme,
+            bitefoundry_tui_chrome::IconSet::unicode(),
+            80,
+        )
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+        assert!(view.lines().any(|l| l.trim() == def), "{def} in:\n{view}");
+        assert!(
+            printed.iter().any(|l| l.trim() == def),
+            "{def} in: {printed:?}"
+        );
+        assert!(!view.contains("[^1]") && !printed.iter().any(|l| l.contains("[^1]")));
+    }
 }

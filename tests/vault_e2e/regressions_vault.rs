@@ -1181,3 +1181,47 @@ fn vaults_remove_purges_index_rows() {
     assert_eq!(out["purged_notes"], 3);
     assert_eq!(count_rows(), 0);
 }
+
+#[test]
+fn vaults_remove_by_path_purges_rows_left_by_registry_only_removal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join("vault");
+    seed_vault(&vault);
+    let add = isolated_cli_base(tmp.path())
+        .args(["--json", "vaults", "add"])
+        .arg(&vault)
+        .args(["--name", "Legacy"])
+        .output()
+        .unwrap();
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    // Before 0.6.10, `vaults remove` dropped only the registry entry and kept the rows.
+    fs::write(tmp.path().join("config").join("config.toml"), "").unwrap();
+    let vault_id = vault_from_dir(&vault, None).id;
+    let db_path = tmp.path().join("data").join("index.db");
+    let note_count = || {
+        Storage::open(&db_path)
+            .unwrap()
+            .note_count(&vault_id)
+            .unwrap()
+    };
+    assert_eq!(note_count(), 3);
+
+    let remove = isolated_cli_base(tmp.path())
+        .args(["--json", "vaults", "remove"])
+        .arg(&vault)
+        .output()
+        .unwrap();
+    assert!(
+        remove.status.success(),
+        "{}",
+        String::from_utf8_lossy(&remove.stderr)
+    );
+    let out: Value = serde_json::from_slice(&remove.stdout).unwrap();
+    assert_eq!(out["removed"], false);
+    assert_eq!(out["purged_notes"], 3);
+    assert_eq!(note_count(), 0);
+}
