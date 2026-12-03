@@ -2,6 +2,7 @@
 
 use std::{fs, path::Path};
 
+use anyhow::Context;
 use chrono::Local;
 
 use crate::{
@@ -85,9 +86,13 @@ impl AppState {
             } => self.handle_create_note_submit(&title, &folder, &tags, ui),
             Action::QuickAppendSubmit { text } => self.handle_quick_append_submit(&text, ui),
             Action::RequestExternalEditor => {
+                if !self.finish_inline_edit(ui) {
+                    return;
+                }
                 if let Some(d) = &self.active_note {
-                    if let Ok(abs) = safe_vault_path(&self.active_vault.path, &d.summary.rel_path) {
-                        self.pending_external_editor = Some(abs);
+                    match safe_vault_path(&self.active_vault.path, &d.summary.rel_path) {
+                        Ok(abs) => self.pending_external_editor = Some(abs),
+                        Err(e) => ui.toasts.error(format!("Cannot open note: {e}")),
                     }
                 }
             }
@@ -360,9 +365,9 @@ impl AppState {
         else {
             return;
         };
-        ui.inline_editor = None;
         match move_note_to_trash(&self.active_vault.path, &rp) {
             Ok(_) => {
+                ui.inline_editor = None;
                 self.set_active_note(None);
                 ui.canvas_scroll = 0;
                 ui.canvas_selected_block = 0;
@@ -382,17 +387,17 @@ impl AppState {
         if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {
             return;
         }
-        if let Ok(bytes) = fs::read(src_path) {
-            let fname = src_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("attachment.bin");
-            match save_vault_attachment(&self.active_vault, fname, &bytes) {
-                Ok((saved_name, _)) => {
-                    self.embed_attachment_in_active_note(&saved_name, "Embedded", ui);
-                }
-                Err(e) => ui.toasts.error(format!("Attachment save failed: {e}")),
+        match fs::read(src_path) {
+            Ok(bytes) => {
+                let name = src_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("attachment.bin");
+                self.embed_attachment(name, &bytes, "Embedded", ui);
             }
+            Err(e) => ui
+                .toasts
+                .error(format!("Cannot read {}: {e}", src_path.display())),
         }
     }
 
@@ -407,33 +412,35 @@ impl AppState {
                 } else {
                     filename
                 };
-                match save_vault_attachment(&self.active_vault, &name, &bytes) {
-                    Ok((saved_name, _)) => {
-                        self.embed_attachment_in_active_note(&saved_name, "Pasted", ui);
-                    }
-                    Err(e) => ui.toasts.error(format!("Clipboard save failed: {e}")),
-                }
+                self.embed_attachment(&name, &bytes, "Pasted", ui);
             }
             Ok(None) => ui.toasts.info("No image found in clipboard"),
             Err(e) => ui.toasts.warning(format!("Clipboard error: {e}")),
         }
     }
 
-    fn embed_attachment_in_active_note(&mut self, saved_name: &str, verb: &str, ui: &mut UiState) {
-        let Some(rp) = self
-            .active_note
-            .as_ref()
-            .map(|d| d.summary.rel_path.clone())
-        else {
+    fn embed_attachment(&mut self, name: &str, bytes: &[u8], verb: &str, ui: &mut UiState) {
+        let Some(note) = &self.active_note else {
+            ui.toasts.error("Open a note to attach a file");
             return;
         };
-        if let Ok(abs) = safe_vault_path(&self.active_vault.path, &rp) {
-            let _ = append_to_note(&abs, &format!("\n![[{saved_name}]]"));
-            let _ = self
-                .storage
-                .sync_paths(&self.active_vault, std::slice::from_ref(&rp), &[]);
-            self.reload_from_storage_without_html_scan(ui);
-            ui.toasts.success(format!("{verb} ![[{saved_name}]]"));
+        let rp = &note.summary.rel_path;
+        let result = (|| -> anyhow::Result<String> {
+            let abs = safe_vault_path(&self.active_vault.path, rp)?;
+            let (saved_name, _) = save_vault_attachment(&self.active_vault, name, bytes)?;
+            append_to_note(&abs, &format!("\n![[{saved_name}]]"))
+                .with_context(|| format!("Saved {saved_name}, could not update {rp}"))?;
+            self.storage
+                .sync_paths(&self.active_vault, std::slice::from_ref(rp), &[])
+                .with_context(|| format!("Updated {rp}, could not refresh its index"))?;
+            Ok(saved_name)
+        })();
+        match result {
+            Ok(saved_name) => {
+                self.reload_from_storage_without_html_scan(ui);
+                ui.toasts.success(format!("{verb} ![[{saved_name}]]"));
+            }
+            Err(e) => ui.toasts.error(format!("Attachment: {e:#}")),
         }
     }
 }

@@ -241,6 +241,113 @@ fn no_nerd_fonts_draws_ascii_settings_switcher_graph_and_help() {
 }
 
 #[test]
+fn open_url_refuses_local_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "Links");
+    for url in ["file:///example.md", r"\\server\share"] {
+        app.dispatch(Action::OpenUrl(url.into()), &mut ui);
+        let toast = ui.toasts.latest().unwrap();
+        assert_eq!(toast.level, ui::toast::ToastKind::Error);
+        assert!(toast.message.contains("Only HTTP"));
+    }
+}
+
+#[test]
+fn attachment_requires_a_note_and_reports_read_and_append_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("Note.md");
+    let src = tmp.path().join("example.png");
+    fs::write(&src, b"attachment").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "Attachments");
+    app.dispatch(Action::AttachLocalFile(src.clone()), &mut ui);
+    assert!(ui.toasts.latest().unwrap().message.contains("Open a note"));
+    assert!(!tmp.path().join("Attachments").exists());
+
+    fs::write(&path, "# Note").unwrap();
+    app.storage.sync_vault(&app.active_vault).unwrap();
+    app.open_note(&mut ui, "Note.md", false);
+    app.dispatch(
+        Action::AttachLocalFile(tmp.path().join("missing.png")),
+        &mut ui,
+    );
+    assert!(ui.toasts.latest().unwrap().message.contains("Cannot read"));
+    assert!(!tmp.path().join("Attachments").exists());
+
+    fs::remove_file(path).unwrap();
+    app.dispatch(Action::AttachLocalFile(src), &mut ui);
+    let toast = ui.toasts.latest().unwrap();
+    assert_eq!(toast.level, ui::toast::ToastKind::Error);
+    assert!(toast.message.contains("Failed to read note"));
+}
+
+#[test]
+fn overlay_external_editor_handoffs_flush_dirty_note() {
+    for open in [
+        Action::OpenOverlay(OverlayKind::QuickSwitcher),
+        Action::OpenContextMenuKeyboard,
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("Alpha.md");
+        fs::write(&path, "# Alpha\n").unwrap();
+        let (mut app, mut ui) = make_harness(tmp.path(), "Editor");
+        app.dispatch(Action::OpenNoteEditor, &mut ui);
+        app.dispatch(Action::Paste("Pending text".into()), &mut ui);
+        assert!(ui.inline_editor.as_ref().unwrap().dirty);
+        app.dispatch(open, &mut ui);
+        match ui.overlay.as_mut().unwrap() {
+            Overlay::QuickSwitcher(s) => s.query = ">external $editor".into(),
+            Overlay::ContextMenu(m) => {
+                m.selected = m
+                    .items
+                    .iter()
+                    .position(|item| item.label.contains("$EDITOR"))
+                    .unwrap()
+            }
+            _ => panic!("expected action menu"),
+        }
+        app.dispatch(Action::Activate, &mut ui);
+        assert!(ui.inline_editor.is_none());
+        assert_eq!(
+            app.pending_external_editor,
+            Some(app.active_vault.path.join("Alpha.md"))
+        );
+        assert!(fs::read_to_string(path).unwrap().contains("Pending text"));
+    }
+}
+
+#[test]
+fn failed_delete_preserves_dirty_editor() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Note.md"), "# Note\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "Editor");
+    app.dispatch(Action::OpenNoteEditor, &mut ui);
+    app.dispatch(Action::Paste("Pending text".into()), &mut ui);
+    fs::write(tmp.path().join(".trash"), "not a directory").unwrap();
+    app.dispatch(Action::DeleteActiveNoteConfirmed, &mut ui);
+    assert!(ui.inline_editor.as_ref().unwrap().dirty);
+    assert!(tmp.path().join("Note.md").is_file());
+    assert_eq!(
+        ui.toasts.latest().unwrap().level,
+        ui::toast::ToastKind::Error
+    );
+}
+
+#[test]
+fn closing_settings_after_hiding_inspector_focuses_canvas() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "Settings");
+    ui.focus = Focus::Inspector;
+    app.dispatch(Action::OpenOverlay(OverlayKind::Settings), &mut ui);
+    app.dispatch(Action::MoveDown, &mut ui);
+    app.dispatch(Action::MoveDown, &mut ui);
+    app.dispatch(Action::Activate, &mut ui);
+    app.dispatch(Action::CloseOverlay, &mut ui);
+    assert!(!ui.show_inspector);
+    assert!(!app.cfg.show_inspector);
+    assert_eq!(ui.focus, Focus::Canvas);
+}
+
+#[test]
 fn quit_confirm_prompts_for_a_dirty_inline_edit_before_writing() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("Alpha.md");

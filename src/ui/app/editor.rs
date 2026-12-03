@@ -2,8 +2,9 @@
 
 use std::{collections::HashMap, fs};
 
+use bitefoundry_runtime::write_atomic_no_follow;
+
 use crate::{
-    config::write_atomic,
     models::{LinkStatus, OutgoingLinkEntry, TaskFilter},
     ui::inline_editor::{ExternalConflict, InlineNoteEditor},
     vault::{
@@ -274,7 +275,7 @@ impl AppState {
             }
         }
 
-        if let Err(e) = write_atomic(&abs, disk_md.as_bytes()) {
+        if let Err(e) = write_atomic_no_follow(&abs, disk_md.as_bytes()) {
             if let Some(ref mut ed) = ui.inline_editor {
                 ed.mark_error(e.to_string());
             }

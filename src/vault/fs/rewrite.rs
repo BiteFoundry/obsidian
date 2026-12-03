@@ -1,6 +1,7 @@
 use std::{collections::HashMap, fs, path::Path};
 
 use anyhow::Result;
+use bitefoundry_runtime::write_atomic_no_follow;
 
 use super::links::resolve_move_wikilink_target;
 use super::resolve::{
@@ -9,12 +10,10 @@ use super::resolve::{
     same_file, PathBase,
 };
 use super::scan::{normalize_rel_path, scan_vault_markdown_files, title_from_rel_path};
-use crate::{
-    config::write_atomic,
-    vault::parser::{
-        find_inline_code_end, find_matching_bracket, is_code_fence_opener, is_image_target,
-        parse_inline_markdown_link_dest,
-    },
+
+use crate::vault::parser::{
+    find_inline_code_end, find_matching_bracket, is_code_fence_opener, is_image_target,
+    parse_inline_markdown_link_dest,
 };
 /// Rewrites incoming `[[wikilinks]]` and inline Markdown links across the vault after moving
 /// `old_rel` -> `new_rel`, preserving headings, aliases, embeds, titles, fragments, and skipping
@@ -237,7 +236,7 @@ pub(crate) fn rewrite_wikilinks_for_move_paths(
         else {
             continue;
         };
-        write_atomic(&entry.abs_path, rewritten.as_bytes())?;
+        write_atomic_no_follow(&entry.abs_path, rewritten.as_bytes())?;
         updated_paths.push(entry.rel_path);
     }
     Ok(updated_paths)

@@ -186,7 +186,15 @@ fn safe_vault_path_keeps_valid_paths() {
     );
     assert!(safe_vault_path(root, "../x.md").is_err());
     assert!(safe_vault_path(root, "a/../../x.md").is_err());
-    assert!(safe_vault_path(root, "").is_err());
+    for invalid in ["", "/", "./", "../note.md"] {
+        let err = safe_vault_path(root, invalid).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::models::CodedError>()
+                .unwrap()
+                .code,
+            "invalid_argument"
+        );
+    }
 }
 
 #[cfg(not(windows))]
@@ -205,6 +213,56 @@ fn obs09_vault(daily_json: Option<&str>) -> (tempfile::TempDir, VaultProfile) {
     }
     let vault = crate::vault::vault_from_dir(tmp.path(), Some("obs09"));
     (tmp, vault)
+}
+
+#[test]
+fn note_creation_rejects_hidden_names_and_ignored_folders() {
+    let (tmp, mut vault) = obs09_vault(None);
+    for folder in [
+        ".obsidian",
+        ".git",
+        ".trash",
+        "nested/.hidden",
+        "node_modules",
+    ] {
+        assert!(create_note(tmp.path(), "note", Some(folder), None, &[]).is_err());
+        vault.daily_folder = Some(folder.into());
+        assert!(ensure_daily_note(&vault, Some("today")).is_err());
+    }
+    assert!(create_note(tmp.path(), ".md", None, None, &[]).is_err());
+    vault.daily_folder = Some(String::new());
+    assert!(ensure_daily_note(&vault, Some("nested/")).is_err());
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn linked_vault_paths_are_rejected_for_new_and_existing_daily_notes() {
+    let (tmp, mut vault) = obs09_vault(None);
+    let other = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("Journal");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(other.path(), &folder).unwrap();
+    #[cfg(windows)]
+    if let Err(e) = std::os::windows::fs::symlink_dir(other.path(), &folder) {
+        if e.raw_os_error() == Some(1314) {
+            return;
+        }
+        panic!("cannot create test link: {e}");
+    }
+    fs::write(other.path().join("today.md"), "original").unwrap();
+    vault.daily_folder = Some("Journal".into());
+    for name in ["today", "new"] {
+        let err = ensure_daily_note(&vault, Some(name)).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::models::CodedError>()
+                .unwrap()
+                .code,
+            "invalid_argument"
+        );
+    }
+    assert!(create_note(tmp.path(), "note", Some("Journal"), None, &[]).is_err());
+    assert_eq!(fs::read_dir(other.path()).unwrap().count(), 1);
 }
 
 #[test]

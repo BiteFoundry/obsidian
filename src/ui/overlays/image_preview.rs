@@ -75,7 +75,9 @@ impl ImagePreviewOverlay {
             .collect();
         let start = preferred_idx.unwrap_or(0).min(items.len() - 1);
         let title = items[start].display_name.clone();
-        let state = ImagePreviewState::new(title, start, items.len());
+        let state = ImagePreviewState::new(title, start, items.len())
+            .with_open_hint(false)
+            .with_save_hint(false);
         Some(Self { items, state })
     }
 

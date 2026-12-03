@@ -267,7 +267,13 @@ fn run_external_editor_handoff(
     match sync_res {
         Ok(_) => {
             app.reload_from_storage_without_html_scan(ui);
-            ui.toasts.success("Reloaded note after external edit");
+            if ui
+                .inline_editor
+                .as_ref()
+                .is_none_or(|ed| ed.external_conflict.is_none())
+            {
+                ui.toasts.success("Reloaded note after external edit");
+            }
         }
         Err(e) => ui.toasts.error(format!("Editor failed: {e}")),
     }

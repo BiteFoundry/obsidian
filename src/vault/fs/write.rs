@@ -4,16 +4,16 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
+use bitefoundry_runtime::write_atomic_no_follow;
 use chrono::Local;
 
 use super::daily::sanitize_note_filename;
 use super::resolve::normalize_vault_rel_path;
 use super::scan::{
-    has_symlink_component_in_vault, is_ignored_dir_name, is_markdown_file_path, safe_vault_path,
-    title_from_rel_path,
+    is_ignored_dir_name, is_markdown_file_path, new_note_path, safe_vault_path, title_from_rel_path,
 };
 use crate::{
-    config::{ensure_parent, write_atomic},
+    config::ensure_parent,
     models::CodedError,
     vault::{
         frontmatter,
@@ -135,7 +135,7 @@ pub fn toggle_task_at_line_verified(
 
     let mut out_bytes = raw.into_bytes();
     out_bytes[line_start + bom_offset + marker_rel_pos] = new_byte;
-    write_atomic(abs_path, &out_bytes)?;
+    write_atomic_no_follow(abs_path, &out_bytes)?;
     Ok(new_checked)
 }
 
@@ -181,15 +181,8 @@ pub fn create_note(
             }
         }
     };
-    let Some(rel_path) = normalize_vault_rel_path("", &rel_path) else {
-        return Err(CodedError::new(
-            "invalid_argument",
-            "Invalid note path: path traversal ('..') or unsafe path characters are not allowed",
-        )
-        .into());
-    };
-
-    let abs_path = safe_vault_path(vault_root, &rel_path)?;
+    let abs_path = new_note_path(vault_root, &rel_path)?;
+    let rel_path = super::scan::normalize_rel_path(abs_path.strip_prefix(vault_root)?);
     if abs_path.exists() {
         return Err(
             CodedError::new("already_exists", format!("Note already exists: {rel_path}")).into(),
@@ -256,7 +249,7 @@ pub fn create_note(
     if !body.ends_with('\n') {
         body.push('\n');
     }
-    write_atomic(&abs_path, body.as_bytes())?;
+    write_atomic_no_follow(&abs_path, body.as_bytes())?;
     Ok((rel_path, abs_path))
 }
 
@@ -278,7 +271,7 @@ pub fn append_to_note(abs_path: &Path, text: &str) -> Result<()> {
     if !updated.ends_with('\n') {
         updated.push_str(line_ending);
     }
-    write_atomic(abs_path, updated.as_bytes())
+    Ok(write_atomic_no_follow(abs_path, updated.as_bytes())?)
 }
 
 /// Replace a literal string when it occurs exactly once in the Markdown body.
@@ -312,7 +305,7 @@ pub(crate) fn replace_note_text(abs_path: &Path, find: &str, replace: &str) -> R
         if fs::read(abs_path)? != raw.as_bytes() {
             bail!("Note changed while replacing text: {}", abs_path.display());
         }
-        write_atomic(abs_path, updated.as_bytes())?;
+        write_atomic_no_follow(abs_path, updated.as_bytes())?;
     }
     Ok(matches)
 }
@@ -332,7 +325,7 @@ pub fn update_note_frontmatter(
                 abs_path.display()
             );
         }
-        write_atomic(abs_path, updated.as_bytes())?;
+        write_atomic_no_follow(abs_path, updated.as_bytes())?;
     }
     Ok(())
 }
@@ -343,8 +336,7 @@ pub fn move_note_to_trash(vault_root: &Path, rel_path: &str) -> Result<PathBuf> 
     if !src.is_file() {
         bail!("Note not found: {rel_path}");
     }
-    let trash_root = vault_root.join(".trash");
-    let mut dst = trash_root.join(rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let mut dst = safe_vault_path(vault_root, &format!(".trash/{rel_path}"))?;
     if dst.exists() {
         let stem = dst
             .file_stem()
@@ -403,7 +395,13 @@ pub fn move_note(vault_root: &Path, src_rel: &str, dst_rel: &str) -> Result<Stri
         )
         .into());
     }
-    let dst = safe_vault_path(vault_root, &normalized_dst)?;
+    let dst = safe_vault_path(vault_root, &normalized_dst).map_err(|err| {
+        if err.is::<CodedError>() {
+            CodedError::new("invalid_destination", err.to_string()).into()
+        } else {
+            err
+        }
+    })?;
     let mut case_only_same_dir_rename = false;
     match fs::symlink_metadata(&dst) {
         Ok(_) => {
@@ -431,22 +429,6 @@ pub fn move_note(vault_root: &Path, src_rel: &str, dst_rel: &str) -> Result<Stri
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => return Err(err).with_context(|| format!("Cannot inspect {}", dst.display())),
-    }
-    let existing_parent = dst
-        .ancestors()
-        .skip(1)
-        .find(|parent| parent.is_dir())
-        .context("Cannot find the destination's parent directory")?;
-    if !existing_parent
-        .canonicalize()?
-        .starts_with(vault_root.canonicalize()?)
-        || has_symlink_component_in_vault(vault_root, &normalized_dst)
-    {
-        return Err(CodedError::new(
-            "invalid_destination",
-            format!("Destination must be a path within the vault: {dst_rel}"),
-        )
-        .into());
     }
     ensure_parent(&dst)?;
     if case_only_same_dir_rename {

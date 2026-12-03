@@ -103,12 +103,6 @@ impl AppState {
                     self.finish_inline_edit(ui);
                     return;
                 }
-                Action::RequestExternalEditor => {
-                    if self.finish_inline_edit(ui) {
-                        self.dispatch_core(Action::RequestExternalEditor, ui);
-                    }
-                    return;
-                }
                 Action::PasteClipboard => {
                     match arboard::Clipboard::new().and_then(|mut cb| cb.get_text()) {
                         Ok(text) if !text.is_empty() => {

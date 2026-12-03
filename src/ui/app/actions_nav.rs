@@ -394,8 +394,18 @@ impl AppState {
             Action::ToggleInspector => {
                 ui.zoomed_pane = None;
                 ui.show_inspector = !ui.show_inspector;
-                if !ui.show_inspector && ui.focus == Focus::Inspector {
-                    ui.focus = Focus::Canvas;
+                if !ui.show_inspector {
+                    if ui.focus == Focus::Inspector {
+                        ui.focus = Focus::Canvas;
+                    }
+                    if ui.prev_focus == Focus::Inspector {
+                        ui.prev_focus = Focus::Canvas;
+                    }
+                }
+                self.cfg.show_inspector = ui.show_inspector;
+                if let Err(e) = self.cfg.save() {
+                    ui.toasts
+                        .error(format!("Cannot save Inspector setting: {e}"));
                 }
             }
             Action::TogglePageWidth => {
