@@ -295,8 +295,9 @@ fn undo_200_step_limit_and_256kib_delta_owned_bytes() {
     let mut composer = ComposerState::new();
     composer.load_text_cursor_start(&base);
 
-    for i in 0..MAX_UNDO {
-        composer.insert_char((b'A' + (i % 26) as u8) as char);
+    // Newlines never coalesce, so each insert stays its own undo entry.
+    for _ in 0..MAX_UNDO {
+        composer.insert_char('\n');
     }
 
     let owned_text_bytes: usize = composer
@@ -327,7 +328,7 @@ fn undo_200_step_limit_and_256kib_delta_owned_bytes() {
 
     let extra = 25;
     for _ in 0..extra {
-        composer.insert_char('z');
+        composer.insert_char('\n');
     }
     assert_eq!(composer.undo.len(), MAX_UNDO);
     let mut undone = 0;
@@ -340,4 +341,89 @@ fn undo_200_step_limit_and_256kib_delta_owned_bytes() {
         (base_len + extra, extra)
     );
     assert!(composer.text().ends_with(&base));
+}
+
+fn type_chars(composer: &mut ComposerState, text: &str) {
+    for ch in text.chars() {
+        composer.insert_char(ch);
+    }
+}
+
+#[test]
+fn undo_coalesces_typed_words() {
+    let mut composer = ComposerState::new();
+    type_chars(&mut composer, "hello world");
+    assert_eq!(composer.undo.len(), 2);
+    assert!(composer.undo());
+    assert_eq!((composer.text(), composer.cursor()), ("hello ", 6));
+    assert!(composer.undo());
+    assert_eq!((composer.text(), composer.cursor()), ("", 0));
+    assert!(!composer.undo());
+    assert!(composer.redo() && composer.redo());
+    assert_eq!((composer.text(), composer.cursor()), ("hello world", 11));
+
+    // Korean words coalesce the same way.
+    let mut composer = ComposerState::new();
+    type_chars(&mut composer, "한글 메모");
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "한글 ");
+}
+
+#[test]
+fn undo_coalesces_backspaces_within_a_word() {
+    let mut composer = loaded_composer("hello world");
+    for _ in 0..5 {
+        composer.backspace();
+    }
+    assert_eq!(composer.text(), "hello ");
+    assert!(composer.undo());
+    assert_eq!((composer.text(), composer.cursor()), ("hello world", 11));
+    assert!(!composer.undo());
+
+    for _ in 0..11 {
+        composer.backspace();
+    }
+    assert_eq!(composer.text(), "");
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "hello");
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "hello world");
+}
+
+#[test]
+fn undo_keeps_newlines_pastes_and_cursor_moves_separate() {
+    let mut composer = ComposerState::new();
+    type_chars(&mut composer, "ab");
+    composer.newline();
+    type_chars(&mut composer, "cd");
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "ab\n");
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "ab");
+
+    // A paste, and typing right after it, are separate steps.
+    composer.insert_str("XY");
+    composer.insert_char('z');
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "abXY");
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "ab");
+
+    // Moving the cursor away and back starts a new step.
+    let mut moved = ComposerState::new();
+    type_chars(&mut moved, "ab");
+    moved.move_left(false);
+    moved.move_right(false);
+    moved.insert_char('c');
+    assert!(moved.undo());
+    assert_eq!(moved.text(), "ab");
+
+    // Typing over a selection is its own step.
+    composer.select_all();
+    composer.insert_char('Q');
+    composer.insert_char('R');
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "Q");
+    assert!(composer.undo());
+    assert_eq!(composer.text(), "ab");
 }

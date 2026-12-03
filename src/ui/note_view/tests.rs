@@ -218,6 +218,7 @@ fn table_cells_and_inline_syntax_no_raw_leakage() {
         "$x^2$",
         "<u>",
         "</u>",
+        "ref[^1]",
     ] {
         assert!(
             !full_text.contains(forbidden),
@@ -236,7 +237,6 @@ fn table_cells_and_inline_syntax_no_raw_leakage() {
         "both",
         "*esc*",
         "x^2",
-        "[^1]",
         "under",
         "NOTE",
         "TIP",
@@ -961,4 +961,32 @@ fn incremental_canvas_cache_zero_invalidation_on_scroll_hover_selection_and_bloc
         lru_cache.insert_block(k, f, Arc::clone(&empty_lines));
     }
     assert!(lru_cache.blocks.len() <= MAX_BLOCK_CACHE_ENTRIES);
+}
+
+#[test]
+fn footnote_refs_render_as_superscript_or_bracket_label() {
+    use crate::ui::theme::Theme;
+
+    let spans = [
+        InlineSpan::Text { text: "ref".into() },
+        InlineSpan::FootnoteRef { label: "1".into() },
+        InlineSpan::Text {
+            text: " many".into(),
+        },
+        InlineSpan::FootnoteRef { label: "12".into() },
+        InlineSpan::Text {
+            text: " named".into(),
+        },
+        InlineSpan::FootnoteRef {
+            label: "note".into(),
+        },
+    ];
+    let render = |theme: &Theme| -> String {
+        inline::render_inline_spans(&spans, theme, false, ratatui::style::Style::default())
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect()
+    };
+    assert_eq!(render(&Theme::obsidian_dark()), "ref¹ many¹² named[note]");
+    assert_eq!(render(&Theme::no_color()), "ref[1] many[12] named[note]");
 }

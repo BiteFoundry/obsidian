@@ -92,7 +92,16 @@ pub(super) fn render_inline_spans(
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD)
                 };
-                out.push(Span::styled(format!("[^{label}]"), st));
+                let numeric = !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit());
+                let text = if numeric && !theme.no_color {
+                    label
+                        .bytes()
+                        .filter_map(|b| "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().nth(usize::from(b - b'0')))
+                        .collect()
+                } else {
+                    format!("[{label}]")
+                };
+                out.push(Span::styled(text, st));
             }
             InlineSpan::Subscript { text } => {
                 out.push(Span::styled(text.clone(), theme.muted_style()));

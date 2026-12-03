@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use bitefoundry_sqlite::{
-    column_exists, ensure_fts5_table, run_migrations, FtsTokenizer, SqlitePool,
+    column_exists, ensure_fts5_table, run_migrations, user_version, FtsTokenizer, SqlitePool,
 };
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -18,6 +18,10 @@ const NOTES_FTS_COLUMNS: &[&str] = &[
 
 pub(super) fn init_schema(pool: &SqlitePool) -> Result<FtsTokenizer> {
     let mut conn = pool.write_conn();
+    // An up-to-date index needs no DDL, so concurrent CLI processes start without a write lock.
+    if matches!(user_version(&conn), Ok(3)) && notes_fts_uses_trigram(&conn) {
+        return Ok(FtsTokenizer::Trigram);
+    }
     conn.execute_batch(
         "
         CREATE TABLE IF NOT EXISTS notes (
@@ -113,6 +117,15 @@ pub(super) fn init_schema(pool: &SqlitePool) -> Result<FtsTokenizer> {
     }
 
     Ok(tokenizer)
+}
+
+fn notes_fts_uses_trigram(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notes_fts'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .is_ok_and(|sql| sql.to_ascii_lowercase().contains("trigram"))
 }
 
 fn ensure_column(conn: &Connection, table: &str, col: &str, decl: &str) -> Result<()> {

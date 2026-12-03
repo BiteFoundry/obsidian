@@ -143,11 +143,7 @@ impl Storage {
             return Ok(stats);
         }
 
-        let tx = conn.transaction_with_behavior(if existing_len == 0 {
-            TransactionBehavior::Immediate
-        } else {
-            TransactionBehavior::Deferred
-        })?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Recheck under the write lock before clearing FTS rows. Another process may have
         // indexed this vault while we were reading files.
         let first_index = existing_len == 0

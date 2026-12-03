@@ -714,7 +714,7 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
     // 4. Test Tab (2 spaces), Korean UTF-8, Undo/Redo, Paste, and Ctrl+S (saves & STAYS in edit mode!)
     app.dispatch(Action::Newline, &mut ui);
     app.dispatch(Action::Tab, &mut ui);
-    for ch in "한글 노트 편집X".chars() {
+    for ch in "한글 노트 편집 X".chars() {
         app.dispatch(Action::Input(ch), &mut ui);
     }
     let act_undo = key_to_action(
@@ -738,7 +738,7 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
     .expect("Ctrl+Y should map to Redo in inline editor");
     assert_eq!(act_redo, Action::Redo);
     app.dispatch(act_redo, &mut ui);
-    app.dispatch(Action::Undo, &mut ui); // remove trailing 'X'
+    app.dispatch(Action::Undo, &mut ui); // remove the trailing word 'X'
 
     app.dispatch(Action::Paste("\n- [ ] 새 작업".into()), &mut ui);
 

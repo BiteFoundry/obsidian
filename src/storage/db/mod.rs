@@ -28,7 +28,7 @@ use std::{
 
 use anyhow::{anyhow, Result};
 use bitefoundry_sqlite::{FtsTokenizer, ReadConnGuard, SqlitePool};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 use crate::{config::ensure_parent, models::IndexStats};
@@ -124,6 +124,37 @@ impl Storage {
             hasher.update(row_buf.as_bytes());
         }
         Ok(crate::hex_encode(hasher.finalize()))
+    }
+
+    /// Deletes every indexed row of `vault_id` in one write transaction, then reclaims disk space.
+    /// Returns the number of deleted notes.
+    pub fn purge_vault(&self, vault_id: &str) -> Result<usize> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| anyhow!("Storage lock poisoned"))?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM notes WHERE vault_id = ?1)",
+            params![vault_id],
+        )?;
+        for table in ["links", "tags", "headings", "tasks"] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE vault_id = ?1"),
+                params![vault_id],
+            )?;
+        }
+        let deleted = tx.execute("DELETE FROM notes WHERE vault_id = ?1", params![vault_id])?;
+        tx.commit()?;
+        if deleted > 0 {
+            // VACUUM rewrites pages through the WAL; the TRUNCATE checkpoint then shrinks the file.
+            if let Err(err) = conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);") {
+                eprintln!(
+                    "Note: index rows removed; disk space is reclaimed on a later run ({err})."
+                );
+            }
+        }
+        Ok(deleted)
     }
 
     /// Marks a single note's cached `mtime_ms` stale so the next `sync_vault` unconditionally re-indexes it.

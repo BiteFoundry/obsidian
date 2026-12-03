@@ -69,12 +69,12 @@ fn test_inline_editor_multiline_korean_utf8_dirty_undo_redo_and_crlf() {
     // CRLF preservation on disk_markdown()
     assert_eq!(ed.disk_markdown(), "# 제목\r\n  한글 편집\r\n\r\n기존 내용");
 
-    // Undo & Redo
+    // Undo removes the last typed word; Redo restores it
     assert_eq!(
         ed.handle_edit_action(&Action::Undo),
         InlineEditEvent::TextChanged
     );
-    assert_eq!(ed.composer.text(), "# 제목\n  한글 편\n\n기존 내용");
+    assert_eq!(ed.composer.text(), "# 제목\n  한글 \n\n기존 내용");
     assert_eq!(
         ed.handle_edit_action(&Action::Redo),
         InlineEditEvent::TextChanged
