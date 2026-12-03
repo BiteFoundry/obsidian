@@ -299,23 +299,24 @@ fn handle_daily_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     let date = args.optional_text("date")?;
     let append = args.optional_text("append")?;
     let (rel_path, abs, created) = ensure_daily_note(&vault, date.as_deref())?;
-    let mut appended = false;
-    if let Some(txt) = append.as_deref().filter(|s| !s.trim().is_empty()) {
+    let raw_bytes = if let Some(txt) = append.as_deref().filter(|s| !s.trim().is_empty()) {
         append_to_note(&abs, txt)?;
-        appended = true;
-    }
+        None
+    } else {
+        Some(fs::read(&abs)?)
+    };
     let synced = server
         .storage
         .sync_paths(&vault, std::slice::from_ref(&rel_path), &[])
         .is_ok();
-    if appended {
+    let Some(raw_bytes) = raw_bytes else {
         return Ok(json!({
             "rel_path": rel_path,
             "created": created,
             "appended": true,
             "hint": mcp_read_note_hint(&rel_path),
         }));
-    }
+    };
     let counts = if synced {
         server
             .storage
@@ -324,7 +325,6 @@ fn handle_daily_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     } else {
         None
     };
-    let raw_bytes = fs::read(&abs)?;
     let raw_markdown = String::from_utf8(raw_bytes)
         .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     Ok(json!({

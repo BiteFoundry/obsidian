@@ -482,6 +482,14 @@ async fn http_path_traversal_rejected() {
         assert!(!text.contains("TOP-SECRET-OUTSIDE-CONTENT"), "{text}");
     }
 
+    let daily = client
+        .post(format!("{}/api/v1/daily", server.base))
+        .json(&json!({ "date": "../../x" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(daily.status(), StatusCode::BAD_REQUEST);
+
     // Creating a note with traversal folder must be rejected and leave outside_root untouched.
     let create_resp = client
         .post(format!("{}/api/v1/notes", server.base))

@@ -425,16 +425,18 @@ pub fn folder_from_rel_path(rel_path: &str) -> String {
 pub fn safe_vault_path(vault_root: &Path, rel_path: &str) -> Result<PathBuf> {
     let cleaned = rel_path.trim().replace('\\', "/");
     let cleaned = cleaned.trim_start_matches('/');
-    if cleaned.is_empty() {
-        bail!("Note path cannot be empty");
-    }
     let mut joined = vault_root.to_path_buf();
+    let mut last_existing = None;
     for comp in cleaned.split('/') {
         if comp.is_empty() || comp == "." {
             continue;
         }
         if comp == ".." {
-            bail!("Path traversal ('..') is not allowed: {rel_path}");
+            return Err(CodedError::new(
+                "invalid_argument",
+                format!("Invalid path traversal ('..'): {rel_path}"),
+            )
+            .into());
         }
         // On Windows `PathBuf::push("C:foo")` replaces the whole base, and `name:stream` addresses
         // an NTFS alternate data stream. On Unix `:` is an ordinary filename character.
@@ -460,13 +462,53 @@ pub fn safe_vault_path(vault_root: &Path, rel_path: &str) -> Result<PathBuf> {
             .into());
         }
         joined.push(comp);
+        match fs::symlink_metadata(&joined) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(CodedError::new(
+                        "invalid_argument",
+                        format!("Symlink in vault path: {rel_path}"),
+                    )
+                    .into());
+                }
+                last_existing = Some(joined.clone());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
     }
-    if !joined.starts_with(vault_root) {
+    if joined == vault_root {
+        return Err(CodedError::new("invalid_argument", "Note path cannot be empty").into());
+    }
+    if let Some(existing) = last_existing {
+        if !existing
+            .canonicalize()?
+            .starts_with(vault_root.canonicalize()?)
+        {
+            return Err(CodedError::new(
+                "invalid_argument",
+                format!("Path escapes the vault root: {rel_path}"),
+            )
+            .into());
+        }
+    }
+    Ok(joined)
+}
+
+/// A note created by the app must be visible to the vault index.
+pub(super) fn new_note_path(root: &Path, rel: &str) -> Result<PathBuf> {
+    let path = safe_vault_path(root, rel)?;
+    if !is_markdown_file_path(rel)
+        || path
+            .strip_prefix(root)?
+            .iter()
+            .any(|name| is_ignored_dir_name(&name.to_string_lossy()))
+    {
         return Err(CodedError::new(
             "invalid_argument",
-            format!("Path escapes the vault root: {rel_path}"),
+            format!("Note path is outside the vault index: {rel}"),
         )
         .into());
     }
-    Ok(joined)
+    Ok(path)
 }

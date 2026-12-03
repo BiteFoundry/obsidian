@@ -11,12 +11,13 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
+use bitefoundry_runtime::write_atomic_no_follow;
 use chrono::Local;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config::{normalize_path_key, strip_verbatim_prefix, write_atomic, AppConfig, VaultProfile},
+    config::{normalize_path_key, strip_verbatim_prefix, AppConfig, VaultProfile},
     models::CodedError,
 };
 
@@ -353,7 +354,7 @@ pub fn init_starter_vault(dir: &Path) -> Result<VaultProfile> {
 
     let daily_cfg = dir.join(".obsidian").join("daily-notes.json");
     if !daily_cfg.exists() {
-        write_atomic(
+        write_atomic_no_follow(
             &daily_cfg,
             b"{\n  \"folder\": \"Daily Notes\",\n  \"format\": \"YYYY-MM-DD\"\n}\n",
         )?;
@@ -374,7 +375,7 @@ pub fn init_starter_vault(dir: &Path) -> Result<VaultProfile> {
 - [ ] Explore [[Getting Started]] and link your first notes\n\
 - [ ] Press `g r` to inspect the live knowledge graph\n"
         );
-        write_atomic(&welcome_path, welcome.as_bytes())?;
+        write_atomic_no_follow(&welcome_path, welcome.as_bytes())?;
     }
 
     let guide_path = dir.join("Getting Started.md");
@@ -386,7 +387,7 @@ Return to [[Welcome]] anytime or jump to [[Daily Notes/{today}]].\n\n\
 > [!note] 100% Local-First\n\
 > Every note is a plain Markdown file on disk. Toggling checkboxes updates the `.md` file atomically.\n"
         );
-        write_atomic(&guide_path, guide.as_bytes())?;
+        write_atomic_no_follow(&guide_path, guide.as_bytes())?;
     }
 
     let daily_path = dir.join("Daily Notes").join(format!("{today}.md"));
@@ -398,7 +399,7 @@ Linked from [[Welcome]].\n\n\
 ## Today's Tasks\n\n\
 - [ ] Capture key notes & links\n"
         );
-        write_atomic(&daily_path, daily.as_bytes())?;
+        write_atomic_no_follow(&daily_path, daily.as_bytes())?;
     }
 
     Ok(vault_from_dir(dir, None))

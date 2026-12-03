@@ -46,7 +46,7 @@ impl DerefMut for ContextMenuOverlay {
 impl ContextMenuOverlay {
     pub fn default_menu(col: u16, row: u16) -> Self {
         let entries: [(&str, &str, Action); 13] = [
-            ("Knowledge Graph View", "G", Action::ToggleGraphView),
+            ("Knowledge Graph View", "g r", Action::ToggleGraphView),
             ("Open Today's Daily Note", "D", Action::OpenDailyNote),
             ("Quick Append to Note", "a", Action::OpenQuickAppend),
             ("New Note", "n", Action::OpenNewNoteModal),

@@ -102,7 +102,10 @@ impl AppState {
                 ui.toasts.info(msg);
             }
             Action::OpenUrl(url) => {
-                if let Err(e) = open::that(&url) {
+                if !bitefoundry_runtime::is_openable_url(&url) {
+                    ui.toasts
+                        .error("Only HTTP, HTTPS and mailto links can be opened");
+                } else if let Err(e) = open::that(url.trim()) {
                     ui.toasts.error(format!("Failed to open URL: {e}"));
                 } else {
                     ui.toasts.info("Opened link in browser");

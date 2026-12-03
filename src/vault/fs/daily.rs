@@ -5,13 +5,11 @@ use std::{
 };
 
 use anyhow::Result;
+use bitefoundry_runtime::write_atomic_no_follow;
 use chrono::{Datelike, Local, NaiveDate};
 
-use super::scan::{safe_vault_path, title_from_rel_path};
-use crate::{
-    config::{write_atomic, VaultProfile},
-    models::CodedError,
-};
+use super::scan::{new_note_path, safe_vault_path, title_from_rel_path};
+use crate::{config::VaultProfile, models::CodedError};
 /// Reads Obsidian's `.obsidian/daily-notes.json` (when present) to determine daily notes folder & format.
 pub fn daily_note_settings(vault: &VaultProfile) -> (String, String) {
     let mut folder = vault
@@ -182,7 +180,7 @@ pub fn ensure_daily_note(
     } else {
         format!("{}/{date_str}.md", folder.trim_matches('/'))
     };
-    let abs_path = safe_vault_path(&vault.path, &rel_path)?;
+    let abs_path = new_note_path(&vault.path, &rel_path)?;
     if abs_path.is_file() {
         return Ok((rel_path, abs_path, false));
     }
@@ -198,7 +196,7 @@ pub fn ensure_daily_note(
     let body = format!(
         "---\ncreated: {date_str}\ntags: [daily]\n---\n\n# {date_str}\n\n## Focus\n\n- [ ] Review priorities and notes\n\n## Notes\n\n"
     );
-    write_atomic(&abs_path, body.as_bytes())?;
+    write_atomic_no_follow(&abs_path, body.as_bytes())?;
     Ok((rel_path, abs_path, true))
 }
 
@@ -217,7 +215,7 @@ pub fn save_vault_attachment(
     let clean_name = sanitize_attachment_filename(filename);
     let rel = format!("{}/{clean_name}", folder.trim_matches('/'));
     let abs = safe_vault_path(&vault.path, &rel)?;
-    write_atomic(&abs, bytes)?;
+    write_atomic_no_follow(&abs, bytes)?;
     Ok((clean_name, abs))
 }
 
