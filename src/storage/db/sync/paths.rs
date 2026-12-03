@@ -1,7 +1,7 @@
 use std::{collections::HashSet, fs, path::Path, time::Instant};
 
 use anyhow::{anyhow, Result};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
 use super::super::{
     tx::{
@@ -222,7 +222,7 @@ impl Storage {
             .conn
             .lock()
             .map_err(|_| anyhow!("Storage lock poisoned"))?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let mut updated_count = 0usize;
         let mut removed_count = 0usize;

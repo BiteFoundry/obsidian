@@ -1089,3 +1089,143 @@ fn test_indexed_link_resolution_and_noop_sync_fast_path() {
     assert_eq!(s2.removed, 0);
     assert_eq!(s2.total_notes, 150);
 }
+
+#[test]
+fn open_existing_index_does_not_wait_for_another_writer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("index.db");
+    drop(Storage::open(&db_path).unwrap());
+
+    // Another writer holds the write lock; a reopen must not need it.
+    let other = rusqlite::Connection::open(&db_path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    let started = Instant::now();
+    let storage = Storage::open(&db_path).unwrap();
+    assert!(
+        started.elapsed().as_secs() < 2,
+        "open waited for the write lock"
+    );
+    assert_eq!(storage.fts_tokenizer, FtsTokenizer::Trigram);
+    other.execute_batch("ROLLBACK;").unwrap();
+}
+
+fn vault_row_counts(storage: &Storage, vault_id: &str) -> Vec<i64> {
+    let conn = storage.read_conn().unwrap();
+    ["notes", "notes_fts", "links", "tags", "headings", "tasks"]
+        .iter()
+        .map(|table| {
+            conn.query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE vault_id = ?1"),
+                params![vault_id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn purge_vault_deletes_only_that_vaults_rows() {
+    let note = "# A\n\n## Part\n\nSee [[B]] #tag\n\n- [ ] task\n";
+    let (_tmp_a, vault_a, storage) = obs10_vault(&[("A.md", note), ("B.md", "PurgeToken\n")]);
+    let tmp_b = tempfile::tempdir().unwrap();
+    fs::write(tmp_b.path().join("Keep.md"), note).unwrap();
+    let vault_b = vault_from_dir(tmp_b.path(), Some("keep"));
+    storage.sync_vault(&vault_b).unwrap();
+    assert!(vault_row_counts(&storage, &vault_a.id)
+        .iter()
+        .all(|&n| n > 0));
+
+    assert_eq!(storage.purge_vault(&vault_a.id).unwrap(), 2);
+    assert_eq!(vault_row_counts(&storage, &vault_a.id), [0; 6]);
+    assert!(vault_row_counts(&storage, &vault_b.id)
+        .iter()
+        .all(|&n| n > 0));
+    assert!(storage
+        .search_notes(&vault_a.id, "PurgeToken", 10)
+        .unwrap()
+        .is_empty());
+    assert_eq!(storage.purge_vault(&vault_a.id).unwrap(), 0);
+}
+
+fn dsl_vault() -> (tempfile::TempDir, crate::config::VaultProfile, Storage) {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("daily")).unwrap();
+    for (path, body) in [
+        ("graph.md", "graph view notes #rust\n"),
+        ("mermaid.md", "mermaid diagrams #rust/async\n"),
+        ("daily/2026-01-01.md", "graph daily log #journal\n"),
+        ("cpp.md", "C++ templates (a:b)* and an exact phrase here\n"),
+        ("회의.md", "회의 메모 #work\n"),
+        ("회의2.md", "회의 기록 #personal\n"),
+    ] {
+        fs::write(tmp.path().join(path), body).unwrap();
+    }
+    let vault = vault_from_dir(tmp.path(), Some("dsl"));
+    let storage = Storage::open_in_memory().unwrap();
+    storage.sync_vault(&vault).unwrap();
+    (tmp, vault, storage)
+}
+
+fn dsl_paths(storage: &Storage, vault_id: &str, query: &str) -> Vec<String> {
+    let mut paths: Vec<String> = storage
+        .search_notes(vault_id, query, 50)
+        .unwrap_or_else(|e| panic!("{query}: {e:#}"))
+        .into_iter()
+        .map(|h| h.rel_path)
+        .collect();
+    paths.sort_unstable();
+    paths
+}
+
+#[test]
+fn search_dsl_or_tag_path_and_exclusions() {
+    let (_tmp, vault, storage) = dsl_vault();
+    let id = vault.id.as_str();
+    let q = |query: &str| dsl_paths(&storage, id, query);
+
+    assert_eq!(
+        q("graph OR mermaid"),
+        ["daily/2026-01-01.md", "graph.md", "mermaid.md"]
+    );
+    assert_eq!(q("tag:rust"), ["graph.md", "mermaid.md"]);
+    assert_eq!(q("tag:#rust"), q("tag:rust"));
+    assert_eq!(q("tag:rust/async"), ["mermaid.md"]);
+    assert_eq!(q("graph -tag:journal"), ["graph.md"]);
+    assert_eq!(q("graph -daily"), ["graph.md"]);
+    assert_eq!(q("path:daily graph"), ["daily/2026-01-01.md"]);
+    assert_eq!(q("graph -path:daily"), ["graph.md"]);
+    assert_eq!(q("graph OR mermaid -tag:rust/async"), q("graph"));
+    assert_eq!(q("\"exact phrase\""), ["cpp.md"]);
+    assert!(q("\"phrase exact\"").is_empty());
+    // Lowercase `or` is an ordinary term.
+    assert!(q("graph or mermaid").is_empty());
+}
+
+#[test]
+fn search_dsl_punctuation_and_cjk_like_fallback() {
+    let (_tmp, vault, storage) = dsl_vault();
+    let id = vault.id.as_str();
+    let q = |query: &str| dsl_paths(&storage, id, query);
+
+    for query in [
+        "C++",
+        "(a:b)*",
+        "\"(a:b)*\"",
+        "a:b",
+        "NEAR(",
+        "\"",
+        "-",
+        "tag:",
+        "OR",
+    ] {
+        storage.search_notes(id, query, 10).unwrap();
+    }
+    assert_eq!(q("C++"), ["cpp.md"]);
+    assert_eq!(q("(a:b)*"), ["cpp.md"]);
+    // 2-char CJK terms take the LIKE path with the same filters.
+    assert_eq!(q("회의"), ["회의.md", "회의2.md"]);
+    assert_eq!(q("회의 tag:work"), ["회의.md"]);
+    assert_eq!(q("회의 -tag:work"), ["회의2.md"]);
+    assert_eq!(q("메모 OR 기록 -path:2"), ["회의.md"]);
+}

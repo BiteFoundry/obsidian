@@ -6,7 +6,7 @@ mod paths;
 use std::collections::HashSet;
 
 use anyhow::{anyhow, Result};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
 use super::{
     tx::{
@@ -50,7 +50,7 @@ impl Storage {
             .conn
             .lock()
             .map_err(|_| anyhow!("Storage lock poisoned"))?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let prev: Option<(bool, String)> = tx
             .query_row(

@@ -1083,3 +1083,101 @@ fn regression_obsidian_obs_05_formatting_table_inline_code_and_link_boundaries()
         );
     }
 }
+
+#[test]
+fn parallel_notes_create_processes_all_succeed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join("vault");
+    seed_vault(&vault);
+    // An existing index, as after any earlier command.
+    let warm = isolated_cli(tmp.path(), &vault)
+        .args(["notes", "list"])
+        .output()
+        .unwrap();
+    assert!(
+        warm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+
+    let children: Vec<_> = (0..8)
+        .map(|i| {
+            isolated_cli(tmp.path(), &vault)
+                .args(["--json", "notes", "create", &format!("Parallel {i}")])
+                .args(["--content", &format!("ParallelToken{i}")])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in children {
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "notes create failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // SQLite rows and FTS5 agree for every created note.
+    let storage = Storage::open(&tmp.path().join("data").join("index.db")).unwrap();
+    let vault_id = vault_from_dir(&vault, None).id;
+    assert_eq!(storage.note_count(&vault_id).unwrap(), 3 + 8);
+    for i in 0..8 {
+        let hits = storage
+            .search_notes(&vault_id, &format!("ParallelToken{i}"), 10)
+            .unwrap();
+        assert_eq!(hits.len(), 1, "ParallelToken{i}");
+        assert_eq!(hits[0].rel_path, format!("Parallel {i}.md"));
+    }
+}
+
+#[test]
+fn vaults_remove_purges_index_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join("vault");
+    seed_vault(&vault);
+    let add = isolated_cli_base(tmp.path())
+        .args(["--json", "vaults", "add"])
+        .arg(&vault)
+        .args(["--name", "PurgeMe"])
+        .output()
+        .unwrap();
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let vault_id = vault_from_dir(&vault, None).id;
+    let db_path = tmp.path().join("data").join("index.db");
+    let count_rows = || -> i64 {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        ["notes", "notes_fts", "links", "tags", "headings", "tasks"]
+            .iter()
+            .map(|table| {
+                conn.query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE vault_id = ?1"),
+                    [&vault_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+            })
+            .sum()
+    };
+    assert!(count_rows() > 0);
+
+    let remove = isolated_cli_base(tmp.path())
+        .args(["--json", "vaults", "remove", "PurgeMe"])
+        .output()
+        .unwrap();
+    assert!(
+        remove.status.success(),
+        "{}",
+        String::from_utf8_lossy(&remove.stderr)
+    );
+    let out: Value = serde_json::from_slice(&remove.stdout).unwrap();
+    assert_eq!(out["removed"], true);
+    assert_eq!(out["purged_notes"], 3);
+    assert_eq!(count_rows(), 0);
+}

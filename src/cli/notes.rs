@@ -99,7 +99,10 @@ pub(super) fn handle_notes(
 ) -> Result<()> {
     let vault = resolve_active_vault(cfg, vault_spec)?;
     let storage = Storage::open_default()?;
-    storage.sync_vault(&vault)?;
+    // Create resolves no existing note; it indexes only the new file via `sync_paths` below.
+    if !matches!(action, NotesCmd::Create { .. }) {
+        storage.sync_vault(&vault)?;
+    }
 
     match action {
         NotesCmd::List {

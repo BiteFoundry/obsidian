@@ -77,6 +77,8 @@ pub struct ComposerState {
     anchor: Option<usize>,
     undo: VecDeque<EditDelta>,
     redo: Vec<EditDelta>,
+    /// The newest undo entry is a typing run that the next typed char/backspace may extend.
+    coalesce_undo: bool,
 }
 
 impl PartialEq for ComposerState {
@@ -102,6 +104,7 @@ impl Default for ComposerState {
             anchor: None,
             undo: VecDeque::new(),
             redo: Vec::new(),
+            coalesce_undo: false,
         }
     }
 }
@@ -270,6 +273,7 @@ impl ComposerState {
         self.anchor = None;
         self.undo.clear();
         self.redo.clear();
+        self.coalesce_undo = false;
     }
 
     pub fn load_text_preserving_line_endings(&mut self, value: &str) {
@@ -375,11 +379,23 @@ impl ComposerState {
     // ------------------------------------------------------------------
 
     fn record_delta(&mut self, delta: EditDelta) {
+        self.redo.clear();
+        let typed = (delta.removed.is_empty() && is_single_char(&delta.inserted))
+            || (delta.inserted.is_empty() && is_single_char(&delta.removed));
+        let merged = typed
+            && self.coalesce_undo
+            && self
+                .undo
+                .back_mut()
+                .is_some_and(|last| merge_typed(last, &delta));
+        self.coalesce_undo = typed;
+        if merged {
+            return;
+        }
         self.undo.push_back(delta);
         if self.undo.len() > MAX_UNDO {
             self.undo.pop_front();
         }
-        self.redo.clear();
     }
 
     pub fn undo(&mut self) -> bool {
@@ -392,6 +408,7 @@ impl ComposerState {
             Some(delta.inserted.as_str())
         );
         let redo_cursor = self.cursor;
+        self.coalesce_undo = false;
         self.text.replace_range(delta.start..end, &delta.removed);
         self.text_gen = self.text_gen.wrapping_add(1);
         if let (Some(endings), Some(edit)) = (&mut self.line_endings, &delta.endings) {
@@ -416,6 +433,7 @@ impl ComposerState {
             Some(delta.removed.as_str())
         );
         let undo_cursor = self.cursor;
+        self.coalesce_undo = false;
         self.text.replace_range(delta.start..end, &delta.inserted);
         self.text_gen = self.text_gen.wrapping_add(1);
         if let (Some(endings), Some(edit)) = (&mut self.line_endings, &delta.endings) {
@@ -436,5 +454,40 @@ impl ComposerState {
             self.cursor = self.cursor.saturating_sub(1);
         }
         self.anchor = None;
+    }
+}
+
+fn is_single_char(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c != '\n') && chars.next().is_none()
+}
+
+/// Extends a typing run with one adjacent typed char or backspace unless the edit crosses from
+/// whitespace into a new word, so one Undo removes a word (deterministic, no timers).
+fn merge_typed(last: &mut EditDelta, delta: &EditDelta) -> bool {
+    let starts_word = |prev: Option<char>, next: &str| {
+        prev.is_some_and(char::is_whitespace) && !next.starts_with(char::is_whitespace)
+    };
+    if last.removed.is_empty()
+        && delta.removed.is_empty()
+        && delta.start == last.start + last.inserted.len()
+    {
+        if starts_word(last.inserted.chars().next_back(), &delta.inserted) {
+            return false;
+        }
+        last.inserted.push_str(&delta.inserted);
+        true
+    } else if last.inserted.is_empty()
+        && delta.inserted.is_empty()
+        && delta.start + delta.removed.len() == last.start
+    {
+        if starts_word(last.removed.chars().next(), &delta.removed) {
+            return false;
+        }
+        last.removed.insert_str(0, &delta.removed);
+        last.start = delta.start;
+        true
+    } else {
+        false
     }
 }

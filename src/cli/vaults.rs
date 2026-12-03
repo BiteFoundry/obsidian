@@ -129,18 +129,39 @@ pub(super) fn handle_vaults(
         }
         VaultsCmd::Remove { name } => {
             let mut persisted = AppConfig::load_persisted()?;
+            let ids_before: Vec<String> = persisted.vaults.iter().map(|v| v.id.clone()).collect();
             let removed = persisted.remove_vault(&name);
+            let mut purged_notes = 0;
             if removed {
                 persisted.save()?;
+                // A vault still discovered from Obsidian's own config keeps its index.
+                let listed: Vec<String> = merged_vaults(&persisted)
+                    .into_iter()
+                    .map(|v| v.id)
+                    .collect();
+                let gone: Vec<String> = ids_before
+                    .into_iter()
+                    .filter(|id| !listed.contains(id))
+                    .collect();
+                if !gone.is_empty() {
+                    let storage = Storage::open_default()?;
+                    for id in &gone {
+                        purged_notes += storage.purge_vault(id)?;
+                    }
+                }
             }
             if as_json {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&json!({ "removed": removed, "name": name }))?
+                    serde_json::to_string_pretty(&json!({
+                        "removed": removed,
+                        "name": name,
+                        "purged_notes": purged_notes,
+                    }))?
                 );
             } else if removed {
                 println!(
-                    "Removed vault '{}' from registry.",
+                    "Removed vault '{}' from registry and {purged_notes} indexed notes.",
                     sanitize_terminal_inline(&name)
                 );
             } else {

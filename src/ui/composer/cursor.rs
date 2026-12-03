@@ -123,6 +123,7 @@ impl ComposerState {
         }
         self.cursor = p;
         self.anchor = None;
+        self.coalesce_undo = false;
     }
 
     /// Places the cursor at the start of a 0-based logical line (clamped to the last line).
@@ -146,6 +147,7 @@ impl ComposerState {
             self.anchor = None;
         }
         self.cursor = pos;
+        self.coalesce_undo = false;
     }
 
     /// Returns 1-based `(line, column)` of the cursor in logical lines/characters.
