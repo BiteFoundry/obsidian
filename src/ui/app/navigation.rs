@@ -10,7 +10,7 @@ use crate::{
     vault::fs::{create_note, is_html_file_path},
 };
 
-use super::{AppState, CanvasMode, Focus, OpenIntent, UiState};
+use super::{actions_notes::lock_vault_writes, AppState, CanvasMode, Focus, OpenIntent, UiState};
 
 impl AppState {
     /// Opens an existing note. A reference that does not resolve is reported, never created,
@@ -69,6 +69,9 @@ impl AppState {
                 match code {
                     // Create note on demand if user followed an unresolved [[wikilink]]
                     Some("not_found") if push_history && creation_target => {
+                        let Some(_write_lock) = lock_vault_writes(ui) else {
+                            return;
+                        };
                         match create_note(&self.active_vault.path, target, None, None, &[]) {
                             Ok((rel_path, _)) => {
                                 let _ = self.storage.sync_paths(

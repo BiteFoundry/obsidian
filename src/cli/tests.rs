@@ -69,7 +69,7 @@ fn parses_hyphen_values_across_free_text_commands() {
         assert!(matches!(
             appended.command,
             Some(Commands::Notes {
-                action: NotesCmd::Append { ref note, ref text }
+                action: NotesCmd::Append { ref note, ref text, heading: None }
             }) if note == "Note" && text == sample
         ));
 

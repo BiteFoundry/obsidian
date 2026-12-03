@@ -18,11 +18,19 @@ use crate::{
     },
     vault::fs::{
         append_to_note, create_note, ensure_daily_note, move_note_to_trash, safe_vault_path,
-        save_vault_attachment, toggle_task_at_line_verified,
+        save_vault_attachment, toggle_task_at_line_verified, vault_write_lock,
     },
 };
 
 use super::{AppState, CanvasMode, Focus, OpenIntent, UiState};
+
+/// Takes the cross-process note write lock, or shows a toast and returns `None`.
+/// Release it before `open_note`/`finish_inline_edit`: their inline save takes it again.
+pub(super) fn lock_vault_writes(ui: &mut UiState) -> Option<fs::File> {
+    vault_write_lock()
+        .map_err(|e| ui.toasts.error(format!("Write lock failed: {e:#}")))
+        .ok()
+}
 
 impl AppState {
     pub(super) fn dispatch_note_action(&mut self, action: Action, ui: &mut UiState) {
@@ -140,6 +148,9 @@ impl AppState {
     }
 
     fn handle_open_daily_note(&mut self, ui: &mut UiState) {
+        let Some(write_lock) = lock_vault_writes(ui) else {
+            return;
+        };
         match ensure_daily_note(&self.active_vault, None) {
             Ok((rel_path, _, created)) => {
                 if created
@@ -155,6 +166,7 @@ impl AppState {
                     );
                     self.refresh_vault_lists();
                 }
+                drop(write_lock);
                 self.open_note(ui, &rel_path, true);
                 if created {
                     ui.toasts.success(format!("Created daily note: {rel_path}"));
@@ -231,6 +243,9 @@ impl AppState {
         let expected_checked = expected.as_ref().map(|(_, chk)| *chk);
 
         let rp = note_path.to_string();
+        let Some(_write_lock) = lock_vault_writes(ui) else {
+            return;
+        };
         match toggle_task_at_line_verified(&abs, line_no, expected_text, expected_checked) {
             Ok(checked) => {
                 let _ = self
@@ -291,6 +306,9 @@ impl AppState {
         } else {
             Some(folder)
         };
+        let Some(write_lock) = lock_vault_writes(ui) else {
+            return;
+        };
         match create_note(&self.active_vault.path, title, folder_opt, None, &tag_vec) {
             Ok((rel_path, _)) => {
                 let _ = self.storage.sync_paths(
@@ -298,6 +316,7 @@ impl AppState {
                     std::slice::from_ref(&rel_path),
                     &[],
                 );
+                drop(write_lock);
                 self.refresh_vault_lists();
                 self.open_note(ui, &rel_path, true);
                 ui.toasts.success(format!("Created {rel_path}"));
@@ -318,6 +337,9 @@ impl AppState {
             return;
         };
         if let Ok(abs) = safe_vault_path(&self.active_vault.path, &rp) {
+            let Some(_write_lock) = lock_vault_writes(ui) else {
+                return;
+            };
             match append_to_note(&abs, text) {
                 Ok(()) => {
                     let _ =
@@ -363,6 +385,9 @@ impl AppState {
             .as_ref()
             .map(|d| d.summary.rel_path.clone())
         else {
+            return;
+        };
+        let Some(_write_lock) = lock_vault_writes(ui) else {
             return;
         };
         match move_note_to_trash(&self.active_vault.path, &rp) {
@@ -426,6 +451,7 @@ impl AppState {
         };
         let rp = &note.summary.rel_path;
         let result = (|| -> anyhow::Result<String> {
+            let _write_lock = vault_write_lock()?;
             let abs = safe_vault_path(&self.active_vault.path, rp)?;
             let (saved_name, _) = save_vault_attachment(&self.active_vault, name, bytes)?;
             append_to_note(&abs, &format!("\n![[{saved_name}]]"))

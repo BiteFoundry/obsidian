@@ -5,6 +5,19 @@ use ratatui::{
 
 use crate::{models::InlineSpan, ui::theme::Theme};
 
+/// Footnote label as superscript digits (`¹²`), or `[label]` for named labels and `no_color`.
+pub(super) fn footnote_marker(label: &str, no_color: bool) -> String {
+    let numeric = !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit());
+    if numeric && !no_color {
+        label
+            .bytes()
+            .filter_map(|b| "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().nth(usize::from(b - b'0')))
+            .collect()
+    } else {
+        format!("[{label}]")
+    }
+}
+
 pub(super) fn render_inline_spans(
     spans: &[InlineSpan],
     theme: &Theme,
@@ -92,16 +105,7 @@ pub(super) fn render_inline_spans(
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD)
                 };
-                let numeric = !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit());
-                let text = if numeric && !theme.no_color {
-                    label
-                        .bytes()
-                        .filter_map(|b| "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().nth(usize::from(b - b'0')))
-                        .collect()
-                } else {
-                    format!("[{label}]")
-                };
-                out.push(Span::styled(text, st));
+                out.push(Span::styled(footnote_marker(label, theme.no_color), st));
             }
             InlineSpan::Subscript { text } => {
                 out.push(Span::styled(text.clone(), theme.muted_style()));

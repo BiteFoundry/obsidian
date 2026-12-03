@@ -14,7 +14,10 @@ use crate::{
     tui,
     ui::{note_view, theme::Theme},
     vault::{
-        fs::{append_to_note, create_note, ensure_daily_note, move_note_to_trash, safe_vault_path},
+        fs::{
+            append_to_note, append_to_note_under_heading, create_note, ensure_daily_note,
+            move_note_to_trash, safe_vault_path, vault_write_lock,
+        },
         resolve_active_vault,
     },
 };
@@ -195,6 +198,7 @@ pub(super) fn handle_notes(
                 .map(|s| s.trim().trim_start_matches('#').to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+            let _write_lock = vault_write_lock()?;
             let (rel_path, _) = create_note(
                 &vault.path,
                 &title,
@@ -215,7 +219,11 @@ pub(super) fn handle_notes(
             }
             Ok(())
         }
-        NotesCmd::Append { note, text } => {
+        NotesCmd::Append {
+            note,
+            text,
+            heading,
+        } => {
             if text.is_empty() {
                 return Err(CodedError::new(
                     "invalid_argument",
@@ -223,17 +231,20 @@ pub(super) fn handle_notes(
                 )
                 .into());
             }
+            let _write_lock = vault_write_lock()?;
             let rel_path = storage.resolve_note_path(&vault.id, &note)?;
             let abs = safe_vault_path(&vault.path, &rel_path)?;
-            append_to_note(&abs, &text)?;
+            match heading.as_deref() {
+                Some(h) => append_to_note_under_heading(&abs, &text, h)?,
+                None => append_to_note(&abs, &text)?,
+            }
             storage.sync_paths(&vault, std::slice::from_ref(&rel_path), &[])?;
             if as_json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(
-                        &json!({ "appended": true, "rel_path": rel_path })
-                    )?
-                );
+                let mut out = json!({ "appended": true, "rel_path": rel_path });
+                if let Some(h) = heading {
+                    out["heading"] = json!(h);
+                }
+                println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
                 println!("Appended to {}", sanitize_terminal_inline(&rel_path));
             }
@@ -244,6 +255,7 @@ pub(super) fn handle_notes(
             find,
             replace,
         } => {
+            let _write_lock = vault_write_lock()?;
             let result = storage.replace_note_text(&vault, &note, &find, &replace)?;
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
@@ -291,6 +303,7 @@ pub(super) fn handle_notes(
             Ok(())
         }
         NotesCmd::Move { src, dst } => {
+            let _write_lock = vault_write_lock()?;
             let moved = storage.move_note_with_links(&vault, &src, &dst)?;
             if as_json {
                 let payload = serde_json::to_value(&moved)?;
@@ -313,6 +326,7 @@ pub(super) fn handle_notes(
                 )
                 .into());
             }
+            let _write_lock = vault_write_lock()?;
             let rel_path = storage.resolve_note_path(&vault.id, &note)?;
             let trashed = move_note_to_trash(&vault.path, &rel_path)?;
             storage.sync_paths(&vault, std::slice::from_ref(&rel_path), &[])?;
@@ -351,6 +365,7 @@ pub(super) fn handle_daily(
 ) -> Result<()> {
     let vault = resolve_active_vault(cfg, vault_spec)?;
     let storage = Storage::open_default()?;
+    let write_lock = vault_write_lock()?;
     let (rel_path, abs, created) = ensure_daily_note(&vault, date.as_deref())?;
     let mut appended = false;
     if let Some(txt) = append.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -362,6 +377,7 @@ pub(super) fn handle_daily(
     } else {
         storage.sync_vault(&vault)?;
     }
+    drop(write_lock);
     if as_json {
         if appended && !full {
             println!(

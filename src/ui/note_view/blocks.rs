@@ -12,7 +12,7 @@ use super::{
         render_code_block, render_html_embed, render_image_embed, render_note_embed, render_table,
         EmbedRenderArgs,
     },
-    inline::render_inline_spans,
+    inline::{footnote_marker, render_inline_spans},
     layout::BlockRenderCtx,
     push_plain,
 };
@@ -543,7 +543,7 @@ fn render_footnote_block(
     let theme = ctx.theme;
     let mut first_pfx = meta.outer_prefix.to_vec();
     first_pfx.push(Span::styled(
-        format!("[^{label}]: "),
+        format!("{} ", footnote_marker(label, theme.no_color)),
         Style::default()
             .fg(theme.accent)
             .add_modifier(Modifier::BOLD),

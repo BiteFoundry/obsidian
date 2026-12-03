@@ -1,6 +1,7 @@
 //! End-to-end integration tests for `@bitefoundry/obsidian`.
 
 mod common;
+mod concurrent_writes;
 mod core_cli_mcp;
 mod plan_graph_paging;
 mod plan_read_move;

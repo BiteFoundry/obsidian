@@ -103,7 +103,8 @@ impl ParsedQuery {
                 Some(rest) if !quoted && !rest.is_empty() => (true, rest),
                 _ => (false, token.as_str()),
             };
-            let lower = body.to_lowercase();
+            // ASCII-only, like SQLite's `LOWER` and `LIKE` that the filters run against.
+            let lower = body.to_ascii_lowercase();
             let (list, value) = match (lower.strip_prefix("tag:"), lower.strip_prefix("path:")) {
                 (Some(tag), _) if !quoted => {
                     let list = if negated {
@@ -229,7 +230,10 @@ impl SqlParams {
 
 /// Case-insensitive substring match of `term` in title, path, aliases, body, or a tag.
 fn text_match_sql(p: &mut SqlParams, term: &str) -> String {
-    let k = p.bind(format!("%{}%", escape_like_pattern(&term.to_lowercase())));
+    let k = p.bind(format!(
+        "%{}%",
+        escape_like_pattern(&term.to_ascii_lowercase())
+    ));
     format!(
         "(LOWER(n.title) LIKE {k} ESCAPE '\\' OR LOWER(n.rel_path) LIKE {k} ESCAPE '\\' \
          OR LOWER(n.aliases_json) LIKE {k} ESCAPE '\\' OR LOWER(n.body_plain) LIKE {k} ESCAPE '\\' \

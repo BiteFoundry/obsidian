@@ -50,7 +50,7 @@ pub enum Commands {
     Reindex,
     /// Full-text search notes via SQLite FTS5 (Korean/CJK queries also match inside longer words).
     Search {
-        /// Search query string.
+        /// Search query. Words are ANDed; uppercase OR separates alternatives; tag:x (incl. nested), path:x, -x excludes; quote exact phrases.
         #[arg(allow_hyphen_values = true)]
         query: String,
         #[arg(long, default_value_t = 20)]
@@ -258,6 +258,9 @@ pub enum NotesCmd {
         note: String,
         #[arg(allow_hyphen_values = true)]
         text: String,
+        /// Append at the end of this heading's section (e.g. `Log` or `## Log`) instead of the end of the note.
+        #[arg(long)]
+        heading: Option<String>,
     },
     /// Replace a literal string when it occurs exactly once in the Markdown body.
     Replace {

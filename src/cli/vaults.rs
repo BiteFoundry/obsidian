@@ -1,6 +1,6 @@
 //! Vault management, init, reindex, daemon, doctor, and update CLI handlers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 use rusqlite::{Connection, OpenFlags};
@@ -15,8 +15,8 @@ use crate::{
     storage::Storage,
     updater,
     vault::{
-        init_starter_vault, merged_vaults, native_obsidian_config_path, resolve_active_vault,
-        resolve_registered_vault, vault_from_dir,
+        derive_vault_id, init_starter_vault, merged_vaults, native_obsidian_config_path,
+        resolve_active_vault, resolve_registered_vault, vault_from_dir,
     },
 };
 
@@ -131,23 +131,24 @@ pub(super) fn handle_vaults(
             let mut persisted = AppConfig::load_persisted()?;
             let ids_before: Vec<String> = persisted.vaults.iter().map(|v| v.id.clone()).collect();
             let removed = persisted.remove_vault(&name);
-            let mut purged_notes = 0;
-            if removed {
+            let mut gone = if removed {
                 persisted.save()?;
-                // A vault still discovered from Obsidian's own config keeps its index.
-                let listed: Vec<String> = merged_vaults(&persisted)
-                    .into_iter()
-                    .map(|v| v.id)
-                    .collect();
-                let gone: Vec<String> = ids_before
-                    .into_iter()
-                    .filter(|id| !listed.contains(id))
-                    .collect();
-                if !gone.is_empty() {
-                    let storage = Storage::open_default()?;
-                    for id in &gone {
-                        purged_notes += storage.purge_vault(id)?;
-                    }
+                ids_before
+            } else {
+                // Rows of a vault removed before 0.6.10 are found by its path.
+                vec![derive_vault_id(Path::new(&name))]
+            };
+            // A vault still discovered from Obsidian's own config keeps its index.
+            let listed: Vec<String> = merged_vaults(&persisted)
+                .into_iter()
+                .map(|v| v.id)
+                .collect();
+            gone.retain(|id| !listed.contains(id));
+            let mut purged_notes = 0;
+            if !gone.is_empty() {
+                let storage = Storage::open_default()?;
+                for id in &gone {
+                    purged_notes += storage.purge_vault(id)?;
                 }
             }
             if as_json {
@@ -162,6 +163,11 @@ pub(super) fn handle_vaults(
             } else if removed {
                 println!(
                     "Removed vault '{}' from registry and {purged_notes} indexed notes.",
+                    sanitize_terminal_inline(&name)
+                );
+            } else if purged_notes > 0 {
+                println!(
+                    "Removed {purged_notes} indexed notes left by '{}'.",
                     sanitize_terminal_inline(&name)
                 );
             } else {

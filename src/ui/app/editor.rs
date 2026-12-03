@@ -20,7 +20,9 @@ use crate::{
     },
 };
 
-use super::{state::EditorDiskState, AppState, CanvasMode, Focus, UiState};
+use super::{
+    actions_notes::lock_vault_writes, state::EditorDiskState, AppState, CanvasMode, Focus, UiState,
+};
 
 impl AppState {
     /// Toggles in-place inline Markdown editing directly inside `note_view` (zero popup window).
@@ -327,6 +329,9 @@ impl AppState {
             }
         };
 
+        let Some(write_lock) = lock_vault_writes(ui) else {
+            return false;
+        };
         // Guard against overwriting concurrent external edits or resurrecting deleted/moved files.
         match self.inspect_editor_disk_state(&note_path, base_hash) {
             EditorDiskState::Unchanged => {}
@@ -402,6 +407,7 @@ impl AppState {
             return false;
         }
 
+        drop(write_lock);
         if let Some(ref mut ed) = ui.inline_editor {
             ed.mark_saved_with_hash(new_hash);
         }
