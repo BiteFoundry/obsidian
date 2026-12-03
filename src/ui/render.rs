@@ -501,17 +501,66 @@ fn draw_status_bar(
             area.x + area.width
         };
         let ascii = ui.icons.is_ascii();
+        let status_prefix = if ed.in_place {
+            use crate::ui::inline_editor::{ExternalConflict, InlineSaveStatus};
+            let badge = match &ed.save_status {
+                InlineSaveStatus::Saved => {
+                    if ascii {
+                        " EDIT | Saved "
+                    } else {
+                        " ✎ Saved "
+                    }
+                }
+                InlineSaveStatus::Editing => {
+                    if ascii {
+                        " EDIT | Saving... "
+                    } else {
+                        " ✎ Editing... "
+                    }
+                }
+                InlineSaveStatus::Conflict(ExternalConflict::Modified) => " ! Conflict ",
+                InlineSaveStatus::Conflict(ExternalConflict::Deleted) => " ! Deleted ",
+                InlineSaveStatus::Error(_) => " ! Save Error ",
+            };
+            let color = match &ed.save_status {
+                InlineSaveStatus::Saved => theme.success,
+                InlineSaveStatus::Editing => theme.warning,
+                InlineSaveStatus::Conflict(_) | InlineSaveStatus::Error(_) => theme.error,
+            };
+            Some((badge, color))
+        } else {
+            None
+        };
         let hint = if ascii {
             " Esc Done | Ctrl+M Render/Live/Src | Ctrl+S Save | Ctrl+Z/Y Undo/Redo | Ctrl+V Paste | Ctrl+E External $EDITOR"
         } else {
             " Esc Done · Ctrl+M Render/Live/Src · Ctrl+S Save · Ctrl+Z/Y Undo/Redo · Ctrl+V Paste · Ctrl+E External $EDITOR"
         };
-        frame.render_widget(
-            Paragraph::new(Span::styled(
-                truncate_chrome(hint, left_limit.saturating_sub(area.x) as usize, ascii),
-                theme.muted_style(),
+        let left_w = left_limit.saturating_sub(area.x) as usize;
+        let left_line = if let Some((badge, color)) = status_prefix {
+            let badge_w = badge.width();
+            let rem = left_w.saturating_sub(badge_w);
+            Line::from(vec![
+                Span::styled(
+                    truncate_chrome(badge, left_w, ascii),
+                    Style::default()
+                        .fg(color)
+                        .bg(theme.bg_header)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    truncate_chrome(hint, rem, ascii),
+                    theme.muted_style().bg(theme.bg_header),
+                ),
+            ])
+        } else {
+            Line::from(Span::styled(
+                truncate_chrome(hint, left_w, ascii),
+                theme.muted_style().bg(theme.bg_header),
             ))
-            .style(Style::default().bg(theme.bg_header)),
+        };
+        frame.render_widget(
+            Paragraph::new(left_line).style(Style::default().bg(theme.bg_header)),
             Rect::new(area.x, area.y, left_limit.saturating_sub(area.x), 1),
         );
         if area.width > right_w + 10 {

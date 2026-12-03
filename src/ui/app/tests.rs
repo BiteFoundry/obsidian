@@ -3200,3 +3200,295 @@ fn b1_read_mode_headings_render_without_raw_hash_markers() {
         }
     }
 }
+
+fn canvas_text_rows(terminal: &Terminal<TestBackend>, pane: ratatui::layout::Rect) -> Vec<String> {
+    let buf = terminal.backend().buffer();
+    (pane.y..pane.bottom())
+        .map(|y| {
+            let mut row = String::new();
+            let mut x = pane.x;
+            while x < pane.right() {
+                let sym = buf[(x, y)].symbol();
+                let w = unicode_width::UnicodeWidthStr::width(sym).max(1) as u16;
+                row.push_str(sym);
+                x += w;
+            }
+            row.trim_end().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn in_place_click_edit_preserves_exact_canvas_text_wrapping_and_scroll_zero_shift() {
+    let tmp = tempfile::tempdir().unwrap();
+    let md = concat!(
+        "---\n",
+        "status: active\n",
+        "tags: [ux, tui]\n",
+        "---\n",
+        "# Zero Shift Note\n\n",
+        "First wrapped paragraph with **bold words**, `inline_code`, [Official Docs](https://example.com/docs), ==highlighted== and 한글 자간 유지 확인 문장이 자연스럽게 다음 줄로 넘어갑니다.\n\n",
+        "## Section Heading\n\n",
+        "- Long bullet item that wraps cleanly onto a continuation line with hanging indentation matching note view exactly.\n",
+        "1. First numbered list item that also wraps cleanly onto a second line with matching hanging indentation.\n\n",
+        "> A wrapped blockquote line that keeps the exact quote gutter on every continuation line when clicked.\n\n",
+        "> [!tip] Keep Sibling Intact\n",
+        "> Callout body stays rendered while editing other blocks.\n\n",
+        "| Feature | Status |\n",
+        "|---|---|\n",
+        "| Zero jump | Ready |\n",
+    );
+    fs::write(tmp.path().join("Zero Shift Note.md"), md).unwrap();
+
+    let (mut app, mut ui) = make_harness(tmp.path(), "ZeroShiftVault");
+    app.open_note(&mut ui, "Zero Shift Note.md", false);
+    ui.focus = Focus::Canvas;
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 44)).unwrap();
+    let mut hitmap = HitMap::new();
+    terminal
+        .draw(|f| {
+            hitmap = ui::draw(f, &app, &mut ui);
+        })
+        .unwrap();
+
+    let pane = ui.last_note_content_area;
+    let before_rows = canvas_text_rows(&terminal, pane);
+    let blocks = app.active_note.as_ref().unwrap().parsed.blocks.clone();
+
+    // Clicking paragraph, heading, bullet, numbered item, and blockquote must keep EVERY row
+    // of the entire canvas (including sibling callout & table) 100% character-identical!
+    let target_indices: Vec<(&str, usize)> = vec![
+        (
+            "paragraph",
+            blocks
+                .iter()
+                .position(|b| matches!(b, NoteBlock::Paragraph { .. }))
+                .unwrap(),
+        ),
+        (
+            "heading",
+            blocks
+                .iter()
+                .position(|b| matches!(b, NoteBlock::Heading { level: 2, .. }))
+                .unwrap(),
+        ),
+        (
+            "bullet",
+            blocks
+                .iter()
+                .position(|b| matches!(b, NoteBlock::BulletItem { .. }))
+                .unwrap(),
+        ),
+        (
+            "numbered",
+            blocks
+                .iter()
+                .position(|b| matches!(b, NoteBlock::NumberedItem { .. }))
+                .unwrap(),
+        ),
+        (
+            "blockquote",
+            blocks
+                .iter()
+                .position(|b| matches!(b, NoteBlock::Blockquote { .. }))
+                .unwrap(),
+        ),
+    ];
+
+    for (label, idx) in target_indices {
+        let rect = hitmap
+            .region_of(HitTarget::CanvasBlock(idx))
+            .unwrap_or_else(|| panic!("{label} block rect missing"));
+        app.dispatch(
+            Action::MouseClick {
+                col: rect.x + 6,
+                row: rect.y,
+            },
+            &mut ui,
+        );
+        terminal
+            .draw(|f| {
+                hitmap = ui::draw(f, &app, &mut ui);
+            })
+            .unwrap();
+
+        let ed = ui
+            .inline_editor
+            .as_ref()
+            .expect("click must keep in-place editor open");
+        assert!(ed.in_place, "{label} click must stay in-place");
+        assert_eq!(ui.canvas_scroll, 0, "{label} click must not jump scroll");
+        assert!(
+            ui.cursor_pos.is_some(),
+            "{label} click must expose hardware cursor"
+        );
+
+        let after_rows = canvas_text_rows(&terminal, pane);
+        assert_eq!(
+            after_rows, before_rows,
+            "clicking {label} shifted canvas text/wrapping"
+        );
+    }
+
+    // Typing inside the active blockquote persists cleanly on Esc without jumping scroll.
+    app.dispatch(Action::Input('!'), &mut ui);
+    app.dispatch(Action::FinishInlineEdit, &mut ui);
+    assert!(ui.inline_editor.is_none());
+    assert_eq!(ui.canvas_scroll, 0);
+    let saved = fs::read_to_string(tmp.path().join("Zero Shift Note.md")).unwrap();
+    assert!(saved.contains('!'));
+}
+
+#[test]
+fn in_place_click_second_wrapped_row_and_visual_arrow_navigation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let md = concat!(
+        "---\n",
+        "tag: demo\n",
+        "---\n",
+        "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega.\n\n",
+        "Second paragraph below.\n",
+    );
+    fs::write(tmp.path().join("WrapNav.md"), md).unwrap();
+
+    let (mut app, mut ui) = make_harness(tmp.path(), "WrapNavVault");
+    app.open_note(&mut ui, "WrapNav.md", false);
+    ui.focus = Focus::Canvas;
+
+    let mut terminal = Terminal::new(TestBackend::new(90, 28)).unwrap();
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+
+    let (row1_x, row1_y) = find_on_screen(&terminal, "Alpha beta").expect("row 1 visible");
+    let row2_y = row1_y + 1;
+    let pane = ui.last_note_content_area;
+    let row2_text = canvas_text_rows(&terminal, pane)[(row2_y - pane.y) as usize].clone();
+    assert!(
+        !row2_text.is_empty(),
+        "paragraph must wrap onto a second visual row"
+    );
+
+    // Clicking on row 2 lands the cursor directly on row 2 (never jumping back to row 1).
+    app.dispatch(
+        Action::MouseClick {
+            col: row1_x + 4,
+            row: row2_y,
+        },
+        &mut ui,
+    );
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert_eq!(
+        ui.cursor_pos.map(|(_, y)| y),
+        Some(row2_y),
+        "cursor must stay on clicked wrapped row 2"
+    );
+
+    // Typing inserts right at row 2's character, not line 0.
+    let cursor_before = ui.inline_editor.as_ref().unwrap().composer.cursor();
+    assert!(
+        cursor_before > 30,
+        "cursor byte must be on wrapped row 2, got {cursor_before}"
+    );
+    app.dispatch(Action::Input('Z'), &mut ui);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert!(ui
+        .inline_editor
+        .as_ref()
+        .unwrap()
+        .composer
+        .text()
+        .contains('Z'));
+
+    // Visual Up moves to row 1 of the same paragraph; another Up clamps at body start (never frontmatter).
+    app.dispatch(Action::CursorUp, &mut ui);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert_eq!(ui.cursor_pos.map(|(_, y)| y), Some(row1_y));
+
+    app.dispatch(Action::CursorUp, &mut ui);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    let body_start = app.active_note.as_ref().unwrap().parsed.body_start_line;
+    assert!(
+        ui.inline_editor.as_ref().unwrap().cursor_line_col().0 >= body_start,
+        "Up in in-place mode must not drop into hidden YAML frontmatter"
+    );
+
+    // Visual Down steps through the wrapped paragraph and seamlessly enters the second paragraph.
+    for _ in 0..5 {
+        app.dispatch(Action::CursorDown, &mut ui);
+        terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    }
+    let second_para_idx = app
+        .active_note
+        .as_ref()
+        .unwrap()
+        .parsed
+        .blocks
+        .iter()
+        .position(|b| matches!(b, NoteBlock::Paragraph { spans, .. } if spans.iter().any(|s| s.plain_text().contains("Second paragraph"))))
+        .unwrap();
+    assert_eq!(ui.canvas_selected_block, second_para_idx);
+}
+
+#[test]
+fn in_place_ctrl_m_cycles_live_preview_source_and_edit_pill_promotes() {
+    use crate::ui::inline_editor::EditorMode;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let md = "Text with **bold** span.\n\n| ColA | ColB |\n|---|---|\n| 1 | 2 |\n";
+    fs::write(tmp.path().join("Modes.md"), md).unwrap();
+
+    let (mut app, mut ui) = make_harness(tmp.path(), "ModesVault");
+    app.open_note(&mut ui, "Modes.md", false);
+    ui.focus = Focus::Canvas;
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+
+    let (x, y) = find_on_screen(&terminal, "Text with").expect("paragraph visible");
+    app.dispatch(Action::MouseClick { col: x, row: y }, &mut ui);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+
+    // 1. Rendered in-place: hides `**` and keeps sibling table box rendered.
+    let pane = ui.last_note_content_area;
+    let rendered_rows = canvas_text_rows(&terminal, pane).join("\n");
+    assert!(!rendered_rows.contains("**bold**"));
+    assert!(rendered_rows.contains('┌'), "sibling table must stay boxed");
+
+    // 2. Ctrl+M -> LivePreview in-place: active line reveals `**bold**`, sibling table STILL boxed!
+    app.dispatch(Action::ToggleEditorMode, &mut ui);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert_eq!(
+        ui.inline_editor.as_ref().unwrap().mode,
+        EditorMode::LivePreview
+    );
+    assert!(!ui.inline_editor.as_ref().unwrap().uses_full_canvas());
+    let live_rows = canvas_text_rows(&terminal, pane).join("\n");
+    assert!(live_rows.contains("**bold**"));
+    assert!(
+        live_rows.contains('┌'),
+        "sibling table must stay boxed in LivePreview"
+    );
+
+    // 3. Ctrl+M -> Source: delegates to full-canvas raw source editor.
+    app.dispatch(Action::ToggleEditorMode, &mut ui);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert_eq!(ui.inline_editor.as_ref().unwrap().mode, EditorMode::Source);
+    assert!(ui.inline_editor.as_ref().unwrap().uses_full_canvas());
+    let src_rows = canvas_text_rows(&terminal, pane).join("\n");
+    assert!(src_rows.contains("[Src]"));
+
+    // 4. Ctrl+M -> Rendered: returns to in-place mode with sibling table boxed again.
+    app.dispatch(Action::ToggleEditorMode, &mut ui);
+    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    assert_eq!(
+        ui.inline_editor.as_ref().unwrap().mode,
+        EditorMode::Rendered
+    );
+    assert!(!ui.inline_editor.as_ref().unwrap().uses_full_canvas());
+    assert!(canvas_text_rows(&terminal, pane).join("\n").contains('┌'));
+
+    // 5. Explicit `OpenNoteEditor` (clicking `[✎ Edit]` pill) promotes to full-canvas editor.
+    app.dispatch(Action::OpenNoteEditor, &mut ui);
+    assert!(ui.inline_editor.as_ref().unwrap().uses_full_canvas());
+    assert!(!ui.inline_editor.as_ref().unwrap().in_place);
+}

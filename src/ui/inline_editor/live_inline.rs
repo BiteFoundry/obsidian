@@ -13,6 +13,21 @@ pub(super) fn parse_live_inline_segments(
     theme: &Theme,
     out: &mut Vec<LiveSeg>,
 ) {
+    parse_live_inline_segments_with_opts(slice, base_offset, base_style, theme, false, false, out);
+}
+
+/// Parses inline Markdown on a rendered/LivePreview line, hiding raw delimiters while keeping
+/// exact raw-byte hit mappings. When `pad_pills` is `true`, inline code and highlight pills add
+/// the same 1-space left/right padding as `note_view::inline` for zero-shift in-place editing.
+pub(crate) fn parse_live_inline_segments_with_opts(
+    slice: &str,
+    base_offset: usize,
+    base_style: Style,
+    theme: &Theme,
+    pad_pills: bool,
+    show_hrefs: bool,
+    out: &mut Vec<LiveSeg>,
+) {
     let len = slice.len();
     let mut i = 0usize;
     let mut plain_start = 0usize;
@@ -36,12 +51,18 @@ pub(super) fn parse_live_inline_segments(
 
     while i < len {
         // 1. Inline code `` `...` ``
-        if let Some(next_i) =
-            try_parse_delimited(slice, i, "`", base_offset, theme.code_style(), &mut |seg| {
+        if let Some(next_i) = try_parse_delimited_padded(
+            slice,
+            i,
+            "`",
+            base_offset,
+            theme.code_style(),
+            pad_pills,
+            &mut |segs| {
                 flush_plain(out, plain_start, i);
-                out.push(seg);
-            })
-        {
+                out.extend(segs);
+            },
+        ) {
             i = next_i;
             plain_start = i;
             continue;
@@ -56,27 +77,51 @@ pub(super) fn parse_live_inline_segments(
             continue;
         }
 
+        // 2b. Markdown links: `[label](url)` (matches `note_view::inline`)
+        if let Some(next_i) = try_parse_markdown_link(
+            slice,
+            i,
+            plain_start,
+            base_offset,
+            base_style,
+            theme,
+            show_hrefs,
+            out,
+        ) {
+            i = next_i;
+            plain_start = i;
+            continue;
+        }
+
         // 3..6. Delimited spans (`***`, `**`, `~~`, `==`)
-        let delimited_rules: &[(&str, Style)] = &[
+        let delimited_rules: &[(&str, Style, bool)] = &[
             (
                 "***",
                 base_style.add_modifier(Modifier::BOLD | Modifier::ITALIC),
+                false,
             ),
-            ("**", base_style.add_modifier(Modifier::BOLD)),
+            ("**", base_style.add_modifier(Modifier::BOLD), false),
             (
                 "~~",
                 theme.muted_style().add_modifier(Modifier::CROSSED_OUT),
+                false,
             ),
-            ("==", highlight_style),
+            ("==", highlight_style, pad_pills),
         ];
         let mut matched_delim = None;
-        for &(delim, style) in delimited_rules {
-            if let Some(next_i) =
-                try_parse_delimited(slice, i, delim, base_offset, style, &mut |seg| {
+        for &(delim, style, padded) in delimited_rules {
+            if let Some(next_i) = try_parse_delimited_padded(
+                slice,
+                i,
+                delim,
+                base_offset,
+                style,
+                padded,
+                &mut |segs| {
                     flush_plain(out, plain_start, i);
-                    out.push(seg);
-                })
-            {
+                    out.extend(segs);
+                },
+            ) {
                 matched_delim = Some(next_i);
                 break;
             }
@@ -114,13 +159,14 @@ pub(super) fn parse_live_inline_segments(
     flush_plain(out, plain_start, len);
 }
 
-fn try_parse_delimited(
+fn try_parse_delimited_padded(
     slice: &str,
     i: usize,
     delim: &str,
     base_offset: usize,
     style: Style,
-    emit: &mut impl FnMut(LiveSeg),
+    pad_pill: bool,
+    emit: &mut impl FnMut(Vec<LiveSeg>),
 ) -> Option<usize> {
     if !slice[i..].starts_with(delim) {
         return None;
@@ -132,14 +178,95 @@ fn try_parse_delimited(
     }
     let inner_start = i + dlen;
     let inner_end = inner_start + rel_end;
-    emit(LiveSeg {
+    let close_end = inner_end + dlen;
+    let mut segs = Vec::with_capacity(if pad_pill { 3 } else { 1 });
+    if pad_pill {
+        segs.push(LiveSeg {
+            text: " ".to_string(),
+            style,
+            raw_start: base_offset + i,
+            raw_end: base_offset + inner_start,
+            is_literal: false,
+        });
+    }
+    segs.push(LiveSeg {
         text: slice[inner_start..inner_end].to_string(),
         style,
         raw_start: base_offset + inner_start,
         raw_end: base_offset + inner_end,
         is_literal: true,
     });
-    Some(inner_end + dlen)
+    if pad_pill {
+        segs.push(LiveSeg {
+            text: " ".to_string(),
+            style,
+            raw_start: base_offset + inner_end,
+            raw_end: base_offset + close_end,
+            is_literal: false,
+        });
+    }
+    emit(segs);
+    Some(close_end)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_parse_markdown_link(
+    slice: &str,
+    i: usize,
+    plain_start: usize,
+    base_offset: usize,
+    base_style: Style,
+    theme: &Theme,
+    show_hrefs: bool,
+    out: &mut Vec<LiveSeg>,
+) -> Option<usize> {
+    if !slice[i..].starts_with('[') || slice[i..].starts_with("[[") || slice[i..].starts_with("[^")
+    {
+        return None;
+    }
+    let label_start = i + 1;
+    let close_bracket = slice[label_start..].find("](")?;
+    if close_bracket == 0 {
+        return None;
+    }
+    let label_end = label_start + close_bracket;
+    let url_start = label_end + 2;
+    let close_paren = slice[url_start..].find(')')?;
+    let url_end = url_start + close_paren;
+    let url = &slice[url_start..url_end];
+    if url.is_empty() || url.contains(char::is_whitespace) {
+        return None;
+    }
+    if i > plain_start {
+        out.push(LiveSeg {
+            text: slice[plain_start..i].to_string(),
+            style: base_style,
+            raw_start: base_offset + plain_start,
+            raw_end: base_offset + i,
+            is_literal: true,
+        });
+    }
+    let label = &slice[label_start..label_end];
+    out.push(LiveSeg {
+        text: label.to_string(),
+        style: Style::default()
+            .fg(theme.info)
+            .add_modifier(Modifier::UNDERLINED),
+        raw_start: base_offset + label_start,
+        raw_end: base_offset + label_end,
+        is_literal: true,
+    });
+    let link_end = url_end + 1;
+    if show_hrefs && label != url {
+        out.push(LiveSeg {
+            text: format!(" [{url}]"),
+            style: theme.muted_style(),
+            raw_start: base_offset + label_end,
+            raw_end: base_offset + link_end,
+            is_literal: false,
+        });
+    }
+    Some(link_end)
 }
 
 fn try_parse_wikilink(

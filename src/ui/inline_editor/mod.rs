@@ -17,9 +17,9 @@
 //! - 250ms debounced auto-save state tracking (`dirty`, `dirty_since`).
 
 mod cursor;
-mod highlight;
-mod layout;
-mod live_inline;
+pub(crate) mod highlight;
+pub(crate) mod layout;
+pub(crate) mod live_inline;
 mod live_preview;
 mod render;
 
@@ -112,6 +112,11 @@ pub struct InlineNoteEditor {
     pub base_content_hash: [u8; 32],
     pub external_conflict: Option<ExternalConflict>,
     pub mode: EditorMode,
+    /// When `true` (entered by clicking directly in `note_view`), `note_view` keeps rendering
+    /// the surrounding note and edits only the active block in place with zero layout shift.
+    pub in_place: bool,
+    pub(crate) body_start_line_0b: usize,
+    pub(crate) in_place_visual_rows: Vec<layout::VisualRow>,
     pub composer: MultiLineComposer,
     pub scroll_y: u16,
     pub follow_cursor: bool,
@@ -160,6 +165,9 @@ impl InlineNoteEditor {
             base_content_hash,
             external_conflict: None,
             mode: EditorMode::default(),
+            in_place: false,
+            body_start_line_0b: 0,
+            in_place_visual_rows: Vec::new(),
             composer,
             scroll_y: initial_scroll_y,
             follow_cursor: initial_scroll_y == 0,
@@ -176,8 +184,16 @@ impl InlineNoteEditor {
         editor
     }
 
+    /// Returns `true` when the editor replaces the full `note_view` canvas (entered via `e`/`i`
+    /// or toggled to raw `Source` mode). In-place `Rendered`/`LivePreview` sessions keep
+    /// `note_view` rendering sibling blocks around the active block.
+    pub fn uses_full_canvas(&self) -> bool {
+        !self.in_place || self.mode == EditorMode::Source
+    }
+
     pub fn toggle_mode(&mut self) -> EditorMode {
         self.mode = self.mode.toggle();
+        self.in_place_visual_rows.clear();
         if self.mode == EditorMode::Rendered {
             self.snap_cursor_out_of_block_prefix();
         }
@@ -191,6 +207,7 @@ impl InlineNoteEditor {
         let prev_scroll = self.scroll_y;
         self.base_content_hash = disk_hash;
         self.external_conflict = None;
+        self.in_place_visual_rows.clear();
         self.composer
             .load_text_preserving_line_endings(raw_markdown);
         if prev_line > 1 {
@@ -206,6 +223,7 @@ impl InlineNoteEditor {
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
         self.has_edited = true;
+        self.in_place_visual_rows.clear();
         if let Some(conflict) = self.external_conflict.clone() {
             // Keep autosave paused while an external conflict is active.
             self.dirty_since = None;

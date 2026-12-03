@@ -15,8 +15,8 @@ expression: rendered
    ▪ Storage Engine    │ Q4 Architecture RFC                                              │ ▪ Storage Engine
  ▾ Projects (2)        │                                                                  │   Backed by SQLite WAL (bu…
 ▎  ★ Q4 Architecture … │ ┃ ✦ TIP Zero-Auth Local-First Design                             │
-   ▪ Release Checklist │ ┃ Read native obsidian.json vaults directly with incremental mt  │ → Outgoing Links (4)
-                       │ ime_ms indexing and <2ms FTS5 queries.                           │ → Storage Engine
+   ▪ Release Checklist │ ┃ Read native obsidian.json vaults directly with incremental     │ → Outgoing Links (4)
+                       │ mtime_ms indexing and <2ms FTS5 queries.                         │ → Storage Engine
                        │                                                                  │ → Graph Layout
                        │ Core Pillars                                                     │ → MCP Agent Spec
                        │                                                                  │ → Release Checklist
@@ -24,12 +24,12 @@ expression: rendered
                        │ ☐ Interactive Braille graph renderer in Graph Layout             │
                        │ ☐ Ship stdio MCP server per MCP Agent Spec                       │
                        │                                                                  │ § Outline (2)
-                       │ See Release Checklist and [OpenAPI Reference](https://github.co  │ H1 Q4 Architecture RFC
-                       │ m/BiteFoundry/obsidian) before tagging v0.5.0.                   │  H2 Core Pillars
+                       │ See Release Checklist and OpenAPI Reference before tagging       │ H1 Q4 Architecture RFC
+                       │ v0.5.0.                                                          │  H2 Core Pillars
                        │                                                                  │
                        │ ╭─ rust                                                          │
-                       │ let graph = storage.get_graph(&vault.id, Some("Projects/Q4 Arch  │
-                       │ itecture RFC.md"), 2)?;                                          │
+                       │ let graph = storage.get_graph(&vault.id, Some("Projects/Q4       │
+                       │ Architecture RFC.md"), 2)?;                                      │
                        │ ╰───                                                             │
                        │                                                                  │ #architecture #knowledge-g…
                        │                                                                  │─────────────────────────────

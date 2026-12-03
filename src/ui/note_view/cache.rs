@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 use super::layout::build_canvas_note_incremental;
 use crate::{
     config::PageWidthMode,
-    models::{InlineSpan, NoteBlock, NoteDetail},
+    models::{NoteBlock, NoteDetail},
     ui::{
         app::{AppState, UiState},
         hitmap::ButtonId,
@@ -222,14 +222,6 @@ pub(super) fn count_resolved_images(block: &NoteBlock) -> usize {
     }
 }
 
-pub(super) fn is_top_level_plain_paragraph(block: &NoteBlock) -> bool {
-    matches!(
-        block,
-        NoteBlock::Paragraph { spans, .. }
-            if !(spans.len() == 1 && matches!(spans[0], InlineSpan::Math { display: true, .. }))
-    )
-}
-
 pub(super) fn apply_selection_to_line(rl: &mut RenderedLine, theme: &Theme) {
     if !rl.preserve_bg_on_select {
         rl.bg_override = Some(theme.bg_selected);
@@ -295,7 +287,7 @@ pub(super) fn cached_canvas_note(
     note
 }
 
-pub(super) struct SelectedParagraphPatch {
+pub(super) struct BlockPatch {
     pub(super) orig_start: usize,
     pub(super) orig_end: usize,
     pub(super) lines: Vec<RenderedLine>,
@@ -303,7 +295,7 @@ pub(super) struct SelectedParagraphPatch {
 
 pub(super) struct CanvasViewLines<'a> {
     pub(super) base: &'a [RenderedLine],
-    pub(super) patch: Option<SelectedParagraphPatch>,
+    pub(super) patch: Option<BlockPatch>,
 }
 
 impl<'a> CanvasViewLines<'a> {

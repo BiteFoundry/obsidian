@@ -91,7 +91,7 @@ struct LayoutSnapshot {
     show_sidebar: bool,
     show_inspector: bool,
     sidebar_tab: crate::models::SidebarTab,
-    inline_editor_open: bool,
+    inline_editor_full_canvas: bool,
     page_width: crate::config::PageWidthMode,
     active_note_epoch: u64,
     sidebar_width_override: Option<u16>,
@@ -110,7 +110,10 @@ impl LayoutSnapshot {
             show_sidebar: ui.show_sidebar,
             show_inspector: ui.show_inspector,
             sidebar_tab: ui.sidebar_tab,
-            inline_editor_open: ui.inline_editor.is_some(),
+            inline_editor_full_canvas: ui
+                .inline_editor
+                .as_ref()
+                .is_some_and(|e| e.uses_full_canvas()),
             page_width: ui.page_width,
             active_note_epoch: app.active_note_epoch,
             sidebar_width_override: ui.sidebar_width_override,

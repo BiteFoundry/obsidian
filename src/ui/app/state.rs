@@ -156,6 +156,7 @@ pub struct UiState {
     pub should_quit: bool,
     pub last_hitmap: HitMap,
     pub last_note_content_area: ratatui::layout::Rect,
+    pub(crate) last_note_block_ranges: Vec<(usize, usize)>,
     pub last_sidebar_inner: ratatui::layout::Rect,
     pub last_canvas_pane_area: ratatui::layout::Rect,
     pub last_inspector_inner: ratatui::layout::Rect,
@@ -253,6 +254,7 @@ impl UiState {
             should_quit: false,
             last_hitmap: HitMap::new(),
             last_note_content_area: ratatui::layout::Rect::default(),
+            last_note_block_ranges: Vec::new(),
             last_sidebar_inner: ratatui::layout::Rect::default(),
             last_canvas_pane_area: ratatui::layout::Rect::default(),
             last_inspector_inner: ratatui::layout::Rect::default(),
@@ -318,6 +320,7 @@ impl UiState {
         } else {
             self.inline_editor
                 .as_ref()
+                .filter(|ed| ed.uses_full_canvas())
                 .map_or(self.canvas_scroll, |ed| usize::from(ed.scroll_y))
         }
     }

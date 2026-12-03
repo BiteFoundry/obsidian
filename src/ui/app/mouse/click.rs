@@ -430,25 +430,11 @@ impl AppState {
     ) {
         match target {
             HitTarget::CanvasBlock(idx) => {
-                ui.focus = Focus::Canvas;
-                ui.canvas_selected_block = idx;
-                let target_line = self
-                    .active_note
-                    .as_ref()
-                    .and_then(|d| d.parsed.blocks.get(idx))
-                    .map(|b| b.line_no().saturating_sub(1));
-                let rel_col = col.saturating_sub(ui.last_note_content_area.x) as usize;
-                self.open_inline_edit_at(ui, target_line, Some(rel_col));
+                self.open_inline_edit_in_place(ui, Some(idx), col, row);
                 Self::begin_note_selection(pos, ui);
             }
             HitTarget::NoteBodyEmpty => {
-                ui.focus = Focus::Canvas;
-                let target_line = self.active_note.as_ref().map(|d| {
-                    let body_min = d.parsed.body_start_line.saturating_sub(1);
-                    let total_lines = d.raw_markdown.lines().count();
-                    total_lines.saturating_sub(1).max(body_min)
-                });
-                self.open_inline_edit_at(ui, target_line, Some(usize::MAX));
+                self.open_inline_edit_in_place(ui, None, col, row);
                 Self::begin_note_selection(pos, ui);
             }
             HitTarget::InlineEditorBody => {

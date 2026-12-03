@@ -3,7 +3,7 @@ use ratatui::layout::Position;
 use super::{
     highlight::{build_line_context, find_logical_line, LogicalLineKind},
     layout::{
-        build_visual_layout, byte_at_display_col, byte_at_live_segments,
+        build_visual_layout, byte_at_display_col, byte_at_live_segments, project_cursor_in_rows,
         rendered_block_prefix_range, rendered_line_content_start, rendered_visual_col,
     },
     live_preview::build_live_segments,
@@ -57,7 +57,7 @@ impl InlineNoteEditor {
         self.follow_cursor = true;
     }
 
-    pub(super) fn snap_cursor_out_of_block_prefix(&mut self) {
+    pub(crate) fn snap_cursor_out_of_block_prefix(&mut self) {
         if self.mode != EditorMode::Rendered {
             return;
         }
@@ -252,6 +252,52 @@ impl InlineNoteEditor {
         }
     }
 
+    fn clamp_cursor_to_in_place_body(&mut self) {
+        if !self.in_place || self.body_start_line_0b == 0 {
+            return;
+        }
+        let text = self.composer.text();
+        let ctx = build_line_context(text);
+        if let Some(body_info) = ctx.get(self.body_start_line_0b) {
+            if self.composer.cursor() < body_info.start {
+                let target = if self.mode == EditorMode::Rendered {
+                    rendered_line_content_start(text, body_info)
+                } else {
+                    body_info.start
+                };
+                self.composer.set_cursor(target);
+            }
+        }
+    }
+
+    fn move_vertical_in_place(&mut self, dir: isize) -> bool {
+        if !self.in_place || self.mode == EditorMode::Source || self.in_place_visual_rows.is_empty()
+        {
+            return false;
+        }
+        let text = self.composer.text();
+        let (cur_row, cur_col) =
+            project_cursor_in_rows(text, &self.in_place_visual_rows, self.composer.cursor());
+        let next_row = cur_row as isize + dir;
+        if next_row < 0 || next_row >= self.in_place_visual_rows.len() as isize {
+            return false;
+        }
+        let vrow = &self.in_place_visual_rows[next_row as usize];
+        let new_pos = if let Some((start, end)) = vrow.raw_slice {
+            byte_at_display_col(text, start, end, cur_col)
+        } else {
+            byte_at_live_segments(
+                &vrow.live_segs,
+                vrow.raw_line_end,
+                cur_col,
+                self.mode == EditorMode::Rendered,
+            )
+        };
+        self.composer.set_cursor(new_pos);
+        self.snap_cursor_out_of_block_prefix();
+        true
+    }
+
     pub fn handle_edit_action(&mut self, action: &Action) -> InlineEditEvent {
         match action {
             Action::ToggleEditorMode => {
@@ -345,6 +391,7 @@ impl InlineNoteEditor {
                 } else {
                     self.composer.move_left(false);
                 }
+                self.clamp_cursor_to_in_place_body();
                 self.follow_cursor = true;
                 InlineEditEvent::CursorOrScrollChanged
             }
@@ -358,14 +405,19 @@ impl InlineNoteEditor {
                 InlineEditEvent::CursorOrScrollChanged
             }
             Action::CursorUp | Action::MoveUp => {
-                self.composer.move_up(false);
-                self.snap_cursor_out_of_block_prefix();
+                if !self.move_vertical_in_place(-1) {
+                    self.composer.move_up(false);
+                    self.snap_cursor_out_of_block_prefix();
+                    self.clamp_cursor_to_in_place_body();
+                }
                 self.follow_cursor = true;
                 InlineEditEvent::CursorOrScrollChanged
             }
             Action::CursorDown | Action::MoveDown => {
-                self.composer.move_down(false);
-                self.snap_cursor_out_of_block_prefix();
+                if !self.move_vertical_in_place(1) {
+                    self.composer.move_down(false);
+                    self.snap_cursor_out_of_block_prefix();
+                }
                 self.follow_cursor = true;
                 InlineEditEvent::CursorOrScrollChanged
             }
@@ -389,6 +441,7 @@ impl InlineNoteEditor {
                     self.composer.move_up(false);
                 }
                 self.snap_cursor_out_of_block_prefix();
+                self.clamp_cursor_to_in_place_body();
                 self.follow_cursor = true;
                 InlineEditEvent::CursorOrScrollChanged
             }
