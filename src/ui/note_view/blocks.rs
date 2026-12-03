@@ -248,24 +248,11 @@ fn render_paragraph_block(
         .container_text_style
         .unwrap_or(Style::default().fg(theme.fg_primary));
     let rendered = render_inline_spans(spans, theme, ctx.ui.show_inline_hrefs, base_style);
-    let mut first_pfx = meta.outer_prefix.to_vec();
-    if meta.top_level && meta.is_sel {
-        first_pfx.push(Span::styled(
-            if ctx.ui.icons.is_ascii() {
-                "| "
-            } else {
-                "▎ "
-            },
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
     let wrapped = wrap_styled_spans(
         &rendered,
         ctx.width,
         WrapPrefix {
-            first: &first_pfx,
+            first: meta.outer_prefix,
             cont: meta.outer_prefix,
         },
     );

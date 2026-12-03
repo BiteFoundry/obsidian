@@ -8,6 +8,7 @@
 //!   styled wrapped Markdown Tables (`bitefoundry_html::layout::render_wrapped_table`),
 //!   sanitized `HtmlEmbed` cards (`[H: HTML]`), Math, Footnotes, Blockquotes, and Dividers.
 
+mod block_edit;
 mod blocks;
 mod cache;
 mod embeds;
@@ -28,24 +29,28 @@ use ratatui::{
 };
 use smallvec::SmallVec;
 
+pub(crate) use block_edit::compute_in_place_click_cursor;
 pub(crate) use cache::CanvasLinesCache;
 pub use print::render_note_print_lines;
 
 pub use crate::ui::inline_editor::{EditorMode, InlineNoteEditor, InlineSaveStatus};
 
 use self::{
-    blocks::render_block_into,
-    cache::{
-        apply_selection_to_line, cached_canvas_note, is_top_level_plain_paragraph, CanvasViewLines,
-        RenderedLine, SelectLineKind, SelectedParagraphPatch,
+    block_edit::{
+        find_active_in_place_target, render_in_place_blank_line, render_in_place_block,
+        ActiveInPlaceTarget,
     },
-    layout::BlockRenderCtx,
+    cache::{
+        apply_selection_to_line, cached_canvas_note, BlockPatch, CanvasViewLines, RenderedLine,
+        SelectLineKind,
+    },
 };
 use crate::{
     config::PageWidthMode,
     ui::{
         app::{AppState, Focus, UiState},
         hitmap::{HitMap, HitTarget, ScrollId},
+        inline_editor::highlight::build_line_context,
     },
 };
 pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hitmap: &mut HitMap) {
@@ -95,67 +100,150 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
     }
     ui.last_note_content_area = content_area;
 
-    // In-place inline live editor directly inside `note_view`'s `content_area` (ZERO popup window!)
-    if let Some(mut editor) = ui.inline_editor.take() {
-        let cursor = editor.draw(frame, content_area, &theme, hitmap);
-        ui.cursor_pos = cursor;
-        ui.inline_editor = Some(editor);
-        return;
+    // Full-canvas inline editor (opened via `e`/`i` or switched to raw `Source` mode).
+    // Click-to-edit sessions (`in_place == true` in `Rendered` / `LivePreview`) stay inside
+    // `note_view` below so sibling blocks, title, frontmatter, and layout never shift.
+    if ui
+        .inline_editor
+        .as_ref()
+        .is_some_and(|ed| ed.uses_full_canvas())
+    {
+        if let Some(mut editor) = ui.inline_editor.take() {
+            let cursor = editor.draw(frame, content_area, &theme, hitmap);
+            ui.cursor_pos = cursor;
+            ui.inline_editor = Some(editor);
+            return;
+        }
     }
 
     let focused = ui.focus == Focus::Canvas;
+    let cached = cached_canvas_note(detail, app, ui, &theme, width);
+
+    // Build single-block in-place editor splice when click-to-edit is active.
+    let mut in_place_cursor: Option<(usize, usize, bool)> = None;
+    let mut patched_block_idx: Option<usize> = None;
+    let patch: Option<BlockPatch> = if let Some(mut editor) = ui.inline_editor.take() {
+        let text = editor.composer.text();
+        let ctx = build_line_context(text);
+        let cursor = editor.composer.cursor();
+        let selection = editor.composer.selection_range();
+        let cursor_line_0b = editor.cursor_line_col().0.saturating_sub(1);
+        let target = find_active_in_place_target(text, &ctx, &detail.parsed.blocks, cursor_line_0b);
+
+        let (orig_start, orig_end, render) = match target {
+            ActiveInPlaceTarget::Block {
+                block_idx,
+                line_start,
+                line_end,
+            } => {
+                ui.canvas_selected_block = block_idx;
+                patched_block_idx = Some(block_idx);
+                let orig_range = cached
+                    .block_ranges
+                    .get(block_idx)
+                    .copied()
+                    .unwrap_or((0, 0));
+                let (s, e) = if orig_range.0 < orig_range.1 {
+                    orig_range
+                } else {
+                    (cached.body_start, cached.body_start)
+                };
+                let block = &detail.parsed.blocks[block_idx];
+                let render = render_in_place_block(
+                    text,
+                    &ctx,
+                    block,
+                    block_idx,
+                    line_start,
+                    line_end,
+                    cursor,
+                    selection,
+                    editor.mode,
+                    width,
+                    ui.show_inline_hrefs,
+                    &ui.icons,
+                    &theme,
+                );
+                (s, e, render)
+            }
+            ActiveInPlaceTarget::BlankGap {
+                line_idx,
+                prev_block,
+            } => {
+                let (s, e) =
+                    if let Some(pb) = prev_block {
+                        let prev_range = cached.block_ranges.get(pb).copied().unwrap_or((0, 0));
+                        if prev_range.0 < prev_range.1 {
+                            let prev_end = prev_range.1;
+                            if cached.lines.get(prev_end).is_some_and(|rl| {
+                                rl.block_idx.is_none() && rl.line.spans.is_empty()
+                            }) {
+                                (prev_end, prev_end + 1)
+                            } else {
+                                (prev_end, prev_end)
+                            }
+                        } else {
+                            (cached.body_start, cached.body_start)
+                        }
+                    } else {
+                        (cached.body_start, cached.body_start)
+                    };
+                let render =
+                    render_in_place_blank_line(text, &ctx, line_idx, cursor, width, &theme);
+                (s, e, render)
+            }
+        };
+
+        let cursor_abs_row = orig_start.saturating_add(render.cursor_local_row);
+        in_place_cursor = Some((cursor_abs_row, render.cursor_col, editor.follow_cursor));
+        editor.in_place_visual_rows = render.visual_rows;
+        editor.last_content_width = content_area.width;
+        editor.last_viewport_height = content_area.height;
+        editor.last_editor_area = content_area;
+        editor.composer.last_inner_width = content_area.width;
+        ui.inline_editor = Some(editor);
+
+        Some(BlockPatch {
+            orig_start,
+            orig_end,
+            lines: render.rendered_lines,
+        })
+    } else {
+        None
+    };
+
+    // Record live visual line ranges per block (accounting for any active in-place patch delta)
+    // so subsequent clicks inside any block land on the exact clicked wrapped row & column.
+    ui.last_note_block_ranges.clear();
+    if let Some(ref p) = patch {
+        let delta = p.lines.len() as isize - (p.orig_end - p.orig_start) as isize;
+        ui.last_note_block_ranges.reserve(cached.block_ranges.len());
+        for (i, &(s, e)) in cached.block_ranges.iter().enumerate() {
+            let mapped = if patched_block_idx == Some(i) {
+                (p.orig_start, p.orig_start + p.lines.len())
+            } else if s >= p.orig_end {
+                (
+                    s.saturating_add_signed(delta),
+                    e.saturating_add_signed(delta),
+                )
+            } else {
+                (s, e)
+            };
+            ui.last_note_block_ranges.push(mapped);
+        }
+    } else {
+        ui.last_note_block_ranges
+            .extend_from_slice(&cached.block_ranges);
+    }
+
     let selected_block = ui
         .canvas_selected_block
         .min(detail.parsed.blocks.len().saturating_sub(1));
-
-    let cached = cached_canvas_note(detail, app, ui, &theme, width);
     let orig_sel_range = cached
         .block_ranges
         .get(selected_block)
         .copied()
         .unwrap_or((0, 0));
-
-    // Only a focused top-level plain Paragraph prepends `"▎ "` (which can affect line-1 wrapping);
-    // render just that single block on demand without mutating or invalidating the note/block cache.
-    let patch = if focused
-        && orig_sel_range.0 < orig_sel_range.1
-        && detail
-            .parsed
-            .blocks
-            .get(selected_block)
-            .is_some_and(is_top_level_plain_paragraph)
-    {
-        let block = &detail.parsed.blocks[selected_block];
-        let mut ctx = BlockRenderCtx {
-            detail,
-            app,
-            ui,
-            theme: &theme,
-            width,
-            image_counter: 0,
-        };
-        let mut sel_lines = Vec::new();
-        render_block_into(
-            &mut ctx,
-            block,
-            selected_block,
-            true,
-            Some(theme.bg_selected),
-            block.first_wikilink().is_some(),
-            &[],
-            None,
-            true,
-            &mut sel_lines,
-        );
-        sel_lines.retain(|rl| rl.block_idx == Some(selected_block));
-        Some(SelectedParagraphPatch {
-            orig_start: orig_sel_range.0,
-            orig_end: orig_sel_range.1,
-            lines: sel_lines,
-        })
-    } else {
-        None
-    };
 
     let view = CanvasViewLines {
         base: &cached.lines,
@@ -166,27 +254,43 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
     let total_lines = view.total_lines();
     let visible = content_area.height as usize;
     let max_scroll = total_lines.saturating_sub(visible);
-    let (sel_start, sel_end) = view.selected_range(orig_sel_range);
-    let (selected_visual_row, selected_last_row) = if sel_start < sel_end {
-        (sel_start, sel_end - 1)
-    } else {
-        (0, 0)
-    };
 
-    let scroll = if total_lines <= visible {
-        0
-    } else if !ui.canvas_follow_selected {
-        ui.canvas_scroll.min(max_scroll)
-    } else if selected_last_row >= visible.saturating_sub(2) {
-        let desired = selected_last_row
-            .saturating_add(2)
-            .saturating_sub(visible)
-            .max(selected_visual_row.saturating_sub(visible / 2));
-        desired.min(selected_visual_row).min(max_scroll)
+    let scroll = if let Some((cursor_abs_row, _, follow_cursor)) = in_place_cursor {
+        // Keep viewport rock-steady on click; scroll only the minimum rows needed when cursor leaves view.
+        let mut s = ui.canvas_scroll.min(max_scroll);
+        if follow_cursor {
+            if cursor_abs_row < s {
+                s = cursor_abs_row;
+            } else if cursor_abs_row >= s.saturating_add(visible) {
+                s = cursor_abs_row.saturating_add(1).saturating_sub(visible);
+            }
+        }
+        s.min(max_scroll)
     } else {
-        0
+        let (sel_start, sel_end) = view.selected_range(orig_sel_range);
+        let (selected_visual_row, selected_last_row) = if sel_start < sel_end {
+            (sel_start, sel_end - 1)
+        } else {
+            (0, 0)
+        };
+        if total_lines <= visible {
+            0
+        } else if !ui.canvas_follow_selected {
+            ui.canvas_scroll.min(max_scroll)
+        } else if selected_last_row >= visible.saturating_sub(2) {
+            let desired = selected_last_row
+                .saturating_add(2)
+                .saturating_sub(visible)
+                .max(selected_visual_row.saturating_sub(visible / 2));
+            desired.min(selected_visual_row).min(max_scroll)
+        } else {
+            0
+        }
     };
     ui.canvas_scroll = scroll;
+    if let Some(ref mut ed) = ui.inline_editor {
+        ed.scroll_y = scroll.min(u16::MAX as usize) as u16;
+    }
 
     let body_start = cached.body_start;
     let mut rendered_rows = 0usize;
@@ -259,6 +363,20 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
             Rect::new(content_area.x, y, content_area.width, 1),
             HitTarget::NoteBodyEmpty,
         );
+    }
+
+    if let Some((cursor_abs_row, cursor_col, _)) = in_place_cursor {
+        if cursor_abs_row >= scroll && cursor_abs_row < scroll.saturating_add(visible) {
+            let cy = content_area
+                .y
+                .saturating_add((cursor_abs_row - scroll) as u16)
+                .min(content_area.bottom().saturating_sub(1));
+            let cx = content_area
+                .x
+                .saturating_add((cursor_col as u16).min(content_area.width.saturating_sub(1)));
+            frame.set_cursor_position((cx, cy));
+            ui.cursor_pos = Some((cx, cy));
+        }
     }
 
     // Main note/reader pane scrollbar: always register hit track when scrollable; visually

@@ -122,7 +122,17 @@ impl AppState {
                 Action::MouseScrollUp { col, row } | Action::MouseScrollDown { col, row } => {
                     if self.scroll_pane_at(*col, *row, ui) == Focus::Canvas {
                         if let Some(ref mut ed) = ui.inline_editor {
-                            ed.handle_edit_action(&action);
+                            if ed.uses_full_canvas() {
+                                ed.handle_edit_action(&action);
+                            } else {
+                                ed.follow_cursor = false;
+                                ui.canvas_follow_selected = false;
+                                if matches!(action, Action::MouseScrollUp { .. }) {
+                                    ui.canvas_scroll = ui.canvas_scroll.saturating_sub(3);
+                                } else {
+                                    ui.canvas_scroll = ui.canvas_scroll.saturating_add(3);
+                                }
+                            }
                         }
                         return;
                     }

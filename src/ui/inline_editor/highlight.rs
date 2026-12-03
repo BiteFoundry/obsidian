@@ -5,7 +5,7 @@ use ratatui::{
 
 use crate::ui::theme::Theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum LogicalLineKind {
+pub(crate) enum LogicalLineKind {
     Normal,
     FrontmatterDelimiter,
     FrontmatterBody,
@@ -15,13 +15,13 @@ pub(super) enum LogicalLineKind {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct LogicalLineInfo {
-    pub(super) start: usize,
-    pub(super) end: usize,
-    pub(super) kind: LogicalLineKind,
+pub(crate) struct LogicalLineInfo {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) kind: LogicalLineKind,
 }
 
-pub(super) fn build_line_context(text: &str) -> Vec<LogicalLineInfo> {
+pub(crate) fn build_line_context(text: &str) -> Vec<LogicalLineInfo> {
     let mut infos = Vec::new();
     let mut start = 0usize;
     let mut line_idx = 0usize;
@@ -75,7 +75,7 @@ pub(super) fn build_line_context(text: &str) -> Vec<LogicalLineInfo> {
     infos
 }
 
-pub(super) fn find_logical_line(
+pub(crate) fn find_logical_line(
     ctx: &[LogicalLineInfo],
     byte_pos: usize,
 ) -> Option<&LogicalLineInfo> {
@@ -87,7 +87,7 @@ pub(super) fn find_logical_line(
 
 /// Highlights a single soft-wrapped raw visual slice `text[start..end]` with clean Markdown syntax
 /// colors while preserving exact display widths (`\t` -> 4 spaces) and selection overlay.
-pub(super) fn highlight_visual_slice(
+pub(crate) fn highlight_visual_slice(
     text: &str,
     start: usize,
     end: usize,

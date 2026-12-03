@@ -184,11 +184,14 @@ impl AppState {
             ui.sidebar_scroll = ui.sidebar_scroll.saturating_add_signed(delta).min(max);
         } else if pane == ui.last_inspector_inner {
             // The inspector windows its rows around the selection; it has no scroll offset.
-        } else if let Some(ed) = ui.inline_editor.as_mut() {
+        } else if let Some(ed) = ui.inline_editor.as_mut().filter(|ed| ed.uses_full_canvas()) {
             ed.follow_cursor = false;
             ed.scroll_y = ed.scroll_y.saturating_add_signed(delta as i16);
         } else {
             // The canvas render clamps this to the note's last page.
+            if let Some(ed) = ui.inline_editor.as_mut() {
+                ed.follow_cursor = false;
+            }
             ui.canvas_follow_selected = false;
             ui.canvas_scroll = ui.canvas_scroll.saturating_add_signed(delta);
         }
@@ -228,6 +231,9 @@ impl AppState {
     fn apply_scrollbar_offset(&mut self, id: ScrollId, offset: usize, ui: &mut UiState) {
         match id {
             ScrollId::NoteCanvas => {
+                if let Some(ed) = ui.inline_editor.as_mut() {
+                    ed.follow_cursor = false;
+                }
                 ui.canvas_follow_selected = false;
                 ui.canvas_scroll = offset;
             }
@@ -245,15 +251,20 @@ impl AppState {
         } else {
             ui.last_canvas_pane_area
         };
-        match ui.inline_editor {
-            // The inline editor scrolls only its body: below a 1-row header, left of a scrollbar.
-            Some(_) => Rect::new(
+        if ui
+            .inline_editor
+            .as_ref()
+            .is_some_and(|ed| ed.uses_full_canvas())
+        {
+            // The full-canvas inline editor scrolls only its body: below a 1-row header, left of a scrollbar.
+            Rect::new(
                 area.x,
                 area.y.saturating_add(1),
                 area.width.saturating_sub(1),
                 area.height.saturating_sub(1),
-            ),
-            None => area,
+            )
+        } else {
+            area
         }
     }
 
