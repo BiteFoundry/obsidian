@@ -1251,3 +1251,99 @@ fn search_dsl_non_ascii_filters_match_stored_case() {
     assert_eq!(q("plain -Ärger"), ["Third.md"]);
     assert_eq!(q("plain -tag:Ärger -path:Über"), ["Other.md", "Third.md"]);
 }
+
+#[test]
+fn v3_index_opens_as_v4_with_notes_sort_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("index.db");
+    drop(Storage::open(&db_path).unwrap());
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP INDEX idx_notes_vault_sort; PRAGMA user_version = 3;")
+        .unwrap();
+
+    let storage = Storage::open(&db_path).unwrap();
+    let conn = storage.read_conn().unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    let has_index: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+             WHERE type = 'index' AND name = 'idx_notes_vault_sort')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 4);
+    assert!(has_index);
+
+    let plan: Vec<String> = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT rel_path FROM notes WHERE vault_id = ?1
+             ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC",
+        )
+        .unwrap()
+        .query_map(["v"], |r| r.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let plan = plan.join(" | ");
+    assert!(plan.contains("idx_notes_vault_sort"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+#[test]
+fn task_page_cursor_walk_matches_filtered_task_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("Sub")).unwrap();
+    for (path, body) in [
+        ("Alpha.md", "# Alpha\n- [ ] a1\n- [x] a2\n- [ ] a3\n"),
+        ("Beta.md", "# Beta\n- [x] b1\n- [ ] b2\n"),
+        ("Sub/Alpha.md", "- [ ] s1\n- [x] s2\n"),
+    ] {
+        fs::write(tmp.path().join(path), body).unwrap();
+    }
+    let vault = vault_from_dir(tmp.path(), Some("tasks"));
+    let storage = Storage::open_in_memory().unwrap();
+    storage.sync_vault(&vault).unwrap();
+
+    let open = storage
+        .list_tasks(&vault.id, TaskFilter::Open, None)
+        .unwrap();
+    assert_eq!(open.len(), 4);
+    assert!(open.iter().all(|t| !t.checked));
+    let alpha = storage
+        .list_tasks(&vault.id, TaskFilter::All, Some("alpha.MD"))
+        .unwrap();
+    assert_eq!(alpha.len(), 3);
+    assert!(alpha.iter().all(|t| t.note_path == "Alpha.md"));
+
+    for (filter, note) in [
+        (TaskFilter::All, None),
+        (TaskFilter::Open, None),
+        (TaskFilter::Done, None),
+        (TaskFilter::Done, Some("ALPHA.md")),
+    ] {
+        let full = storage.list_tasks(&vault.id, filter, note).unwrap();
+        let mut walked = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = storage
+                .list_tasks_page(&vault.id, filter, note, cursor.as_deref(), Some(1))
+                .unwrap();
+            assert_eq!(page.total, full.len());
+            walked.extend(page.items);
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let key = |t: &crate::models::TaskEntry| (t.note_path.clone(), t.line_no, t.checked);
+        assert_eq!(
+            walked.iter().map(key).collect::<Vec<_>>(),
+            full.iter().map(key).collect::<Vec<_>>(),
+            "{filter:?} {note:?}"
+        );
+    }
+}

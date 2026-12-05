@@ -1,10 +1,10 @@
 //! Tag counts, tag filtering, checklist task listing, and headings queries.
 
 use anyhow::Result;
-use rusqlite::params;
+use rusqlite::{params, Connection};
 
 use super::{
-    notes::{page_after, parse_task_cursor},
+    notes::{hydrate_paged_summaries, map_note_row, parse_task_cursor},
     Storage,
 };
 use crate::models::{HeadingEntry, ListPage, NoteSummary, TagCount, TaskEntry, TaskFilter};
@@ -35,15 +35,23 @@ impl Storage {
     /// Finds notes matching `#tag` (or nested `#tag/...`).
     pub fn find_by_tag(&self, vault_id: &str, tag: &str) -> Result<Vec<NoteSummary>> {
         let clean = tag.trim().trim_start_matches('#').to_ascii_lowercase();
-        let all = self.list_notes(vault_id, None)?;
-        Ok(all
-            .into_iter()
-            .filter(|n| {
-                n.tags
-                    .iter()
-                    .any(|t| t == &clean || t.starts_with(&format!("{clean}/")))
-            })
-            .collect())
+        let conn = self.read_conn()?;
+        let rows = conn
+            .prepare_cached(
+                "SELECT rel_path, title, folder, frontmatter_json, aliases_json, word_count,
+                        mtime_ms, size_bytes, is_bookmarked
+                 FROM notes n
+                 WHERE vault_id = ?1
+                   AND EXISTS (
+                       SELECT 1 FROM tags t
+                       WHERE t.vault_id = n.vault_id AND t.note_path = n.rel_path
+                         AND (t.tag = ?2 OR substr(t.tag, 1, length(?2) + 1) = ?2 || '/')
+                   )
+                 ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC",
+            )?
+            .query_map(params![vault_id, clean], map_note_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        hydrate_paged_summaries(&conn, vault_id, rows)
     }
 
     /// Lists tasks across the vault (optionally filtered by status or note).
@@ -54,39 +62,7 @@ impl Storage {
         note_rel_path: Option<&str>,
     ) -> Result<Vec<TaskEntry>> {
         let conn = self.read_conn()?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT t.note_path, n.title, t.line_no, t.text, t.checked
-             FROM tasks t
-             JOIN notes n ON n.vault_id = t.vault_id AND n.rel_path = t.note_path
-             WHERE t.vault_id = ?1
-             ORDER BY t.checked ASC, LOWER(n.title) ASC, t.note_path ASC, t.line_no ASC",
-        )?;
-        let rows = stmt.query_map(params![vault_id], |r| {
-            Ok(TaskEntry {
-                note_path: r.get(0)?,
-                note_title: r.get(1)?,
-                line_no: r.get::<_, i64>(2)?.max(0) as usize,
-                text: r.get(3)?,
-                checked: r.get::<_, i64>(4)? != 0,
-            })
-        })?;
-
-        let mut out = Vec::new();
-        for r in rows {
-            let item = r?;
-            if let Some(np) = note_rel_path {
-                if !item.note_path.eq_ignore_ascii_case(np) {
-                    continue;
-                }
-            }
-            match filter {
-                TaskFilter::All => out.push(item),
-                TaskFilter::Open if !item.checked => out.push(item),
-                TaskFilter::Done if item.checked => out.push(item),
-                _ => {}
-            }
-        }
-        Ok(out)
+        query_tasks(&conn, vault_id, filter, note_rel_path, None, -1)
     }
 
     /// Lists tasks using deterministic keyset pagination.
@@ -99,22 +75,45 @@ impl Storage {
         limit: Option<usize>,
     ) -> Result<ListPage<TaskEntry>> {
         let after = cursor.map(parse_task_cursor).transpose()?;
-        let all = self.list_tasks(vault_id, filter, note_rel_path)?;
-        let keyed: Vec<((bool, String, String, usize), TaskEntry)> = all
-            .into_iter()
-            .map(|t| {
-                let key = (
-                    t.checked,
-                    t.note_title.to_ascii_lowercase(),
-                    t.note_path.clone(),
-                    t.line_no,
-                );
-                (key, t)
-            })
-            .collect();
-        Ok(page_after(keyed, after, limit, |t| {
-            format!("{}:{}:{}", usize::from(t.checked), t.line_no, t.note_path)
-        }))
+        let conn = self.read_conn()?;
+        let total: i64 = conn
+            .prepare_cached(
+                "SELECT COUNT(*)
+                 FROM tasks t
+                 JOIN notes n ON n.vault_id = t.vault_id AND n.rel_path = t.note_path
+                 WHERE t.vault_id = ?1
+                   AND (?2 IS NULL OR t.checked = ?2)
+                   AND (?3 IS NULL OR t.note_path = ?3 COLLATE NOCASE)",
+            )?
+            .query_row(
+                params![vault_id, checked_filter(filter), note_rel_path],
+                |r| r.get(0),
+            )?;
+        let fetch_limit = limit.map_or(-1, |lim| {
+            lim.saturating_add(1).min(i64::MAX as usize) as i64
+        });
+        let mut items = query_tasks(
+            &conn,
+            vault_id,
+            filter,
+            note_rel_path,
+            after.as_ref(),
+            fetch_limit,
+        )?;
+        let has_more = limit.is_some_and(|lim| items.len() > lim);
+        if let Some(lim) = limit {
+            items.truncate(lim);
+        }
+        let next_cursor = has_more
+            .then(|| items.last())
+            .flatten()
+            .map(|t| format!("{}:{}:{}", usize::from(t.checked), t.line_no, t.note_path));
+        Ok(ListPage {
+            items,
+            total: total.max(0) as usize,
+            has_more,
+            next_cursor,
+        })
     }
 
     /// Returns headings outline for a specific note.
@@ -140,4 +139,65 @@ impl Storage {
         }
         Ok(out)
     }
+}
+
+fn checked_filter(filter: TaskFilter) -> Option<bool> {
+    match filter {
+        TaskFilter::All => None,
+        TaskFilter::Open => Some(false),
+        TaskFilter::Done => Some(true),
+    }
+}
+
+/// Tasks in `(checked, LOWER(title), note_path, line_no)` order, strictly after `after`.
+fn query_tasks(
+    conn: &Connection,
+    vault_id: &str,
+    filter: TaskFilter,
+    note_rel_path: Option<&str>,
+    after: Option<&(bool, String, String, usize)>,
+    limit: i64,
+) -> Result<Vec<TaskEntry>> {
+    let (a_checked, a_title, a_path, a_line) = match after {
+        Some((c, t, p, l)) => (
+            Some(*c),
+            Some(t.as_str()),
+            Some(p.as_str()),
+            Some(*l as i64),
+        ),
+        None => (None, None, None, None),
+    };
+    let mut stmt = conn.prepare_cached(
+        "SELECT t.note_path, n.title, t.line_no, t.text, t.checked
+         FROM tasks t
+         JOIN notes n ON n.vault_id = t.vault_id AND n.rel_path = t.note_path
+         WHERE t.vault_id = ?1
+           AND (?2 IS NULL OR t.checked = ?2)
+           AND (?3 IS NULL OR t.note_path = ?3 COLLATE NOCASE)
+           AND (?4 IS NULL OR (t.checked, LOWER(n.title), t.note_path, t.line_no) > (?4, ?5, ?6, ?7))
+         ORDER BY t.checked ASC, LOWER(n.title) ASC, t.note_path ASC, t.line_no ASC
+         LIMIT ?8",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            vault_id,
+            checked_filter(filter),
+            note_rel_path,
+            a_checked,
+            a_title,
+            a_path,
+            a_line,
+            limit
+        ],
+        |r| {
+            Ok(TaskEntry {
+                note_path: r.get(0)?,
+                note_title: r.get(1)?,
+                line_no: r.get::<_, i64>(2)?.max(0) as usize,
+                text: r.get(3)?,
+                checked: r.get::<_, i64>(4)? != 0,
+            })
+        },
+    )?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }

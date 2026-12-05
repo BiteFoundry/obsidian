@@ -65,7 +65,7 @@ fn render_snapshot(app: &AppState, ui: &mut UiState, width: u16, height: u16) ->
     let mut terminal = Terminal::new(backend).expect("create test terminal");
     terminal
         .draw(|frame| {
-            let _ = ui::draw(frame, app, ui);
+            ui::draw(frame, app, ui);
         })
         .expect("draw test frame");
     buffer_to_snapshot_string(terminal.backend().buffer())

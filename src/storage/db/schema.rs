@@ -19,7 +19,7 @@ const NOTES_FTS_COLUMNS: &[&str] = &[
 pub(super) fn init_schema(pool: &SqlitePool) -> Result<FtsTokenizer> {
     let mut conn = pool.write_conn();
     // An up-to-date index needs no DDL, so concurrent CLI processes start without a write lock.
-    if matches!(user_version(&conn), Ok(3)) && notes_fts_uses_trigram(&conn) {
+    if matches!(user_version(&conn), Ok(4)) && notes_fts_uses_trigram(&conn) {
         return Ok(FtsTokenizer::Trigram);
     }
     conn.execute_batch(
@@ -103,9 +103,15 @@ pub(super) fn init_schema(pool: &SqlitePool) -> Result<FtsTokenizer> {
     // v1: frontmatter parser
     // v2: source-relative wikilink, parser boundaries & local Markdown links (OBS-02/05/06)
     // v3: FTS5 trigram tokenizer + notes.rowid-mirrored FTS5 deletes (O(N^2) -> O(log N))
+    // v4: idx_notes_vault_sort serves the note list ORDER BY
     run_migrations(
         &mut conn,
-        &[(1, migrate_v1), (2, migrate_v2), (3, migrate_v3)],
+        &[
+            (1, migrate_v1),
+            (2, migrate_v2),
+            (3, migrate_v3),
+            (4, migrate_v4),
+        ],
     )?;
 
     // Repair an existing v3 DB whose `notes_fts` table was left with a legacy tokenizer.
@@ -149,6 +155,14 @@ fn migrate_v2(tx: &Transaction<'_>) -> Result<()> {
 
 fn migrate_v3(tx: &Transaction<'_>) -> Result<()> {
     let _ = rebuild_notes_fts(tx)?;
+    Ok(())
+}
+
+fn migrate_v4(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_notes_vault_sort
+         ON notes(vault_id, LOWER(folder), LOWER(title), rel_path);",
+    )?;
     Ok(())
 }
 

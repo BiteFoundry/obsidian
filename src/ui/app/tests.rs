@@ -56,7 +56,8 @@ fn draw_frame(app: &AppState, ui: &mut UiState, width: u16, height: u16) -> HitM
     let mut hitmap = HitMap::new();
     terminal
         .draw(|f| {
-            hitmap = ui::draw(f, app, ui);
+            ui::draw(f, app, ui);
+            hitmap = ui.last_hitmap.clone();
         })
         .unwrap();
     hitmap
@@ -1231,7 +1232,7 @@ fn test_esc_after_live_edit_keeps_typed_text_visible_across_long_notes_frontmatt
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal
         .draw(|f| {
-            let _ = crate::ui::draw(f, &app, &mut ui);
+            crate::ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let buf = terminal.backend().buffer();
@@ -1452,7 +1453,7 @@ fn p1_deeply_nested_tree_rows_keep_chevron_and_name_on_screen() {
     let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     // 120 cols -> 24-col sidebar whose right border sits at x = 23.
@@ -1875,7 +1876,7 @@ fn wave_m1_drag_selection_extracts_korean_text_and_preserves_graph_priority() {
     let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
 
@@ -1906,7 +1907,7 @@ fn wave_m1_drag_selection_extracts_korean_text_and_preserves_graph_priority() {
     // Render frame while selection is active: verify REVERSED highlight.
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     assert!(terminal.backend().buffer()[(pane.x, title_row)]
@@ -1954,7 +1955,7 @@ fn wave_m1_drag_selection_extracts_korean_text_and_preserves_graph_priority() {
     assert_eq!(ui.canvas_mode, CanvasMode::Graph);
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let graph_canvas = ui.graph_sim.canvas_area.get();
@@ -2191,7 +2192,7 @@ fn render_text(app: &AppState, ui: &mut UiState, width: u16, height: u16) -> Str
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, app, ui);
+            ui::draw(f, app, ui);
         })
         .unwrap();
     terminal
@@ -2948,11 +2949,11 @@ fn drag_select(
     terminal: &mut Terminal<TestBackend>,
     needle: &str,
 ) -> (u16, u16) {
-    terminal.draw(|f| drop(ui::draw(f, app, ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, app, ui)).unwrap();
     let (x, y) = find_on_screen(terminal, needle).expect(needle);
     app.dispatch(Action::MouseClick { col: x, row: y }, ui);
     app.dispatch(Action::MouseDrag { col: x + 6, row: y }, ui);
-    terminal.draw(|f| drop(ui::draw(f, app, ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, app, ui)).unwrap();
     app.dispatch(Action::MouseUp { col: x + 6, row: y }, ui);
     (x, y)
 }
@@ -2977,7 +2978,7 @@ fn b3_mouse_up_keeps_selection_until_explicit_copy_or_clear() {
     let text = ui.drag_selection.selected_text().unwrap();
     assert!(text.starts_with("Words"), "{text:?}");
     let toast = format!("Copied selection ({} chars)", text.chars().count());
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert!(terminal.backend().buffer()[(x, y)]
         .modifier
         .contains(ratatui::style::Modifier::REVERSED));
@@ -3029,13 +3030,13 @@ fn b3_scrolled_drag_selection_copies_offscreen_top_and_visible_bottom_lines() {
     app.open_note(&mut ui, "Long.md", false);
     ui.focus = Focus::Canvas;
     let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
 
     // A plain click on body text opens the inline editor; drag inside the settled editor.
     let (x, y) = find_on_screen(&terminal, "Line 01").expect("Line 01 visible");
     app.dispatch(Action::MouseClick { col: x, row: y }, &mut ui);
     app.dispatch(Action::MouseUp { col: x, row: y }, &mut ui);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert!(ui.inline_editor.is_some());
     let pane = ui.last_note_content_area;
     let (x, y) = find_on_screen(&terminal, "Line 01").expect("Line 01 in editor");
@@ -3050,7 +3051,7 @@ fn b3_scrolled_drag_selection_copies_offscreen_top_and_visible_bottom_lines() {
             },
             &mut ui,
         );
-        terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+        terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     }
     let edge_scroll = ui.selection_scroll();
     // The activating drag only records the viewport; each later edge drag scrolls one row.
@@ -3063,7 +3064,7 @@ fn b3_scrolled_drag_selection_copies_offscreen_top_and_visible_bottom_lines() {
         },
         &mut ui,
     );
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert!(
         ui.selection_scroll() > edge_scroll,
         "wheel must scroll while dragging"
@@ -3137,7 +3138,7 @@ fn b4_theme_button_opens_picker_and_html_is_contextual() {
     app.dispatch(Action::CloseOverlay, &mut ui);
 
     let mut terminal = Terminal::new(TestBackend::new(140, 34)).unwrap();
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     let screen = screen_rows(&terminal).join("\n");
     assert!(
         !screen.contains("[H: HTML]") && !screen.contains("H HTML"),
@@ -3145,7 +3146,7 @@ fn b4_theme_button_opens_picker_and_html_is_contextual() {
     );
 
     app.open_note(&mut ui, "Rich.md", false);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     let screen = screen_rows(&terminal).join("\n");
     assert!(screen.contains("[H: HTML]"), "note pill missing:\n{screen}");
     assert!(screen.contains("H HTML"), "footer hint missing:\n{screen}");
@@ -3180,7 +3181,7 @@ fn b1_read_mode_headings_render_without_raw_hash_markers() {
             ui.icons = bitefoundry_tui_chrome::IconSet::ascii();
         }
         let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
-        terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+        terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
         let pane = ui.last_note_content_area;
         let buf = terminal.backend().buffer();
         let rows: Vec<String> = (pane.y..pane.bottom())
@@ -3253,7 +3254,8 @@ fn in_place_click_edit_preserves_exact_canvas_text_wrapping_and_scroll_zero_shif
     let mut hitmap = HitMap::new();
     terminal
         .draw(|f| {
-            hitmap = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
+            hitmap = ui.last_hitmap.clone();
         })
         .unwrap();
 
@@ -3314,7 +3316,8 @@ fn in_place_click_edit_preserves_exact_canvas_text_wrapping_and_scroll_zero_shif
         );
         terminal
             .draw(|f| {
-                hitmap = ui::draw(f, &app, &mut ui);
+                ui::draw(f, &app, &mut ui);
+                hitmap = ui.last_hitmap.clone();
             })
             .unwrap();
 
@@ -3362,7 +3365,7 @@ fn in_place_click_second_wrapped_row_and_visual_arrow_navigation() {
     ui.focus = Focus::Canvas;
 
     let mut terminal = Terminal::new(TestBackend::new(90, 28)).unwrap();
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
 
     let (row1_x, row1_y) = find_on_screen(&terminal, "Alpha beta").expect("row 1 visible");
     let row2_y = row1_y + 1;
@@ -3381,7 +3384,7 @@ fn in_place_click_second_wrapped_row_and_visual_arrow_navigation() {
         },
         &mut ui,
     );
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert_eq!(
         ui.cursor_pos.map(|(_, y)| y),
         Some(row2_y),
@@ -3395,7 +3398,7 @@ fn in_place_click_second_wrapped_row_and_visual_arrow_navigation() {
         "cursor byte must be on wrapped row 2, got {cursor_before}"
     );
     app.dispatch(Action::Input('Z'), &mut ui);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert!(ui
         .inline_editor
         .as_ref()
@@ -3406,11 +3409,11 @@ fn in_place_click_second_wrapped_row_and_visual_arrow_navigation() {
 
     // Visual Up moves to row 1 of the same paragraph; another Up clamps at body start (never frontmatter).
     app.dispatch(Action::CursorUp, &mut ui);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert_eq!(ui.cursor_pos.map(|(_, y)| y), Some(row1_y));
 
     app.dispatch(Action::CursorUp, &mut ui);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     let body_start = app.active_note.as_ref().unwrap().parsed.body_start_line;
     assert!(
         ui.inline_editor.as_ref().unwrap().cursor_line_col().0 >= body_start,
@@ -3420,7 +3423,7 @@ fn in_place_click_second_wrapped_row_and_visual_arrow_navigation() {
     // Visual Down steps through the wrapped paragraph and seamlessly enters the second paragraph.
     for _ in 0..5 {
         app.dispatch(Action::CursorDown, &mut ui);
-        terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+        terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     }
     let second_para_idx = app
         .active_note
@@ -3447,11 +3450,11 @@ fn in_place_ctrl_m_cycles_live_preview_source_and_edit_pill_promotes() {
     ui.focus = Focus::Canvas;
 
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
 
     let (x, y) = find_on_screen(&terminal, "Text with").expect("paragraph visible");
     app.dispatch(Action::MouseClick { col: x, row: y }, &mut ui);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
 
     // 1. Rendered in-place: hides `**` and keeps sibling table box rendered.
     let pane = ui.last_note_content_area;
@@ -3461,7 +3464,7 @@ fn in_place_ctrl_m_cycles_live_preview_source_and_edit_pill_promotes() {
 
     // 2. Ctrl+M -> LivePreview in-place: active line reveals `**bold**`, sibling table STILL boxed!
     app.dispatch(Action::ToggleEditorMode, &mut ui);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert_eq!(
         ui.inline_editor.as_ref().unwrap().mode,
         EditorMode::LivePreview
@@ -3476,7 +3479,7 @@ fn in_place_ctrl_m_cycles_live_preview_source_and_edit_pill_promotes() {
 
     // 3. Ctrl+M -> Source: delegates to full-canvas raw source editor.
     app.dispatch(Action::ToggleEditorMode, &mut ui);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert_eq!(ui.inline_editor.as_ref().unwrap().mode, EditorMode::Source);
     assert!(ui.inline_editor.as_ref().unwrap().uses_full_canvas());
     let src_rows = canvas_text_rows(&terminal, pane).join("\n");
@@ -3484,7 +3487,7 @@ fn in_place_ctrl_m_cycles_live_preview_source_and_edit_pill_promotes() {
 
     // 4. Ctrl+M -> Rendered: returns to in-place mode with sibling table boxed again.
     app.dispatch(Action::ToggleEditorMode, &mut ui);
-    terminal.draw(|f| drop(ui::draw(f, &app, &mut ui))).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
     assert_eq!(
         ui.inline_editor.as_ref().unwrap().mode,
         EditorMode::Rendered

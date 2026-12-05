@@ -39,7 +39,7 @@ pub(super) fn truncate_chrome(text: &str, width: usize, ascii: bool) -> String {
     label
 }
 
-pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
+pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) {
     let area = frame.area();
     ui.term_width = area.width;
     ui.term_height = area.height;
@@ -52,7 +52,7 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
     );
 
     if area.width < 20 || area.height < 6 {
-        return HitMap::new();
+        return;
     }
     // Refill last frame's hitmap so its allocation is reused.
     let mut hitmap = std::mem::take(&mut ui.last_hitmap);
@@ -143,7 +143,6 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
     }
 
     ui.last_hitmap = hitmap;
-    ui.last_hitmap.clone()
 }
 
 fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap: &mut HitMap) {

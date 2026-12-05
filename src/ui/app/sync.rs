@@ -45,7 +45,10 @@ impl AppState {
 
     pub(super) fn refresh_vault_lists(&mut self) {
         let vid = self.active_vault.id.clone();
-        self.notes = self.storage.list_notes(&vid, None).unwrap_or_default();
+        self.notes = self
+            .storage
+            .list_notes_without_frontmatter(&vid)
+            .unwrap_or_default();
         self.tags = self.storage.list_tags(&vid).unwrap_or_default();
         self.tasks = self
             .storage
