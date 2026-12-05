@@ -144,7 +144,7 @@ fn draw_frame(
         let _ = ui::draw(&mut frame, app, ui);
     }
 
-    let (desired, mut sources) = app.collect_desired_pixels(ui);
+    let (desired, sources) = app.collect_desired_pixels(ui);
     let mut stdout = io::stdout();
     let _ = reconcile_and_emit_pixels(
         pixel_tracker,
@@ -157,7 +157,7 @@ fn draw_frame(
             }
             terminal.apply_buffer_with_cursor(None).map(|_| ())
         },
-        |idx, _| app.resolve_pixel_source(sources.get_mut(idx)?),
+        |idx, _| app.resolve_pixel_source(sources.get(idx)?),
     )?;
     if pixel_tracker.was_kitty_used() {
         KITTY_EVER_USED.store(true, Ordering::Relaxed);
