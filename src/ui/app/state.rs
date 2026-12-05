@@ -27,7 +27,7 @@ use crate::{
         inline_editor::InlineNoteEditor,
         keymap::KeyMap,
         note_view::CanvasLinesCache,
-        overlays::Overlay,
+        overlays::{html_preview::note_has_html, Overlay},
         sidebar::SidebarTreeCache,
         theme::Theme,
         toast::ToastQueue,
@@ -109,6 +109,10 @@ pub struct AppState {
     pub pending_external_editor: Option<PathBuf>,
     pub(crate) data_gen: u64,
     pub active_note_epoch: u64,
+    /// `note_has_html(active_note)`, refreshed on note load and on every live edit.
+    pub(crate) active_note_has_html: bool,
+    /// `preview_cache` holds image-preview modal decodes that go once the modal closes.
+    pub(crate) modal_previews_cached: bool,
 }
 
 pub struct UiState {
@@ -374,6 +378,8 @@ impl AppState {
             pending_external_editor: None,
             data_gen: 0,
             active_note_epoch: 0,
+            active_note_has_html: false,
+            modal_previews_cached: false,
         }
     }
 
@@ -388,6 +394,16 @@ impl AppState {
             .as_ref()
             .map(|d| d.summary.rel_path.as_str())
             != detail.as_ref().map(|d| d.summary.rel_path.as_str());
+        // Keep only the inline thumbnails of the note being shown.
+        let keep: Vec<String> = detail
+            .iter()
+            .flat_map(|d| &d.images)
+            .map(|img| format!("inline:{}:", img.abs_path.to_string_lossy()))
+            .collect();
+        self.preview_cache.retain(|k, _| {
+            !k.starts_with("inline:") || keep.iter().any(|p| k.starts_with(p.as_str()))
+        });
+        self.active_note_has_html = detail.as_ref().is_some_and(note_has_html);
         self.active_note = detail;
         if changed {
             self.active_note_epoch = self.active_note_epoch.wrapping_add(1);

@@ -152,7 +152,7 @@ fn collapsed_fingerprint(collapsed: &HashSet<String>) -> u64 {
     acc
 }
 
-pub(super) fn cached_file_tree(app: &AppState, ui: &UiState) -> Rc<Vec<SidebarEntry>> {
+pub(crate) fn cached_file_tree(app: &AppState, ui: &UiState) -> Rc<Vec<SidebarEntry>> {
     let key = SidebarTreeCacheKey {
         data_gen: app.data_gen,
         notes_len: app.notes.len(),

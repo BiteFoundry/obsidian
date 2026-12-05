@@ -16,7 +16,6 @@ use crate::ui::{
     graph_view,
     hitmap::{ButtonId, DividerId, HitMap, HitTarget},
     inspector, note_view,
-    overlays::html_preview::note_has_html,
     sidebar::{self, build_sidebar_entries, SidebarEntry},
     toast::ToastKind,
 };
@@ -44,7 +43,6 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
     let area = frame.area();
     ui.term_width = area.width;
     ui.term_height = area.height;
-    let mut hitmap = HitMap::new();
     ui.pending_pixel_graphics.clear();
     ui.cursor_pos = None;
 
@@ -54,8 +52,11 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
     );
 
     if area.width < 20 || area.height < 6 {
-        return hitmap;
+        return HitMap::new();
     }
+    // Refill last frame's hitmap so its allocation is reused.
+    let mut hitmap = std::mem::take(&mut ui.last_hitmap);
+    hitmap.clear();
 
     let vertical = Layout::default()
         .direction(Direction::Vertical)
@@ -141,8 +142,8 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
             .record_and_highlight(frame.buffer_mut(), sel_scroll, Style::default());
     }
 
-    ui.last_hitmap = hitmap.clone();
-    hitmap
+    ui.last_hitmap = hitmap;
+    ui.last_hitmap.clone()
 }
 
 fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap: &mut HitMap) {
@@ -646,12 +647,16 @@ fn draw_status_bar(
     }
     items.extend_from_slice(base_items);
     // `H HTML` only when the active note has HTML or the focused sidebar row is an `.html` file.
-    let html_context = app.active_note.as_ref().is_some_and(note_has_html)
-        || (ui.focus == Focus::Sidebar
-            && matches!(
-                build_sidebar_entries(app, ui).get(ui.sidebar_selected),
-                Some(SidebarEntry::HtmlFile { .. })
-            ));
+    let html_context = app.active_note_has_html
+        || (ui.focus == Focus::Sidebar && {
+            let is_html =
+                |e: Option<&SidebarEntry>| matches!(e, Some(SidebarEntry::HtmlFile { .. }));
+            if ui.sidebar_tab == crate::models::SidebarTab::Files {
+                is_html(sidebar::cached_file_tree(app, ui).get(ui.sidebar_selected))
+            } else {
+                is_html(build_sidebar_entries(app, ui).get(ui.sidebar_selected))
+            }
+        });
     if !html_context {
         items.retain(|&(_, btn)| btn != Some(ButtonId::HtmlPreview));
     }

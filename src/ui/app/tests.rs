@@ -3497,3 +3497,109 @@ fn in_place_ctrl_m_cycles_live_preview_source_and_edit_pill_promotes() {
     assert!(ui.inline_editor.as_ref().unwrap().uses_full_canvas());
     assert!(!ui.inline_editor.as_ref().unwrap().in_place);
 }
+
+#[test]
+fn html_hint_follows_live_edits_without_reopening_the_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Plain.md"), "# Plain\n\nText.\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "HtmlFlagVault");
+    app.open_note(&mut ui, "Plain.md", false);
+    assert!(!app.active_note_has_html);
+    assert!(!render_text(&app, &mut ui, 140, 34).contains("H HTML"));
+
+    app.dispatch(Action::OpenNoteEditor, &mut ui);
+    app.dispatch(
+        Action::Paste("\n\n```html\n<b>hi</b>\n```\n\n".into()),
+        &mut ui,
+    );
+    assert!(app.active_note_has_html);
+    // The editor has its own footer; the note footer shows the hint once editing ends.
+    app.dispatch(Action::FinishInlineEdit, &mut ui);
+    assert!(ui.inline_editor.is_none());
+    assert!(render_text(&app, &mut ui, 140, 34).contains("H HTML"));
+}
+
+#[test]
+fn preview_cache_keeps_only_the_active_note_thumbnails_and_drops_modal_decodes_on_close() {
+    let tmp = tempfile::tempdir().unwrap();
+    let png = make_valid_png_bytes();
+    fs::write(tmp.path().join("alpha_pic.png"), &png).unwrap();
+    fs::write(tmp.path().join("beta_pic.png"), &png).unwrap();
+    fs::write(tmp.path().join("A.md"), "# A\n\n![[alpha_pic.png]]\n").unwrap();
+    fs::write(tmp.path().join("B.md"), "# B\n\n![[beta_pic.png]]\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "ThumbVault");
+    let cached = |app: &AppState, kind: &str, name: &str| {
+        app.preview_cache
+            .keys()
+            .any(|k| k.starts_with(kind) && k.contains(name))
+    };
+
+    app.open_note(&mut ui, "A.md", false);
+    assert!(cached(&app, "inline:", "alpha_pic.png"));
+    app.open_note(&mut ui, "B.md", false);
+    assert!(cached(&app, "inline:", "beta_pic.png"));
+    assert!(!cached(&app, "inline:", "alpha_pic.png"));
+    app.open_note(&mut ui, "A.md", false);
+    assert!(cached(&app, "inline:", "alpha_pic.png"));
+    assert!(!cached(&app, "inline:", "beta_pic.png"));
+
+    app.dispatch(Action::OpenImagePreview, &mut ui);
+    app.prepare_active_overlay(&mut ui, 120, 34);
+    assert!(cached(&app, "modal:", "alpha_pic.png"));
+    app.dispatch(Action::CloseOverlay, &mut ui);
+    assert!(ui.overlay.is_none());
+    app.prepare_active_overlay(&mut ui, 120, 34);
+    assert!(!cached(&app, "modal:", ""));
+    assert!(cached(&app, "inline:", "alpha_pic.png"));
+}
+
+#[test]
+fn quick_switcher_reuses_results_until_query_or_vault_data_changes() {
+    use crate::ui::overlays::quick_switcher::{QuickSwitcherOverlay, SwitcherItem};
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Alpha.md"), "# Alpha\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "SwitcherCacheVault");
+    let notes = |items: &[SwitcherItem]| -> Vec<String> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                SwitcherItem::Note { rel_path, .. } => Some(rel_path.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut switcher = QuickSwitcherOverlay::new();
+    switcher.query = "gamma".into();
+    let first = switcher.items(&app);
+    assert!(std::rc::Rc::ptr_eq(&first, &switcher.items(&app)));
+    assert!(notes(&first).is_empty());
+
+    // A note indexed while the switcher is open appears once the vault reloads.
+    fs::write(tmp.path().join("Gamma.md"), "# Gamma\n").unwrap();
+    app.storage.sync_vault(&app.active_vault).unwrap();
+    app.reload_from_storage(&mut ui);
+    assert_eq!(notes(&switcher.items(&app)), ["Gamma.md"]);
+
+    switcher.query = "alpha".into();
+    assert_eq!(notes(&switcher.items(&app)), ["Alpha.md"]);
+}
+
+#[test]
+fn reused_hitmap_forgets_targets_from_the_previous_frame() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Alpha.md"), "# Alpha\n").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "HitmapReuseVault");
+    app.dispatch(Action::OpenOverlay(OverlayKind::QuickSwitcher), &mut ui);
+    let with_overlay = draw_frame(&app, &mut ui, 120, 34);
+    assert!(with_overlay.region_of(HitTarget::OverlayBackdrop).is_some());
+
+    app.dispatch(Action::CloseOverlay, &mut ui);
+    let after = draw_frame(&app, &mut ui, 120, 34);
+    assert!(after.region_of(HitTarget::OverlayBackdrop).is_none());
+    assert!(ui
+        .last_hitmap
+        .region_of(HitTarget::OverlayBackdrop)
+        .is_none());
+    assert!(after.region_of(HitTarget::Pane(Focus::Sidebar)).is_some());
+}

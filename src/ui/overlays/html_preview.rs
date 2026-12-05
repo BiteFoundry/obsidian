@@ -97,10 +97,15 @@ pub fn looks_like_embedded_html(text: &str) -> bool {
 /// Reconstructs verbatim raw text for a block in `detail.raw_markdown` when available,
 /// falling back to the parsed inline spans.
 pub fn extract_raw_block_text(detail: &NoteDetail, block_idx: usize) -> Option<String> {
+    let lines: Vec<&str> = detail.raw_markdown.lines().collect();
+    raw_block_text(detail, &lines, block_idx)
+}
+
+/// [`extract_raw_block_text`] over `detail.raw_markdown` already split into `lines`.
+fn raw_block_text(detail: &NoteDetail, lines: &[&str], block_idx: usize) -> Option<String> {
     let block = detail.parsed.blocks.get(block_idx)?;
     let start_line = block.line_no();
     if !detail.raw_markdown.is_empty() && start_line >= 1 {
-        let lines: Vec<&str> = detail.raw_markdown.lines().collect();
         let start_idx = start_line - 1;
         if start_idx < lines.len() {
             let end_idx = detail
@@ -131,7 +136,8 @@ pub fn extract_raw_block_text(detail: &NoteDetail, block_idx: usize) -> Option<S
 }
 
 /// Returns `true` if the specific block at `block_idx` is an HTML code block or embedded raw HTML.
-pub fn block_is_html(detail: &NoteDetail, block_idx: usize) -> bool {
+/// `lines` is `detail.raw_markdown` split into lines.
+pub fn block_is_html(detail: &NoteDetail, lines: &[&str], block_idx: usize) -> bool {
     let Some(block) = detail.parsed.blocks.get(block_idx) else {
         return false;
     };
@@ -140,7 +146,7 @@ pub fn block_is_html(detail: &NoteDetail, block_idx: usize) -> bool {
         NoteBlock::CodeBlock { language, code, .. } => {
             is_html_code_language(language) && !code.trim().is_empty()
         }
-        NoteBlock::Paragraph { .. } => extract_raw_block_text(detail, block_idx)
+        NoteBlock::Paragraph { .. } => raw_block_text(detail, lines, block_idx)
             .is_some_and(|raw| looks_like_embedded_html(&raw)),
         NoteBlock::NoteEmbed { target, .. } => is_html_file_path(target),
         _ => false,
@@ -251,7 +257,8 @@ pub fn extract_note_html_candidates(
 
 /// Fast check for whether the active note contains any HTML code block, raw HTML, or `.html` link.
 pub fn note_has_html(detail: &NoteDetail) -> bool {
-    if (0..detail.parsed.blocks.len()).any(|idx| block_is_html(detail, idx)) {
+    let lines: Vec<&str> = detail.raw_markdown.lines().collect();
+    if (0..detail.parsed.blocks.len()).any(|idx| block_is_html(detail, &lines, idx)) {
         return true;
     }
     detail
