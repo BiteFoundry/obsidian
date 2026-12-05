@@ -2,39 +2,39 @@
 source: tests/tui_snapshots.rs
 expression: rendered
 ---
-[◧] ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC       [Graph g r] [Daily D] [Backlinks B] [Cfg ,] [? Help]
- 1F  2#  3M  4O  5T    │ Q4 Architecture RFC ★                                            │ ← Linked Mentions (5)
- Files (8)             │ [★ Mark] [w Wide] [a Append] [n New] [✎ Edit] [u Links]          │ ▪ 2026-11-20
- ▾ Daily Notes (1)     │ [h Hrefs] [v Img]                                                │   Review Q4 Architecture R…
-   ▪ 2026-11-20  ╭ Obsidian Keybindings · j/k Scroll · Esc Close ──────────────────────────────[✕ Esc]╮out
- ▾ Engineering (5│  Workspace & Go (g)                                                                │stic radial + F…
-   ▪ Benchmarks  │    Ctrl+O / Ctrl+K / Ctrl+P  Quick Switcher & Command Palette                      │ Spec
-   ▪ Graph Layout│    z                         Toggle Pane Zoom (Esc unzoom)                         │yped JSON-RPC 2…
-   ▪ MCP Agent Sp│    g s                       Go to Sidebar / Files                                 │hecklist
-   ▪ SQLite FTS5 │    g n                       Go to Note canvas                                     │release readine…
-   ▪ Storage Engi│    g r                       Go to Knowledge Graph view                            │ngine
- ▾ Projects (2)  │    g b                       Go to Backlinks / Outline                             │ SQLite WAL (bu…
-▎  ★ Q4 Architect│    g g                       Jump to top                                           │
-   ▪ Release Chec│    G                         Jump to bottom                                        │Links (4)
-                 │    Ctrl+S                    Switch Vault (discovered & registered)                │ngine
-                 │    [ / Ctrl+B                Toggle Left Sidebar                                   │out
-                 │    1 2 3 4 5                 Sidebar tabs: Files · Tags · Bookmarks · Outline ·    │ Spec
-                 │                              Tasks                                                 │hecklist
-                 │    B                         Toggle Right Inspector (Backlinks & Outgoing)         │
-                 │    Tab / Shift+Tab           Cycle focus across Sidebar, Canvas, and Inspector     │
-                 │    Backspace / Alt+Left      Navigate back in note history                         │
-                 │    J                         Scroll note preview down 3 lines (from Sidebar)       │2)
-                 │    K                         Scroll note preview up 3 lines (from Sidebar)         │tecture RFC
-                 │    Ctrl+D                    Scroll note preview half-page down (from Sidebar)     │llars
-                 │    Ctrl+U                    Scroll note preview half-page up (from Sidebar)       │
-                 │                                                                                    │
-                 │  Notes, Yank (y) & Graph                                                           │
-                 │    y m                       Copy note Markdown / code block                       │
-                 │    y y                       Copy note Markdown (quick)                            │
-                 │    y p                       Copy vault path / [[wikilink]]                        │re #knowledge-g…
-                 │    y i                       Copy note title / ID                                  │─────────────────
-                 ╰────────────────────────────────────────────────────────────────────────────────────╯s
-                       │                                                                  │  Words: 66  Tags: 3
-                       │                                                                  │  In: 5  Out: 4  Tasks: 1/3
-                       │                                                                  │  Updated: —
+ ◧  ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC        Graph g r   Daily D   Backlinks B   Cfg ,   ? Help
+ 1F  2#  3M  4O  5T      Q4 Architecture RFC ★                                              ← Linked Mentions (5)
+ Files (8)               [★ Mark] [w Wide] [a Append] [n New] [✎ Edit] [u Links]            ▪ 2026-11-20
+ ▾ Daily Notes (1)       [h Hrefs] [v Img]                                                    Review Q4 Architecture R…
+   ▪ 2026-11-20  ▎ Obsidian Keybindings · j/k Scroll · Esc Close                                ✕ Esc  out
+ ▾ Engineering (5   Workspace & Go (g)                                                                 stic radial + F…
+   ▪ Benchmarks       Ctrl+O / Ctrl+K / Ctrl+P  Quick Switcher & Command Palette                        Spec
+   ▪ Graph Layout     z                         Toggle Pane Zoom (Esc unzoom)                          yped JSON-RPC 2…
+   ▪ MCP Agent Sp     g s                       Go to Sidebar / Files                                  hecklist
+   ▪ SQLite FTS5      g n                       Go to Note canvas                                      release readine…
+   ▪ Storage Engi     g r                       Go to Knowledge Graph view                             ngine
+ ▾ Projects (2)       g b                       Go to Backlinks / Outline                               SQLite WAL (bu…
+▎  ★ Q4 Architect     g g                       Jump to top
+   ▪ Release Chec     G                         Jump to bottom                                         Links (4)
+                      Ctrl+S                    Switch Vault (discovered & registered)                 ngine
+                      [ / Ctrl+B                Toggle Left Sidebar                                    out
+                      1 2 3 4 5                 Sidebar tabs: Files · Tags · Bookmarks · Outline ·      Spec
+                                                Tasks                                                  hecklist
+                      B                         Toggle Right Inspector (Backlinks & Outgoing)
+                      Tab / Shift+Tab           Cycle focus across Sidebar, Canvas, and Inspector
+                      Backspace / Alt+Left      Navigate back in note history
+                      J                         Scroll note preview down 3 lines (from Sidebar)        2)
+                      K                         Scroll note preview up 3 lines (from Sidebar)          tecture RFC
+                      Ctrl+D                    Scroll note preview half-page down (from Sidebar)      llars
+                      Ctrl+U                    Scroll note preview half-page up (from Sidebar)
+
+                    Notes, Yank (y) & Graph
+                      y m                       Copy note Markdown / code block
+                      y y                       Copy note Markdown (quick)
+                      y p                       Copy vault path / [[wikilink]]                         re #knowledge-g…
+                      y i                       Copy note title / ID                                   ─────────────────
+                                                                                                       s
+                                                                                             Words: 66  Tags: 3
+                                                                                             In: 5  Out: 4  Tasks: 1/3
+                                                                                             Updated: —
  / Search · g r Graph · D Daily · a Append · n New · e Edit · , Settings · T Theme · u Links        ↻ 8 notes · 13 tags

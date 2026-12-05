@@ -4,7 +4,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
     Frame,
 };
 
@@ -90,20 +90,14 @@ impl VaultSwitcherOverlay {
         bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-            .border_style(theme.border_style(true))
-            .title(Line::from(Span::styled(
-                format!(
-                    " Switch Vault ({}) · Enter Open · Esc Close ",
-                    app.vaults.len()
-                ),
-                theme.title(true),
-            )));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
+        let title = format!(
+            "Switch Vault ({}) · Enter Open · Esc Close",
+            app.vaults.len()
+        );
+        let mut fs = bitefoundry_tui_chrome::FrameStyles::from_semantic(&theme.styles);
+        fs.ascii = ui.icons.is_ascii();
+        let inner =
+            bitefoundry_tui_chrome::draw_elevated_card(frame.buffer_mut(), rect, &title, None, &fs);
 
         let visible = inner.height as usize;
         if visible == 0 || app.vaults.is_empty() {
@@ -163,7 +157,7 @@ impl VaultSwitcherOverlay {
                 Paragraph::new(line).style(if is_sel {
                     theme.selection()
                 } else {
-                    Style::default().bg(theme.bg_elevated)
+                    Style::default().bg(theme.elevated_surface_bg())
                 }),
                 row_rect,
             );

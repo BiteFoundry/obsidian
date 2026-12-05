@@ -121,6 +121,14 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
         ui.cursor_pos = None;
         hitmap.clear();
         hitmap.add(area, HitTarget::OverlayBackdrop);
+        if !matches!(overlay, crate::ui::overlays::Overlay::ContextMenu(_)) && !ui.icons.is_ascii()
+        {
+            bitefoundry_tui_chrome::apply_backdrop_scrim(
+                frame.buffer_mut(),
+                area,
+                ui.theme.styles.tokens(),
+            );
+        }
         overlay.draw(frame, area, app, ui, &mut hitmap);
         ui.overlay = Some(overlay);
     }
@@ -139,21 +147,26 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) -> HitMap {
 
 fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hitmap: &mut HitMap) {
     let theme = &ui.theme;
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme.bg_header)),
-        area,
-    );
+    let ascii = ui.icons.is_ascii();
+    let tonal = theme.supports_tonal_surfaces() && !ascii;
+    let bar_bg = theme.bar_surface_bg();
+    let pill_bg = theme.pill_surface_bg();
+    frame.render_widget(Block::default().style(Style::default().bg(bar_bg)), area);
 
     // Sidebar toggle pill on far left
-    let sidebar_pill = if ui.icons.is_ascii() { "[S]" } else { "[◧]" };
+    let sidebar_pill = match (ascii, tonal) {
+        (true, _) => "[S]",
+        (false, true) => " ◧ ",
+        (false, false) => "[◧]",
+    };
     let sidebar_w = sidebar_pill.width() as u16;
     let sidebar_style = if ui.show_sidebar && ui.zoomed_pane.is_none() {
         Style::default()
             .fg(theme.accent)
-            .bg(theme.bg_header)
+            .bg(if tonal { pill_bg } else { bar_bg })
             .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(theme.fg_muted).bg(theme.bg_header)
+        Style::default().fg(theme.fg_muted).bg(bar_bg)
     };
     hitmap.add_line(
         area.x,
@@ -219,47 +232,44 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
     };
     let left_prefix_w = (sidebar_w + vault_w + zoom_w) as usize;
     let left_avail = left_width.saturating_sub(2) as usize;
-    let ascii = ui.icons.is_ascii();
     let mut left_spans = vec![
         Span::styled(sidebar_pill, sidebar_style),
         Span::styled(
             vault_label,
             Style::default()
                 .fg(theme.accent)
-                .bg(theme.bg_header)
+                .bg(bar_bg)
                 .add_modifier(Modifier::BOLD),
         ),
     ];
     if let Some(badge) = zoom_badge {
         left_spans.push(Span::styled(
             badge,
-            Style::default()
-                .fg(theme.bg_canvas)
-                .bg(theme.accent)
-                .add_modifier(Modifier::BOLD),
+            theme.brand_pill_style(true).add_modifier(Modifier::BOLD),
         ));
     }
 
     if left_avail > left_prefix_w + 6 {
         let crumb_budget = left_avail.saturating_sub(left_prefix_w + 3);
-        left_spans.push(Span::styled(" / ", theme.subtle_style()));
+        left_spans.push(Span::styled(" / ", theme.subtle_style().bg(bar_bg)));
         if !folder.is_empty() && crumb_budget > 20 {
             left_spans.push(Span::styled(
                 truncate_chrome(folder, crumb_budget / 2, ascii),
-                theme.muted_style(),
+                theme.muted_style().bg(bar_bg),
             ));
-            left_spans.push(Span::styled(" / ", theme.subtle_style()));
+            left_spans.push(Span::styled(" / ", theme.subtle_style().bg(bar_bg)));
         }
         left_spans.push(Span::styled(
             truncate_chrome(title, crumb_budget.saturating_sub(6), ascii),
             Style::default()
                 .fg(theme.fg_primary)
+                .bg(bar_bg)
                 .add_modifier(Modifier::BOLD),
         ));
     }
 
     frame.render_widget(
-        Paragraph::new(Line::from(left_spans)).style(Style::default().bg(theme.bg_header)),
+        Paragraph::new(Line::from(left_spans)).style(Style::default().bg(bar_bg)),
         Rect::new(area.x, area.y, left_width, 1),
     );
 
@@ -267,15 +277,18 @@ fn draw_top_bar(frame: &mut Frame, area: Rect, app: &AppState, ui: &UiState, hit
     if show_right {
         let mut rx = area.x + left_width;
         for (label, active, btn) in pills {
-            let text = format!("[{label}]");
+            let text = if tonal {
+                format!(" {label} ")
+            } else {
+                format!("[{label}]")
+            };
             let w = text.width() as u16;
             let style = if active {
-                Style::default()
-                    .fg(theme.bg_canvas)
-                    .bg(theme.accent)
-                    .add_modifier(Modifier::BOLD)
+                theme.brand_pill_style(true).add_modifier(Modifier::BOLD)
+            } else if tonal {
+                Style::default().fg(theme.fg_secondary).bg(pill_bg)
             } else {
-                Style::default().fg(theme.accent_soft).bg(theme.bg_header)
+                Style::default().fg(theme.accent_soft).bg(bar_bg)
             };
             frame.render_widget(
                 Paragraph::new(Span::styled(text, style)),
@@ -465,10 +478,8 @@ fn draw_status_bar(
     hitmap: &mut HitMap,
 ) {
     let theme = &ui.theme;
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme.bg_header)),
-        area,
-    );
+    let bar_bg = theme.bar_surface_bg();
+    frame.render_widget(Block::default().style(Style::default().bg(bar_bg)), area);
 
     if let Some(toast) = ui.toasts.current() {
         let color = match toast.level {
@@ -485,7 +496,7 @@ fn draw_status_bar(
             Span::styled(toast.message.clone(), Style::default().fg(color)),
         ]);
         frame.render_widget(
-            Paragraph::new(line).style(Style::default().bg(theme.bg_header)),
+            Paragraph::new(line).style(Style::default().bg(bar_bg)),
             area,
         );
         return;
@@ -545,29 +556,29 @@ fn draw_status_bar(
                     truncate_chrome(badge, left_w, ascii),
                     Style::default()
                         .fg(color)
-                        .bg(theme.bg_header)
+                        .bg(bar_bg)
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
                     truncate_chrome(hint, rem, ascii),
-                    theme.muted_style().bg(theme.bg_header),
+                    theme.muted_style().bg(bar_bg),
                 ),
             ])
         } else {
             Line::from(Span::styled(
                 truncate_chrome(hint, left_w, ascii),
-                theme.muted_style().bg(theme.bg_header),
+                theme.muted_style().bg(bar_bg),
             ))
         };
         frame.render_widget(
-            Paragraph::new(left_line).style(Style::default().bg(theme.bg_header)),
+            Paragraph::new(left_line).style(Style::default().bg(bar_bg)),
             Rect::new(area.x, area.y, left_limit.saturating_sub(area.x), 1),
         );
         if area.width > right_w + 10 {
             let rx = area.x + area.width - right_w;
             frame.render_widget(
                 Paragraph::new(Span::styled(right, theme.subtle_style()))
-                    .style(Style::default().bg(theme.bg_header)),
+                    .style(Style::default().bg(bar_bg)),
                 Rect::new(rx, area.y, right_w, 1),
             );
         }

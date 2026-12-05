@@ -4,7 +4,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
     Frame,
 };
 
@@ -133,27 +133,29 @@ impl NoteFormOverlay {
 
     pub fn draw(&self, frame: &mut Frame, area: Rect, ui: &UiState, hitmap: &mut HitMap) {
         let theme = &ui.theme;
+        let ascii = ui.icons.is_ascii();
         let rect = centered_rect(area, area.width.saturating_sub(10).clamp(40, 72), 12);
         bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
         let header = match &self.mode {
             NoteFormMode::NewNote => {
-                " New Note · Tab Switch Field · Enter Create · Esc Cancel ".to_string()
+                "New Note · Tab Switch Field · Enter Create · Esc Cancel".to_string()
             }
             NoteFormMode::QuickAppend { target_title } => {
-                format!(" Quick Append → {target_title} · Enter Save · Esc Cancel ")
+                format!("Quick Append → {target_title} · Enter Save · Esc Cancel")
             }
         };
 
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-            .border_style(theme.border_style(true))
-            .title(Line::from(Span::styled(header, theme.title(true))));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
+        let mut fs = bitefoundry_tui_chrome::FrameStyles::from_semantic(&theme.styles);
+        fs.ascii = ascii;
+        let inner = bitefoundry_tui_chrome::draw_elevated_card(
+            frame.buffer_mut(),
+            rect,
+            &header,
+            None,
+            &fs,
+        );
 
         match &self.mode {
             NoteFormMode::NewNote => {
