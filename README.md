@@ -230,6 +230,21 @@ data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/obsidian-cli"
 rm -f "$config_dir/config.toml" "$data_dir/index.db" "$data_dir/index.db-wal" "$data_dir/index.db-shm"
 ```
 
+### Verifying Release Binaries
+
+Download the asset and its matching `SHA256SUMS.txt` from the same GitHub Release. Current releases provide GitHub build-provenance attestations for the archives (`.tar.gz` and `.zip`), the standalone Windows x64 executable `bitefoundry-obsidian.exe`, and `SHA256SUMS.txt`. npm packages publish with `--provenance`.
+
+```sh
+# For an archive, replace bitefoundry-obsidian.exe with the downloaded archive filename.
+gh attestation verify bitefoundry-obsidian.exe --repo BiteFoundry/obsidian
+gh attestation verify SHA256SUMS.txt --repo BiteFoundry/obsidian
+
+# Run in the download directory and confirm the asset filename prints OK.
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+The Windows executable ships without an Authenticode signature. Verify it before running.
+
 ---
 
 ## `@bitefoundry` Enterprise Terminal Suite
