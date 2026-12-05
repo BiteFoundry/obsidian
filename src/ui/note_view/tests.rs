@@ -774,12 +774,18 @@ fn test_centered_and_full_width_modes_lossless_parity() {
             })
             .unwrap();
         let buf = terminal.backend().buffer();
+        // Tonal themes draw a blank gutter column instead of the `│` right border.
+        let edge = if ui.theme.supports_tonal_surfaces() && !ui.icons.is_ascii() {
+            " "
+        } else {
+            "│"
+        };
         let mut side_text = String::new();
         for y in 0..20u16 {
-            // Right border of sidebar must stay intact at x = 23 and columns 24..40 blank.
+            // Right edge of sidebar must stay intact at x = 23 and columns 24..40 blank.
             assert_eq!(
                 buf[(23, y)].symbol(),
-                "│",
+                edge,
                 "sidebar right border overwritten at row {y}"
             );
             for x in 24..40u16 {
