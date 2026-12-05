@@ -2394,7 +2394,12 @@ fn wave_s2_which_key_leader_chords_g_and_y_and_ssot_registry() {
         popup_text.contains("Go to Sidebar / Files"),
         "text:\n{popup_text}"
     );
-    assert!(popup_text.contains("[Esc] Cancel"), "text:\n{popup_text}");
+    let esc_hint = if ui.theme.supports_tonal_surfaces() {
+        "Esc Cancel"
+    } else {
+        "[Esc] Cancel"
+    };
+    assert!(popup_text.contains(esc_hint), "text:\n{popup_text}");
 
     // `gs` focuses Sidebar/Files
     let chord_s = resolve_key_with_leader(
