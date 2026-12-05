@@ -1997,7 +1997,7 @@ dependencies = [
 
 [[package]]
 name = "obsidian-cli"
-version = "0.6.11"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "arboard",
