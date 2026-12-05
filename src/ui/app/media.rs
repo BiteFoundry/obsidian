@@ -139,6 +139,7 @@ impl AppState {
                         let prefix = format!("modal:{}:", target.abs_path.to_string_lossy());
                         self.preview_cache.retain(|k, _| !k.starts_with(&prefix));
                         self.preview_cache.insert(key, rendered);
+                        self.modal_previews_cached = true;
                         ov.error = None;
                     }
                     Err(e) => ov.error = Some(format!("Failed to render image: {e}")),
@@ -155,6 +156,10 @@ impl AppState {
         let reroute = if let Some(Overlay::ImagePreview(ref mut ov)) = ui.overlay {
             self.ensure_modal_image_cached(ov, term_w, term_h, bg_rgb)
         } else {
+            // The image preview has closed: its full-size decodes are not needed any more.
+            if std::mem::take(&mut self.modal_previews_cached) {
+                self.preview_cache.retain(|k, _| !k.starts_with("modal:"));
+            }
             None
         };
         if let Some(html_ov) = reroute {

@@ -2,6 +2,8 @@
 //!
 //! Fuzzy searches note metadata and full-text indexes, plus commands (`>` prefix or inline).
 
+use std::{cell::RefCell, rc::Rc};
+
 use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
@@ -44,14 +46,29 @@ pub enum SwitcherItem {
 pub struct QuickSwitcherOverlay {
     pub query: String,
     pub selected: usize,
+    cache: RefCell<Option<CachedItems>>,
 }
+
+/// `(query, data_gen, items)` of the last search, reused by arrows, wheel and redraws.
+type CachedItems = (String, u64, Rc<[SwitcherItem]>);
 
 impl QuickSwitcherOverlay {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn items(&self, app: &AppState) -> Vec<SwitcherItem> {
+    pub fn items(&self, app: &AppState) -> Rc<[SwitcherItem]> {
+        if let Some((query, data_gen, items)) = self.cache.borrow().as_ref() {
+            if *query == self.query && *data_gen == app.data_gen {
+                return Rc::clone(items);
+            }
+        }
+        let items: Rc<[SwitcherItem]> = self.search(app).into();
+        *self.cache.borrow_mut() = Some((self.query.clone(), app.data_gen, Rc::clone(&items)));
+        items
+    }
+
+    fn search(&self, app: &AppState) -> Vec<SwitcherItem> {
         let raw = self.query.trim();
         let command_only = raw.starts_with('>');
         let needle = raw.trim_start_matches('>').trim().to_ascii_lowercase();

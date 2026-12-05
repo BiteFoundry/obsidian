@@ -9,6 +9,7 @@ use crate::{
     ui::{
         inline_editor::{ExternalConflict, InlineNoteEditor},
         note_view::compute_in_place_click_cursor,
+        overlays::html_preview::note_has_html,
     },
     vault::{
         fs::{
@@ -292,6 +293,7 @@ impl AppState {
         detail.parsed = parsed;
         detail.outgoing_links = outgoing_links;
         detail.images = images;
+        self.active_note_has_html = note_has_html(detail);
 
         let updated_summary = detail.summary.clone();
         if let Some(slot) = self
