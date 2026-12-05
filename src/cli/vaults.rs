@@ -4,18 +4,18 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 use rusqlite::{Connection, OpenFlags};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{DaemonCmd, VaultsCmd};
 use crate::{
     config::{AppConfig, DEFAULT_SERVE_PORT},
     daemon,
-    models::VaultSummary,
     safe_text::sanitize_terminal_inline,
     storage::Storage,
     updater,
     vault::{
-        derive_vault_id, init_starter_vault, merged_vaults, native_obsidian_config_path,
+        derive_vault_id, frontmatter::frontmatter_warning, fs::scan_vault_markdown_files,
+        init_minimal_vault, init_starter_vault, merged_vaults, native_obsidian_config_path,
         resolve_active_vault, resolve_registered_vault, vault_from_dir,
     },
 };
@@ -30,27 +30,7 @@ pub(super) fn handle_vaults(
         VaultsCmd::List => {
             let storage = Storage::open_default()?;
             let active_id = resolve_active_vault(cfg, vault_spec).ok().map(|v| v.id);
-            let vaults: Vec<VaultSummary> = merged_vaults(cfg)
-                .into_iter()
-                .map(|v| {
-                    let exists = v.path.is_dir();
-                    if exists {
-                        let _ = storage.sync_vault(&v);
-                    }
-                    let active = active_id.as_deref() == Some(v.id.as_str());
-                    let note_count = storage.note_count(&v.id).unwrap_or(0);
-                    VaultSummary {
-                        id: v.id,
-                        name: v.name,
-                        exists,
-                        path: v.path,
-                        active,
-                        discovered: v.discovered,
-                        open_in_obsidian: v.open_in_obsidian,
-                        note_count,
-                    }
-                })
-                .collect();
+            let vaults = storage.vault_summaries(cfg, active_id.as_deref())?;
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&vaults)?);
             } else if vaults.is_empty() {
@@ -70,7 +50,11 @@ pub(super) fn handle_vaults(
             }
             Ok(())
         }
-        VaultsCmd::Add { path, name } => {
+        VaultsCmd::Add {
+            path,
+            name,
+            no_activate,
+        } => {
             if !path.is_dir() {
                 bail!("Directory does not exist: {}", path.display());
             }
@@ -87,8 +71,21 @@ pub(super) fn handle_vaults(
                     conflict.path.display()
                 );
             }
-            persisted.register_vault(profile.clone(), true)?;
+            let before = resolve_active_vault(&persisted, None).ok();
+            let previous = persisted.active_vault.clone();
+            persisted.register_vault(profile.clone(), !no_activate)?;
+            if no_activate {
+                // Keep the vault in use: the stored choice, or else the vault the fallback (open
+                // in Obsidian, then the first existing one) picked before the new one was listed.
+                persisted.active_vault = if previous.trim().is_empty() {
+                    before.as_ref().map(|v| v.name.clone()).unwrap_or_default()
+                } else {
+                    previous
+                };
+            }
             persisted.save()?;
+            let active = resolve_active_vault(&persisted, None).is_ok_and(|v| v.id == profile.id);
+            let switched = active && before.is_none_or(|v| v.id != profile.id);
             let storage = Storage::open_default()?;
             let stats = storage.sync_vault(&profile)?;
             if as_json {
@@ -97,6 +94,7 @@ pub(super) fn handle_vaults(
                     serde_json::to_string_pretty(&json!({
                         "vault": profile,
                         "stats": stats,
+                        "active": active,
                     }))?
                 );
             } else {
@@ -107,6 +105,17 @@ pub(super) fn handle_vaults(
                     sanitize_terminal_inline(&path_str),
                     stats.total_notes
                 );
+                if switched {
+                    let hint = if no_activate {
+                        ""
+                    } else {
+                        " Pass --no-activate to keep the current one."
+                    };
+                    println!(
+                        "Active vault is now '{}'.{hint}",
+                        sanitize_terminal_inline(&profile.name)
+                    );
+                }
             }
             Ok(())
         }
@@ -181,11 +190,15 @@ pub(super) fn handle_vaults(
     }
 }
 
-pub(super) fn handle_init(as_json: bool, dir: PathBuf) -> Result<()> {
+pub(super) fn handle_init(as_json: bool, dir: PathBuf, minimal: bool) -> Result<()> {
     // Read the stored config first: a broken file must stop the command before the
     // starter vault is created.
     let mut persisted = AppConfig::load_persisted()?;
-    let profile = init_starter_vault(&dir)?;
+    let profile = if minimal {
+        init_minimal_vault(&dir)?
+    } else {
+        init_starter_vault(&dir)?
+    };
     persisted.upsert_vault(profile.clone(), true);
     persisted.save()?;
     let storage = Storage::open_default()?;
@@ -319,6 +332,18 @@ pub(super) fn handle_doctor(
     } else {
         None
     };
+    // Notes whose frontmatter YAML does not parse are read without properties.
+    let frontmatter_errors: Vec<Value> = active
+        .as_ref()
+        .and_then(|v| scan_vault_markdown_files(&v.path).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| {
+            let raw = std::fs::read_to_string(&entry.abs_path).ok()?;
+            let error = frontmatter_warning(&raw)?;
+            Some(json!({ "rel_path": entry.rel_path, "error": error }))
+        })
+        .collect();
     let report = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "config_file": crate::config::config_file_path(),
@@ -331,6 +356,7 @@ pub(super) fn handle_doctor(
         "native_obsidian_json_exists": native_cfg.as_ref().is_some_and(|p| p.is_file()),
         "discovered_and_registered_vaults": vaults.len(),
         "active_vault": active.as_ref().map(|v| json!({ "name": v.name, "path": v.path })),
+        "frontmatter_errors": frontmatter_errors,
         "image_protocol": caps.protocol.label(),
         "default_serve_port": DEFAULT_SERVE_PORT,
     });
@@ -371,6 +397,13 @@ pub(super) fn handle_doctor(
             );
         }
         println!("  Image proto:   {}", caps.protocol.label());
+        for item in &frontmatter_errors {
+            println!(
+                "  Invalid YAML:  {} — {}",
+                sanitize_terminal_inline(item["rel_path"].as_str().unwrap_or_default()),
+                sanitize_terminal_inline(item["error"].as_str().unwrap_or_default())
+            );
+        }
     }
     Ok(())
 }

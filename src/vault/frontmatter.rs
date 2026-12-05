@@ -95,6 +95,26 @@ pub(crate) fn read_frontmatter_properties(raw: &str) -> Result<BTreeMap<String, 
     read_properties(&raw[opening_end..closing_start])
 }
 
+/// Why a note's frontmatter (the YAML between paired `---` lines) does not parse; `None` when it
+/// parses or there is none. Such a note is read with that block as body text and no properties.
+pub(crate) fn frontmatter_warning(raw: &str) -> Option<String> {
+    let err = read_frontmatter_properties(raw).err()?;
+    let cause = err.root_cause();
+    Some(
+        match err
+            .downcast_ref::<serde_yaml_ng::Error>()
+            .and_then(serde_yaml_ng::Error::location)
+        {
+            // The YAML starts on the note's second line.
+            Some(at) => format!(
+                "Frontmatter YAML is invalid near line {}, so the note has no properties: {cause}",
+                at.line() + 1
+            ),
+            None => format!("Frontmatter YAML is invalid, so the note has no properties: {cause}"),
+        },
+    )
+}
+
 fn frontmatter_closing_start(raw: &str, opening_end: usize) -> Option<usize> {
     if !opening_delimiter(&raw[..opening_end]) {
         return None;

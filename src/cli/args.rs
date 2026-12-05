@@ -45,6 +45,9 @@ pub enum Commands {
     Init {
         /// Directory path for the new vault.
         dir: PathBuf,
+        /// Create only a short Welcome note (no Getting Started or Daily Notes).
+        #[arg(long)]
+        minimal: bool,
     },
     /// Incrementally scan the active vault and rebuild SQLite WAL + FTS5 + graph index.
     Reindex,
@@ -69,6 +72,9 @@ pub enum Commands {
         /// Optional text to append to the daily note.
         #[arg(long)]
         append: Option<String>,
+        /// Read the text to append from a file (`-` reads stdin).
+        #[arg(long, value_name = "PATH", conflicts_with = "append")]
+        append_file: Option<PathBuf>,
         /// With --json, embed the full note detail instead of the compact note object.
         #[arg(long)]
         full: bool,
@@ -168,8 +174,14 @@ pub enum Commands {
         /// Extra Host header name to accept besides loopback and the --bind address (repeatable).
         #[arg(long = "allow-host", value_name = "HOST")]
         allow_host: Vec<String>,
+        /// Offer and run write tools on POST /mcp (read-only by default).
+        #[arg(long)]
+        mcp_allow_write: bool,
+        /// Maximum character budget for POST /mcp tool text responses before truncation.
+        #[arg(long, default_value_t = bitefoundry_mcp::DEFAULT_MAX_OUTPUT_CHARS)]
+        mcp_max_output_chars: usize,
     },
-    /// Start the stdio JSON-RPC 2.0 MCP server (20 typed tools).
+    /// Start the stdio JSON-RPC 2.0 MCP server (21 typed tools).
     Mcp {
         /// Expose only read-only tools and reject write/destructive tool calls.
         #[arg(long)]
@@ -203,6 +215,9 @@ pub enum VaultsCmd {
         path: PathBuf,
         #[arg(long)]
         name: Option<String>,
+        /// Keep the current active vault instead of switching to the new one.
+        #[arg(long)]
+        no_activate: bool,
     },
     /// Set the default active vault by name or ID.
     Use { name: String },
@@ -248,30 +263,46 @@ pub enum NotesCmd {
         title: String,
         #[arg(long)]
         folder: Option<String>,
+        /// Note content; `--content -` reads stdin.
         #[arg(long)]
         content: Option<String>,
+        /// Read the content from a file (`-` reads stdin).
+        #[arg(long, value_name = "PATH", conflicts_with = "content")]
+        content_file: Option<PathBuf>,
         #[arg(long)]
         tags: Option<String>,
     },
     /// Append text/task/callout to an existing note.
     Append {
         note: String,
-        #[arg(allow_hyphen_values = true)]
-        text: String,
+        /// Text to append (or --text-file).
+        #[arg(allow_hyphen_values = true, required_unless_present = "text_file")]
+        text: Option<String>,
+        /// Read the text to append from a file (`-` reads stdin).
+        #[arg(long, value_name = "PATH", conflicts_with = "text")]
+        text_file: Option<PathBuf>,
         /// Append at the end of this heading's section (e.g. `Log` or `## Log`) instead of the end of the note.
         #[arg(long)]
         heading: Option<String>,
     },
     /// Replace a literal string when it occurs exactly once in the Markdown body.
+    #[command(group(clap::ArgGroup::new("find_input").required(true).args(["find", "find_file"])))]
+    #[command(group(clap::ArgGroup::new("replace_input").required(true).args(["replace", "replace_file"])))]
     Replace {
         /// Note relative path, title, or alias.
         note: String,
-        /// Exact text to find, including spacing and line endings.
+        /// Exact text to find, including spacing and line endings (or --find-file).
         #[arg(long)]
-        find: String,
-        /// Replacement text. Pass an empty value to delete the match.
+        find: Option<String>,
+        /// Read the text to find from a file (`-` reads stdin).
+        #[arg(long, value_name = "PATH")]
+        find_file: Option<PathBuf>,
+        /// Replacement text. Pass an empty value to delete the match (or --replace-file).
         #[arg(long)]
-        replace: String,
+        replace: Option<String>,
+        /// Read the replacement text from a file (`-` reads stdin).
+        #[arg(long, value_name = "PATH")]
+        replace_file: Option<PathBuf>,
     },
     /// Open a note in `$VISUAL` or `$EDITOR` and reindex after a successful exit.
     Edit { note: String },

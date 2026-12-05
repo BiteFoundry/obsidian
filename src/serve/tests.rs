@@ -427,6 +427,7 @@ async fn http_foreign_origin_host_and_cross_site_rejected() {
         ServePolicy {
             extra_hosts: vec!["vault.internal".into()],
             allowed_origins: vec!["https://app.example.com".into()],
+            ..ServePolicy::default()
         },
     )
     .await;

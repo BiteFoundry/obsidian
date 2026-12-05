@@ -419,7 +419,7 @@ async fn obs01_http_host_allowlist() {
     // Extra hosts are opt-in through the policy (`--allow-host` / the non-loopback bind address).
     let policy = obsidian_cli::serve::ServePolicy {
         extra_hosts: vec!["NAS.local".to_string()],
-        allowed_origins: Vec::new(),
+        ..Default::default()
     };
     let extra = obs_serve(
         cfg,
@@ -501,8 +501,8 @@ async fn obs01_allow_origin_opt_in() {
     let mut cfg = AppConfig::default();
     cfg.upsert_vault(vault.clone(), true);
     let policy = obsidian_cli::serve::ServePolicy {
-        extra_hosts: Vec::new(),
         allowed_origins: vec!["https://app.example.com".to_string()],
+        ..Default::default()
     };
     let server = obs_serve(
         cfg,
@@ -683,6 +683,93 @@ fn obs_spawn_serve(
         base: base.expect("serve did not print its listen address"),
         token,
     }
+}
+
+async fn obs_mcp_post(base: &str, token: Option<&str>, method: &str, params: Value) -> Value {
+    let mut request = reqwest::Client::new()
+        .post(format!("{base}/mcp"))
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }));
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{method}");
+    response.json().await.unwrap()
+}
+
+fn obs_mcp_tool_names(reply: &Value) -> Vec<String> {
+    reply["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn serve_mcp_endpoint_needs_the_token_and_writes_only_when_allowed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, _outside) = obs01_fixture(tmp.path());
+    let create = json!({ "name": "create_note", "arguments": { "title": "Remote" } });
+
+    let served = obs_spawn_serve(tmp.path(), &root, &[]);
+    let token = served.token.clone().expect("a generated token on stderr");
+    let anonymous = reqwest::Client::new()
+        .post(format!("{}/mcp", served.base))
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let init = obs_mcp_post(
+        &served.base,
+        Some(&token),
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "e2e", "version": "1" }
+        }),
+    )
+    .await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18", "{init}");
+    assert_eq!(
+        init["result"]["serverInfo"]["name"],
+        "@bitefoundry/obsidian"
+    );
+    let listed = obs_mcp_tool_names(
+        &obs_mcp_post(&served.base, Some(&token), "tools/list", json!({})).await,
+    );
+    assert!(listed.iter().any(|name| name == "read_note"), "{listed:?}");
+    for write in ["write_note", "create_note", "delete_note"] {
+        assert!(!listed.iter().any(|name| name == write), "{listed:?}");
+    }
+    let refused = obs_mcp_post(&served.base, Some(&token), "tools/call", create.clone()).await;
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(!root.join("Remote.md").exists());
+    let read = obs_mcp_post(
+        &served.base,
+        Some(&token),
+        "tools/call",
+        json!({ "name": "read_note", "arguments": { "note": "Home" } }),
+    )
+    .await;
+    assert_eq!(read["result"]["structuredContent"]["rel_path"], "Home.md");
+    drop(served);
+
+    let served = obs_spawn_serve(tmp.path(), &root, &["--mcp-allow-write"]);
+    let token = served.token.clone().expect("a generated token on stderr");
+    let listed = obs_mcp_tool_names(
+        &obs_mcp_post(&served.base, Some(&token), "tools/list", json!({})).await,
+    );
+    assert_eq!(listed.len(), 21, "{listed:?}");
+    let created = obs_mcp_post(&served.base, Some(&token), "tools/call", create).await;
+    assert_ne!(created["result"]["isError"], true, "{created}");
+    assert_eq!(
+        created["result"]["structuredContent"]["rel_path"],
+        "Remote.md"
+    );
+    assert!(root.join("Remote.md").is_file());
 }
 
 #[tokio::test]
@@ -1315,7 +1402,7 @@ fn mcp_tool_descriptions_carry_cost_hints() {
     assert!(reindex.contains("Slow on large vaults"), "{reindex}");
 
     for (name, hint) in [
-        ("list_vaults", "slow"),
+        ("list_vaults", "Reads the index only"),
         ("find_orphans", "cost grows with vault size"),
         ("get_local_graph", "slow on big vaults"),
         ("list_tags", "whole vault"),
@@ -1327,8 +1414,8 @@ fn mcp_tool_descriptions_carry_cost_hints() {
     // Names, count and schemas are untouched: only description strings moved.
     let names: std::collections::BTreeSet<&str> =
         tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(tools.len(), 20);
-    assert_eq!(names.len(), 20);
+    assert_eq!(tools.len(), 21);
+    assert_eq!(names.len(), 21);
     for tool in &tools {
         let text = tool["description"].as_str().unwrap();
         assert!(

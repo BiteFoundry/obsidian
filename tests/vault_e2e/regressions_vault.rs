@@ -51,7 +51,7 @@ fn regression_obsidian_obs_01_hash_filename_resolution() {
     fs::write(root.join("Index.md"), referrer_orig).unwrap();
     let meeting_hash_before = content_sha256_hex(&fs::read(root.join("Meeting.md")).unwrap());
 
-    // 1. CLI create/read/append/replace/delete for `#` filenames
+    // 1. A new note's file name gets `_` for `#`, which starts a heading inside a wikilink.
     let create_cs = isolated_cli(tmp.path(), &root)
         .args(["--json", "notes", "create", "C# Guide"])
         .output()
@@ -61,9 +61,12 @@ fn regression_obsidian_obs_01_hash_filename_resolution() {
         "create C# Guide failed: {}",
         String::from_utf8_lossy(&create_cs.stderr)
     );
-    assert!(root.join("C# Guide.md").is_file());
+    let created: Value = serde_json::from_slice(&create_cs.stdout).unwrap();
+    assert_eq!(created["rel_path"], "C_ Guide.md");
+    assert!(root.join("C_ Guide.md").is_file());
+    assert!(!root.join("C# Guide.md").exists());
 
-    for ident in ["C# Guide", "C# Guide.md"] {
+    for ident in ["C_ Guide", "C_ Guide.md"] {
         let out = isolated_cli(tmp.path(), &root)
             .args(["--json", "notes", "read", ident])
             .output()
@@ -74,7 +77,7 @@ fn regression_obsidian_obs_01_hash_filename_resolution() {
             String::from_utf8_lossy(&out.stderr)
         );
         let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(payload["rel_path"], "C# Guide.md");
+        assert_eq!(payload["rel_path"], "C_ Guide.md");
     }
 
     // Read Meeting #1.md via CLI -> must open Meeting #1.md, NOT Meeting.md
@@ -187,6 +190,57 @@ fn regression_obsidian_obs_01_hash_filename_resolution() {
     );
     let meeting_bl = storage.get_backlinks(&vault.id, "Meeting.md").unwrap();
     assert!(meeting_bl.iter().any(|b| b.source_path == "Index.md"));
+}
+
+#[test]
+fn existing_hash_file_name_is_read_edited_and_deleted_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("vault");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("C# Guide.md"), "# C# Guide\n\nDraft line.\n").unwrap();
+    let cli = |args: &[&str]| -> Value {
+        let out = isolated_cli(tmp.path(), &root)
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    for ident in ["C# Guide", "C# Guide.md"] {
+        assert_eq!(cli(&["notes", "read", ident])["rel_path"], "C# Guide.md");
+    }
+    let appended = cli(&["notes", "append", "C# Guide", "Appended line."]);
+    assert_eq!(appended["rel_path"], "C# Guide.md");
+    let replaced = cli(&[
+        "notes",
+        "replace",
+        "C# Guide.md",
+        "--find",
+        "Draft line.",
+        "--replace",
+        "Final line.",
+    ]);
+    assert_eq!(replaced["rel_path"], "C# Guide.md");
+    let body = fs::read_to_string(root.join("C# Guide.md")).unwrap();
+    assert!(
+        body.contains("Final line.") && body.contains("Appended line.") && !body.contains("Draft"),
+        "{body}"
+    );
+    assert_eq!(
+        cli(&["notes", "delete", "--yes", "C# Guide"])["rel_path"],
+        "C# Guide.md"
+    );
+    assert!(!root.join("C# Guide.md").exists());
+    assert_eq!(
+        fs::read_to_string(root.join(".trash/C# Guide.md")).unwrap(),
+        body
+    );
 }
 
 #[tokio::test]

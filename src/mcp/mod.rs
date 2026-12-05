@@ -1,5 +1,5 @@
-//! Stdio JSON-RPC 2.0 Model Context Protocol (MCP) server (`bitefoundry-obsidian mcp`, 20 typed tools),
-//! powered by [`bitefoundry_mcp`].
+//! Model Context Protocol (MCP) server with 21 typed tools, powered by [`bitefoundry_mcp`]: stdio
+//! JSON-RPC 2.0 (`bitefoundry-obsidian mcp`) and streamable HTTP `POST /mcp` (`serve`).
 //!
 //! Tools:
 //! 1.  `list_vaults`
@@ -22,6 +22,7 @@
 //! 18. `reindex_vault`
 //! 19. `move_note`
 //! 20. `replace_note_text`
+//! 21. `write_note` (`overwrite: true` guard; the previous content is copied to `.trash/`)
 
 mod catalog;
 mod handlers;
@@ -31,6 +32,7 @@ mod tests;
 
 use std::{
     future::Future,
+    sync::Arc,
     task::{Context, Poll, Waker},
 };
 
@@ -39,11 +41,13 @@ use bitefoundry_mcp::{
     handle_json_line, run_stdio as run_mcp_stdio, tool_catalog, BoxFuture, McpError, McpHandler,
     McpServerConfig, McpToolDef, ToolCallOutput, DEFAULT_MAX_OUTPUT_CHARS,
 };
+use bitefoundry_serve::{default_http_mcp_config, mcp_router};
 use serde_json::Value;
 
 use crate::{
     config::{AppConfig, VaultProfile},
     storage::Storage,
+    sync::start_server_watcher,
 };
 
 pub use bitefoundry_mcp::LATEST_PROTOCOL_VERSION as PROTOCOL_VERSION;
@@ -63,6 +67,8 @@ pub struct McpServer {
     pub storage: Storage,
     read_only: bool,
     max_output_chars: usize,
+    /// Serving a remote HTTP client: attachment, trash and error paths are vault-relative.
+    remote: bool,
 }
 
 impl McpServer {
@@ -81,6 +87,7 @@ impl McpServer {
             storage,
             read_only: false,
             max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
+            remote: false,
         }
     }
 
@@ -109,9 +116,31 @@ impl McpServer {
     }
 
     /// Runs the stdio MCP server with bounded 8 MiB line framing until stdin reaches EOF.
+    /// The launch vault is indexed and watched before the first request is read.
     pub async fn run_stdio(&self) -> Result<()> {
+        let _watcher = match &self.default_vault {
+            Some(vault) => Some(
+                start_server_watcher(vault.clone(), self.storage.clone(), self.cfg.watch_poll_ms)
+                    .await,
+            ),
+            None => None,
+        };
         run_mcp_stdio(self.server_config(), self.build_handler()).await?;
         Ok(())
+    }
+
+    /// The streamable HTTP `POST /mcp` route of `serve`, on the REST API's vault and index.
+    /// Write tools are hidden and refused unless `allow_write`.
+    pub(crate) fn http_router(self, allow_write: bool, max_output_chars: usize) -> axum::Router {
+        let config = default_http_mcp_config(SERVER_NAME, env!("CARGO_PKG_VERSION"))
+            .with_instructions(SERVER_INSTRUCTIONS)
+            .with_read_only(!allow_write)
+            .with_max_output_chars(max_output_chars);
+        let server = Self {
+            remote: true,
+            ..self
+        };
+        mcp_router(config, Arc::new(server.build_handler()))
     }
 
     /// Processes a single JSON-RPC 2.0 request value synchronously (used in unit & contract tests).
@@ -159,12 +188,25 @@ impl McpHandler for SyncObsidianMcpHandler<'_> {
         name: &'a str,
         args: Value,
     ) -> BoxFuture<'a, Result<ToolCallOutput, McpError>> {
-        let out = match self.server.dispatch_tool(name, &args) {
-            Ok(payload) => ToolCallOutput::json_structured(&payload),
-            Err(err) => Ok(ToolCallOutput::error(format!("Error: {err}"))),
-        };
-        Box::pin(std::future::ready(out))
+        Box::pin(std::future::ready(tool_output(
+            self.server.dispatch_tool(name, &args),
+        )))
     }
+}
+
+/// Builds a tool result. A handler's `warnings` move out of the payload into
+/// `ToolCallOutput::with_warnings`, which adds them once to both text and structured content.
+fn tool_output(outcome: Result<Value>) -> Result<ToolCallOutput, McpError> {
+    let mut payload = match outcome {
+        Ok(payload) => payload,
+        Err(err) => return Ok(ToolCallOutput::error(format!("Error: {err}"))),
+    };
+    let warnings: Vec<String> = payload
+        .as_object_mut()
+        .and_then(|obj| obj.remove("warnings"))
+        .and_then(|list| serde_json::from_value(list).ok())
+        .unwrap_or_default();
+    ToolCallOutput::json_structured(&payload).map(|out| out.with_warnings(warnings))
 }
 
 struct ObsidianMcpHandler {
@@ -188,10 +230,7 @@ impl McpHandler for ObsidianMcpHandler {
             let outcome = tokio::task::spawn_blocking(move || server.dispatch_tool(&name, &args))
                 .await
                 .map_err(|err| McpError::internal(format!("MCP tool task panicked: {err}")))?;
-            match outcome {
-                Ok(payload) => ToolCallOutput::json_structured(&payload),
-                Err(err) => Ok(ToolCallOutput::error(format!("Error: {err}"))),
-            }
+            tool_output(outcome)
         })
     }
 }

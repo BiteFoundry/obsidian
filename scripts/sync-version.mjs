@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sync the version from Cargo.toml to package.json files and docs/openapi.yaml.
+// Sync the version from Cargo.toml to package.json files, server.json and docs/openapi.yaml.
 //
 // Usage:
 //   node scripts/sync-version.mjs           # update files in place
@@ -45,7 +45,7 @@ function main() {
     throw new Error(`Cargo.toml version "${version}" is not a valid semver version`);
   }
 
-  const files = [path.join(ROOT, 'package.json')];
+  const files = [path.join(ROOT, 'package.json'), path.join(ROOT, 'server.json')];
 
   const npmDir = path.join(ROOT, 'npm');
   if (fs.existsSync(npmDir)) {
@@ -70,6 +70,12 @@ function main() {
       for (const name of Object.keys(data.optionalDependencies)) {
         data.optionalDependencies[name] = version;
       }
+    }
+
+    // server.json (MCP registry) tags its OCI image with the same version.
+    const [image] = data.packages ?? [];
+    if (image?.registryType === 'oci') {
+      image.identifier = `${image.identifier.replace(/:[^:/]*$/, '')}:${version}`;
     }
 
     if (previous !== version) stale += 1;

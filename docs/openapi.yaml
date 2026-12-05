@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: "@bitefoundry/obsidian Local HTTP API"
-  version: "0.7.2"
+  version: "0.8.0"
   description: >-
     Local HTTP JSON API for Obsidian vaults, FTS5 search, backlinks, knowledge graph, tasks, and daily notes
     (`bitefoundry-obsidian serve`, default `:8792`). Every `/api/v1/*` request needs a Bearer token: the one
@@ -79,6 +79,34 @@ paths:
       responses:
         "200":
           description: Note detail
+    put:
+      summary: Replace an existing note's content; the previous content is copied to .trash/ first
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content, overwrite]
+              properties:
+                content: { type: string }
+                overwrite: { type: boolean, description: Must be true }
+                if_mtime: { type: integer, description: mtime_ms of the read; a newer note gets 409 }
+                vault: { type: string }
+      responses:
+        "200":
+          description: Replaced note with rel_path, mtime_ms and backup_path
+        "400":
+          description: overwrite missing or false
+        "404":
+          description: No such note
+        "409":
+          description: The note changed since if_mtime; nothing was written
   /api/v1/notes/append:
     post:
       summary: Append Markdown text to an existing note
@@ -150,3 +178,11 @@ paths:
       responses:
         "200":
           description: Index statistics
+  /mcp:
+    post:
+      summary: MCP over streamable HTTP (JSON-RPC 2.0); write tools only with serve --mcp-allow-write
+      responses:
+        "200":
+          description: JSON-RPC response
+        "202":
+          description: Notification accepted

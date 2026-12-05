@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    sync::atomic::Ordering,
     time::Instant,
 };
 
@@ -19,10 +20,7 @@ use crate::{
     config::VaultProfile,
     models::{IndexStats, ParsedNote},
     vault::{
-        fs::{
-            content_sha256_hex, scan_vault_markdown_files_report, title_from_rel_path,
-            DiskNoteEntry,
-        },
+        fs::{content_sha256_hex, note_name_key, scan_vault_markdown_files_report, DiskNoteEntry},
         parser::parse_markdown,
     },
 };
@@ -52,6 +50,7 @@ impl Storage {
     ) -> Result<IndexStats> {
         let start = Instant::now();
         let vault_id = vault.id.as_str();
+        self.freshness.full_scans.fetch_add(1, Ordering::Relaxed);
 
         // Snapshot existing metadata briefly, then release the SQLite lock before doing
         // filesystem reads, SHA-256 hashing, and Markdown parsing so concurrent readers stay fast.
@@ -165,13 +164,12 @@ impl Storage {
         let mut affected_sources: HashSet<String> = HashSet::new();
         let mut affected_targets: HashSet<String> = HashSet::new();
         let mut name_candidates: HashSet<String> = HashSet::new();
-        let mut resolve_unresolved = false;
 
         for rel in removed_paths {
-            delete_note_in_tx(&tx, vault_id, rel)?;
+            let aliases = delete_note_in_tx(&tx, vault_id, rel)?.unwrap_or_default();
             affected_targets.insert(rel.clone());
-            name_candidates.insert(title_from_rel_path(rel).to_ascii_lowercase());
-            resolve_unresolved = true;
+            name_candidates.insert(note_name_key(rel));
+            insert_alias_names(&mut name_candidates, &aliases);
         }
 
         for item in to_upsert {
@@ -194,15 +192,13 @@ impl Storage {
             affected_sources.insert(entry.rel_path.clone());
             match item.prev_aliases {
                 None => {
-                    resolve_unresolved = true;
-                    name_candidates.insert(entry.title.to_ascii_lowercase());
+                    name_candidates.insert(note_name_key(&entry.rel_path));
                     insert_alias_names(&mut name_candidates, &item.parsed.aliases);
                 }
                 Some(prev_json) => {
                     let new_json =
                         serde_json::to_string(&item.parsed.aliases).unwrap_or_else(|_| "[]".into());
                     if prev_json != new_json {
-                        resolve_unresolved = true;
                         affected_targets.insert(entry.rel_path.clone());
                         let prev: Vec<String> = serde_json::from_str(prev_json).unwrap_or_default();
                         insert_alias_names(&mut name_candidates, &prev);
@@ -230,7 +226,6 @@ impl Storage {
                     vault_id,
                     &affected_sources,
                     &affected_targets,
-                    resolve_unresolved,
                     &name_candidates,
                 )?;
             }

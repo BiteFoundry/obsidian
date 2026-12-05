@@ -1,6 +1,6 @@
 //! Zero-auth local Obsidian vault discovery, multi-vault registry, and starter vault scaffolding.
 
-mod frontmatter;
+pub(crate) mod frontmatter;
 pub mod fs;
 pub mod parser;
 
@@ -340,6 +340,20 @@ fn find_vault_in_slice<'a>(vaults: &'a [VaultProfile], query: &str) -> Option<&'
             || v.id.eq_ignore_ascii_case(needle)
             || normalize_path_key(&v.path) == needle_path
     })
+}
+
+/// Creates a vault with one short Welcome note; existing files are kept.
+pub fn init_minimal_vault(dir: &Path) -> Result<VaultProfile> {
+    stdfs::create_dir_all(dir.join(".obsidian"))
+        .with_context(|| format!("Failed to create vault directory: {}", dir.display()))?;
+    let welcome_path = dir.join("Welcome.md");
+    if !welcome_path.exists() {
+        write_atomic_no_follow(
+            &welcome_path,
+            b"# Welcome\n\nEach note is a Markdown file in this folder. Link notes with [[Note name]].\n",
+        )?;
+    }
+    Ok(vault_from_dir(dir, None))
 }
 
 /// Scaffolds a clean starter Obsidian vault with a Welcome note, Daily Notes folder, and `.obsidian/daily-notes.json`.

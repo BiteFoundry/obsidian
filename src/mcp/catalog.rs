@@ -1,9 +1,10 @@
-//! MCP tool catalog definitions (20 Obsidian vault tools) using [`bitefoundry_mcp`].
+//! MCP tool catalog definitions (21 Obsidian vault tools) using [`bitefoundry_mcp`].
 
 use bitefoundry_mcp::{McpToolDef, ToolAnnotations};
 use serde_json::{json, Value};
 
 const VAULT_DESC: &str = "Optional registered vault name, ID, or path (see list_vaults). Unregistered directories are rejected.";
+const IF_MTIME_DESC: &str = "Optional mtime_ms from read_note. If the note changed since, nothing is written and a conflict error is returned.";
 
 fn read_tool(name: &str, title: &str, description: &str, input_schema: Value) -> McpToolDef {
     McpToolDef::read_only(name, description, input_schema).with_annotations(
@@ -44,7 +45,7 @@ fn destructive_tool(
 }
 
 pub(super) fn tool_defs() -> Vec<McpToolDef> {
-    let mut defs = Vec::with_capacity(20);
+    let mut defs = Vec::with_capacity(21);
     defs.extend(note_crud_tools());
     defs.extend(graph_and_tag_tools());
     defs.extend(task_and_vault_tools());
@@ -56,7 +57,7 @@ fn note_crud_tools() -> Vec<McpToolDef> {
         read_tool(
             "list_vaults",
             "List Vaults",
-            "List registered and auto-discovered vaults with note counts. Scans every vault to refresh counts, so the first call can be slow with many or large vaults.",
+            "List registered and auto-discovered vaults with indexed note counts. Reads the index only, so it is fast; a vault that was never indexed shows 0.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         ),
         read_tool(
@@ -155,12 +156,33 @@ fn note_crud_tools() -> Vec<McpToolDef> {
                     "note": { "type": "string", "description": "Relative path, note title, or alias." },
                     "find": { "type": "string", "minLength": 1, "description": "Exact text to find, including spacing and line endings." },
                     "replace": { "type": "string", "description": "Replacement text. Use an empty string to delete the match." },
+                    "if_mtime": { "type": "integer", "description": IF_MTIME_DESC },
                     "vault": { "type": "string", "description": VAULT_DESC }
                 },
                 "required": ["note", "find", "replace"],
                 "additionalProperties": false
             }),
         ),
+        // `overwrite: true` is the approval, so no second `confirm` is asked for.
+        destructive_tool(
+            "write_note",
+            "Write Note",
+            false,
+            "Replace the whole content of an existing note (frontmatter included). Requires overwrite: true. The previous content is first copied to .trash/ (backup_path). Use create_note for a new note.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "note": { "type": "string", "description": "Relative path, note title, or alias of an existing note." },
+                    "content": { "type": "string", "description": "The note's new full Markdown content." },
+                    "overwrite": { "type": "boolean", "description": "Must be true to replace the note's content." },
+                    "if_mtime": { "type": "integer", "description": IF_MTIME_DESC },
+                    "vault": { "type": "string", "description": VAULT_DESC }
+                },
+                "required": ["note", "content", "overwrite"],
+                "additionalProperties": false
+            }),
+        )
+        .with_requires_confirm(false),
         write_tool(
             "update_frontmatter",
             "Update Frontmatter",
@@ -171,6 +193,7 @@ fn note_crud_tools() -> Vec<McpToolDef> {
                 "properties": {
                     "note": { "type": "string", "description": "Relative path, note title, or alias." },
                     "properties": { "type": "object", "description": "Key-value pairs to merge into YAML frontmatter (null removes key)." },
+                    "if_mtime": { "type": "integer", "description": IF_MTIME_DESC },
                     "vault": { "type": "string", "description": VAULT_DESC }
                 },
                 "required": ["note", "properties"],
@@ -337,7 +360,7 @@ fn task_and_vault_tools() -> Vec<McpToolDef> {
             "reindex_vault",
             "Reindex Vault",
             true,
-            "Force a full verification rescan: re-reads and hashes every note and rebuilds link resolution. Slow on large vaults. Rarely needed: every other tool already syncs changed files first.",
+            "Force a full verification rescan: re-reads and hashes every note and rebuilds link resolution. Slow on large vaults. Rarely needed: the launch vault is watched for changes and other vaults are rescanned when used.",
             json!({
                 "type": "object",
                 "properties": {

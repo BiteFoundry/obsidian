@@ -202,7 +202,7 @@ fn vaultless_mcp_serves_handshake_catalog_list_vaults_explicit_vault_and_actiona
         }))
         .unwrap();
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 21);
 
     let list_vaults = mcp
         .handle_rpc(&json!({
@@ -419,7 +419,7 @@ fn delete_note_requires_explicit_confirm_true_via_rpc() {
 #[test]
 fn all_tool_definitions_include_mcp_2025_annotations_and_strict_schemas() {
     let defs = tool_definitions();
-    assert_eq!(defs.len(), 20);
+    assert_eq!(defs.len(), 21);
 
     for def in &defs {
         let name = def["name"].as_str().expect("tool name");
@@ -469,6 +469,14 @@ fn all_tool_definitions_include_mcp_2025_annotations_and_strict_schemas() {
     assert_eq!(
         by_name("delete_note")["annotations"]["destructiveHint"],
         true
+    );
+    // `overwrite: true` approves a write_note replace; no second `confirm` is asked for.
+    let write_note = by_name("write_note");
+    assert_eq!(write_note["annotations"]["destructiveHint"], true);
+    assert_eq!(write_note["annotations"]["readOnlyHint"], false);
+    assert_eq!(
+        write_note["inputSchema"]["required"],
+        json!(["note", "content", "overwrite"])
     );
     assert_eq!(
         by_name("toggle_task")["annotations"]["idempotentHint"],

@@ -3,15 +3,18 @@ use std::{collections::HashMap, fs};
 use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, OptionalExtension};
 
-use super::super::{tx::decode_utf8_lossy, Storage, VaultPathsAndAliases};
+use super::super::{
+    tx::{decode_utf8_lossy, notes_matching_keys},
+    Storage, VaultPathsAndAliases,
+};
 use super::queries::map_note_row;
 use crate::{
     config::VaultProfile,
     models::{NoteContent, NoteDetail, NoteOmittedCounts, NoteSummary},
     vault::{
         fs::{
-            file_mtime_and_size, hydrate_parsed_note_links_indexed, resolve_note_identifier,
-            safe_vault_path, title_from_rel_path, VaultLinkIndex,
+            file_mtime_and_size, hydrate_parsed_note_links_indexed, safe_vault_path,
+            title_from_rel_path, wikilink_target_key, VaultLinkIndex,
         },
         parser::parse_markdown,
     },
@@ -102,8 +105,7 @@ impl Storage {
 
     /// Loads complete `NoteDetail` from disk + SQLite index (with resolved wikilinks, images, backlinks, outgoing links).
     pub fn load_note_detail(&self, vault: &VaultProfile, note_ref: &str) -> Result<NoteDetail> {
-        let (all_paths, aliases_map) = self.all_paths_and_aliases(&vault.id)?;
-        let rel_path = resolve_note_identifier(note_ref, &all_paths, &aliases_map)?;
+        let rel_path = self.resolve_note_path(&vault.id, note_ref)?;
         let abs_path = safe_vault_path(&vault.path, &rel_path)?;
         let raw_bytes = fs::read(&abs_path)
             .with_context(|| format!("Failed to read note: {}", abs_path.display()))?;
@@ -111,7 +113,13 @@ impl Storage {
         let title = title_from_rel_path(&rel_path);
         let mut parsed = parse_markdown(&rel_path, &title, &raw_markdown);
 
-        let link_index = VaultLinkIndex::build(&all_paths, &aliases_map);
+        let keys = parsed
+            .wikilinks
+            .iter()
+            .filter_map(|wl| wikilink_target_key(&wl.target_raw))
+            .collect();
+        let (paths, aliases) = notes_matching_keys(&*self.read_conn()?, &vault.id, &keys)?;
+        let link_index = VaultLinkIndex::build(&paths, &aliases);
         let images =
             hydrate_parsed_note_links_indexed(&vault.path, &rel_path, &mut parsed, &link_index);
 
@@ -119,7 +127,7 @@ impl Storage {
             .get_note_summary(&vault.id, &rel_path)?
             .ok_or_else(|| anyhow!("Note missing from index: {rel_path}"))?;
         let backlinks = self.get_backlinks(&vault.id, &rel_path)?;
-        let outgoing_links = self.get_outgoing_links_inner(vault, &rel_path, Some(&link_index))?;
+        let outgoing_links = self.get_outgoing_links(vault, &rel_path)?;
 
         Ok(NoteDetail {
             summary,

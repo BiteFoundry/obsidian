@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -8,6 +8,7 @@ use anyhow::Result;
 use bitefoundry_runtime::write_atomic_no_follow;
 use chrono::{Datelike, Local, NaiveDate};
 
+use super::links::note_name_key;
 use super::scan::{new_note_path, safe_vault_path, title_from_rel_path};
 use crate::{config::VaultProfile, models::CodedError};
 /// Reads Obsidian's `.obsidian/daily-notes.json` (when present) to determine daily notes folder & format.
@@ -184,6 +185,16 @@ pub fn ensure_daily_note(
     if abs_path.is_file() {
         return Ok((rel_path, abs_path, false));
     }
+    // A new note's file name gets `_` for link syntax; its folders stay as they are. The OS name
+    // rules were checked above: Windows refuses `:`, a valid name character elsewhere.
+    let rel_path = match rel_path.rsplit_once('/') {
+        Some((dir, leaf)) => format!("{dir}/{}", leaf.replace(LINK_SYNTAX_CHARS, "_")),
+        None => rel_path.replace(LINK_SYNTAX_CHARS, "_"),
+    };
+    let abs_path = new_note_path(&vault.path, &rel_path)?;
+    if abs_path.is_file() {
+        return Ok((rel_path, abs_path, false));
+    }
 
     // A format such as `YYYY/MM/YYYY-MM-DD` puts the note in nested folders; the note itself is
     // named by the last segment.
@@ -231,6 +242,18 @@ pub fn sanitize_note_filename(name: &str) -> String {
         .to_string()
 }
 
+/// Obsidian link syntax: a `[[name]]` link cannot reach a note whose file name contains one.
+const LINK_SYNTAX_CHARS: [char; 4] = ['[', ']', '#', '^'];
+
+/// File name for a new note: `leaf` with OS-forbidden characters and link syntax replaced by `_`.
+pub(crate) fn new_note_leaf(leaf: &str) -> String {
+    bitefoundry_runtime::sanitize_filename_with_extra_forbidden(
+        leaf,
+        "Untitled",
+        &LINK_SYNTAX_CHARS,
+    )
+}
+
 fn sanitize_attachment_filename(name: &str) -> String {
     let base = Path::new(name)
         .file_name()
@@ -276,18 +299,40 @@ pub fn resolve_note_identifier(
     }
 }
 
+fn normalize_note_identifier(input: &str) -> String {
+    let normalized = input.trim().replace('\\', "/");
+    let mut raw = normalized.as_str();
+    while let Some(rest) = raw.strip_prefix("./") {
+        raw = rest;
+    }
+    raw.trim_start_matches('/').to_string()
+}
+
+/// Every [`note_name_key`] or alias a note matching `input` can have: paths end in the input's
+/// file name (with or without `.md`), titles and aliases equal it. A `.Md` note's title keeps
+/// its extension, so its key is the input minus one more `.md`.
+pub(crate) fn note_identifier_keys(input: &str) -> HashSet<String> {
+    let raw_lower = normalize_note_identifier(input).to_ascii_lowercase();
+    let needle = raw_lower.strip_suffix(".md").unwrap_or(&raw_lower);
+    let mut keys = HashSet::from([
+        note_name_key(&raw_lower),
+        note_name_key(&format!("{raw_lower}.md")),
+        needle.to_string(),
+    ]);
+    if let Some(stem) = needle.strip_suffix(".md") {
+        keys.insert(stem.to_string());
+    }
+    keys
+}
+
 /// Candidates from the first stage that matches anything, sorted. One entry means resolved.
 fn note_identifier_candidates(
     input: &str,
     all_rel_paths: &[String],
     aliases_by_path: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
-    let normalized = input.trim().replace('\\', "/");
-    let mut raw = normalized.as_str();
-    while let Some(rest) = raw.strip_prefix("./") {
-        raw = rest;
-    }
-    let raw = raw.trim_start_matches('/');
+    let normalized = normalize_note_identifier(input);
+    let raw = normalized.as_str();
     if raw.is_empty() {
         return Vec::new();
     }

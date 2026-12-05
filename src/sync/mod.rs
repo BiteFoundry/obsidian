@@ -174,6 +174,33 @@ impl SyncController {
     }
 }
 
+/// Starts the watcher a long-running server (stdio MCP, HTTP) keeps on its launch vault and
+/// waits for the first index, so requests start against the whole vault and never rescan it.
+/// Index errors, including a failed first index, are reported on stderr; until a first index
+/// succeeds, requests fall back to rescanning the vault at most once per second.
+pub async fn start_server_watcher(
+    vault: VaultProfile,
+    storage: Storage,
+    poll_ms: u64,
+) -> SyncController {
+    fn report(event: CoreEvent) {
+        if let CoreEvent::SyncStatus { summary, .. } = event {
+            eprintln!("obsidian: {summary}");
+        }
+    }
+    let (events_tx, mut events) = mpsc::unbounded_channel();
+    let ctrl = spawn_vault_watcher(vault, storage, poll_ms, events_tx);
+    if let Some(first) = events.recv().await {
+        report(first);
+    }
+    tokio::spawn(async move {
+        while let Some(event) = events.recv().await {
+            report(event);
+        }
+    });
+    ctrl
+}
+
 /// Spawns an event-driven filesystem watcher for `initial_vault`, falling back to
 /// `poll_ms` polling only when the OS watcher cannot monitor the vault volume.
 pub fn spawn_vault_watcher(

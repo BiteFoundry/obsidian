@@ -73,6 +73,58 @@ fn wikilink_note_target(raw: &str) -> String {
         .replace('\\', "/")
 }
 
+/// Key every note lookup goes through: the file name, ASCII-lower-cased, without `.md`
+/// (`Notes/Plan.Md` keys as `plan`). A link or note reference can only match notes whose key
+/// or alias equals its own key.
+pub(crate) fn note_name_key(rel_path: &str) -> String {
+    let name = rel_path
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel_path)
+        .to_ascii_lowercase();
+    match name.strip_suffix(".md") {
+        Some(stem) => stem.to_string(),
+        None => name,
+    }
+}
+
+/// The lower-cased `.md` path a wikilink looks up, or `None` when it never names a note.
+fn wikilink_lookup_target(target_raw: &str) -> Option<String> {
+    let raw = wikilink_note_target(target_raw);
+    if raw.is_empty() || is_image_target(&raw) {
+        return None;
+    }
+    let target = raw.to_ascii_lowercase();
+    Some(if target.ends_with(".md") {
+        target
+    } else {
+        format!("{target}.md")
+    })
+}
+
+/// [`note_name_key`] of the notes a wikilink can resolve to.
+pub(crate) fn wikilink_target_key(target_raw: &str) -> Option<String> {
+    wikilink_lookup_target(target_raw).map(|target| note_name_key(&target))
+}
+
+/// The decoded path a local Markdown link looks up, or `None` for URLs and images.
+fn markdown_lookup_path(path_raw: &str) -> Option<String> {
+    if path_raw.is_empty() || path_raw.starts_with("//") || has_uri_scheme(path_raw) {
+        return None;
+    }
+    let decoded = decode_markdown_link_path(path_raw)?;
+    (!decoded.is_empty()
+        && !decoded.starts_with("//")
+        && !has_uri_scheme(&decoded)
+        && !is_image_target(&decoded))
+    .then_some(decoded)
+}
+
+/// [`note_name_key`] of the notes a local Markdown link can resolve to.
+pub(crate) fn markdown_target_key(path_raw: &str) -> Option<String> {
+    markdown_lookup_path(path_raw).map(|path| note_name_key(&path))
+}
+
 /// Matches of the stage that decides a wikilink target, sorted. Exactly one entry means resolved.
 pub(crate) fn wikilink_candidates_from_source(
     target_raw: &str,
@@ -80,15 +132,8 @@ pub(crate) fn wikilink_candidates_from_source(
     paths: &[String],
     aliases: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
-    let raw = wikilink_note_target(target_raw);
-    if raw.is_empty() || is_image_target(&raw) {
+    let Some(target) = wikilink_lookup_target(target_raw) else {
         return Vec::new();
-    }
-    let target = raw.to_ascii_lowercase();
-    let target = if target.ends_with(".md") {
-        target
-    } else {
-        format!("{target}.md")
     };
     let collect_sorted = |iter: &mut dyn Iterator<Item = &String>| -> Vec<String> {
         let mut found: Vec<String> = iter.cloned().collect();
@@ -267,15 +312,8 @@ impl VaultLinkIndex {
     /// Indexed equivalent of [`wikilink_candidates_from_source`]: O(1) for exact, relative,
     /// same-folder, bare filename, and alias lookups, and O(same-filename count) for suffix paths.
     pub(crate) fn wikilink_candidates(&self, target_raw: &str, source_rel: &str) -> Vec<String> {
-        let raw = wikilink_note_target(target_raw);
-        if raw.is_empty() || is_image_target(&raw) {
+        let Some(target) = wikilink_lookup_target(target_raw) else {
             return Vec::new();
-        }
-        let target = raw.to_ascii_lowercase();
-        let target = if target.ends_with(".md") {
-            target
-        } else {
-            format!("{target}.md")
         };
         let source_folder = source_rel
             .rsplit_once('/')
@@ -350,17 +388,7 @@ impl VaultLinkIndex {
     }
 
     pub(crate) fn resolve_markdown_link(&self, path_raw: &str, source_rel: &str) -> Option<String> {
-        if path_raw.is_empty() || path_raw.starts_with("//") || has_uri_scheme(path_raw) {
-            return None;
-        }
-        let decoded = decode_markdown_link_path(path_raw)?;
-        if decoded.is_empty()
-            || decoded.starts_with("//")
-            || has_uri_scheme(&decoded)
-            || is_image_target(&decoded)
-        {
-            return None;
-        }
+        let decoded = markdown_lookup_path(path_raw)?;
         let match_path = |candidate: &str| -> Option<String> {
             let with_md = if candidate.to_ascii_lowercase().ends_with(".md") {
                 candidate.to_owned()

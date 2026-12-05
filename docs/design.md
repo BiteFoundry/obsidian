@@ -25,7 +25,7 @@ flowchart LR
         TUI["Interactive TUI (src/tui.rs, src/ui/)<br/>Ratatui 0.30 + bitefoundry-tui-chrome<br/>3-Pane Canvas, Inline Editor & Braille Graph"]
         CLI["Scriptable CLI (src/cli/)<br/>--json / -p --print / --pager"]
         API["Local HTTP API (src/serve.rs)<br/>Axum 0.8 on 127.0.0.1:8792"]
-        MCP["MCP Server (src/mcp.rs)<br/>stdio JSON-RPC 2.0 (20 tools)"]
+        MCP["MCP Server (src/mcp.rs)<br/>stdio JSON-RPC 2.0 (21 tools)"]
     end
 
     MD <--> FS

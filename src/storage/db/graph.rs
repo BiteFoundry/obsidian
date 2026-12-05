@@ -8,6 +8,7 @@ use rusqlite::params;
 use super::{
     notes::load_tags_map,
     search::{extract_context_snippet, first_line_preview},
+    tx::notes_matching_keys,
     Storage,
 };
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
     },
     vault::fs::{
         folder_from_rel_path, is_local_attachment_dest, normalize_rel_path,
-        resolve_attachment_staged, title_from_rel_path, VaultLinkIndex,
+        resolve_attachment_staged, title_from_rel_path, wikilink_target_key, VaultLinkIndex,
     },
 };
 
@@ -78,15 +79,6 @@ impl Storage {
         vault: &VaultProfile,
         source_rel_path: &str,
     ) -> Result<Vec<OutgoingLinkEntry>> {
-        self.get_outgoing_links_inner(vault, source_rel_path, None)
-    }
-
-    pub(super) fn get_outgoing_links_inner(
-        &self,
-        vault: &VaultProfile,
-        source_rel_path: &str,
-        precomputed_index: Option<&VaultLinkIndex>,
-    ) -> Result<Vec<OutgoingLinkEntry>> {
         struct OutgoingLinkRow {
             target_raw: String,
             resolved_path: Option<String>,
@@ -124,16 +116,15 @@ impl Storage {
             collected
         };
 
-        let has_unresolved_wikilink = rows
+        // Unresolved wikilinks are told apart (ambiguous or missing) among the notes sharing
+        // their name.
+        let keys = rows
             .iter()
-            .any(|row| row.resolved_path.is_none() && row.link_kind == "wikilink");
-        let owned_index = if has_unresolved_wikilink && precomputed_index.is_none() {
-            let (all_paths, aliases_map) = self.all_paths_and_aliases(&vault.id)?;
-            Some(VaultLinkIndex::build(&all_paths, &aliases_map))
-        } else {
-            None
-        };
-        let link_index = precomputed_index.or(owned_index.as_ref());
+            .filter(|row| row.resolved_path.is_none() && row.link_kind == "wikilink")
+            .filter_map(|row| wikilink_target_key(&row.target_raw))
+            .collect();
+        let (paths, aliases) = notes_matching_keys(&*self.read_conn()?, &vault.id, &keys)?;
+        let link_index = VaultLinkIndex::build(&paths, &aliases);
 
         let mut out = Vec::with_capacity(rows.len());
         for OutgoingLinkRow {
@@ -184,23 +175,21 @@ impl Storage {
             }
 
             if link_kind == "wikilink" {
-                if let Some(idx) = link_index {
-                    let mut cands = idx.wikilink_candidates(&target_raw, source_rel_path);
-                    if cands.len() >= 2 {
-                        cands.truncate(10);
-                        out.push(OutgoingLinkEntry {
-                            target_raw,
-                            target_resolved_path: None,
-                            target_title,
-                            alias,
-                            heading,
-                            is_embed,
-                            resolved: false,
-                            status: LinkStatus::Ambiguous,
-                            candidates: cands,
-                        });
-                        continue;
-                    }
+                let mut cands = link_index.wikilink_candidates(&target_raw, source_rel_path);
+                if cands.len() >= 2 {
+                    cands.truncate(10);
+                    out.push(OutgoingLinkEntry {
+                        target_raw,
+                        target_resolved_path: None,
+                        target_title,
+                        alias,
+                        heading,
+                        is_embed,
+                        resolved: false,
+                        status: LinkStatus::Ambiguous,
+                        candidates: cands,
+                    });
+                    continue;
                 }
             }
 

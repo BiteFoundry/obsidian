@@ -1,9 +1,47 @@
 //! Shared test vault fixtures and CLI/MCP test harnesses.
 
-use std::fs;
+use std::{fs, time::Duration};
 
-use obsidian_cli::{config::AppConfig, mcp::McpServer, storage::Storage, vault::vault_from_dir};
+use obsidian_cli::{
+    config::{AppConfig, VaultProfile},
+    mcp::McpServer,
+    models::CoreEvent,
+    storage::Storage,
+    sync::{spawn_vault_watcher, SyncController},
+    vault::vault_from_dir,
+};
 use serde_json::Value;
+use tokio::sync::mpsc::{self, UnboundedReceiver};
+
+/// Attaches a live watcher, as `serve` and `mcp` do, and waits for its first index.
+pub(crate) async fn watch_vault(
+    vault: &VaultProfile,
+    storage: &Storage,
+) -> (SyncController, UnboundedReceiver<CoreEvent>) {
+    let (tx, mut events) = mpsc::unbounded_channel();
+    let ctrl = spawn_vault_watcher(vault.clone(), storage.clone(), 500, tx);
+    let first = tokio::time::timeout(Duration::from_secs(10), events.recv()).await;
+    assert!(
+        matches!(first, Ok(Some(CoreEvent::VaultIndexed { .. }))),
+        "first index failed: {first:?}"
+    );
+    (ctrl, events)
+}
+
+/// Waits for watcher index events until `done` holds, without a fixed sleep.
+pub(crate) async fn until_indexed(
+    events: &mut UnboundedReceiver<CoreEvent>,
+    mut done: impl FnMut() -> bool,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        let event = tokio::time::timeout_at(deadline, events.recv()).await;
+        assert!(
+            matches!(event, Ok(Some(_))),
+            "watcher did not index the change: {event:?}"
+        );
+    }
+}
 
 pub(crate) fn seed_vault(root: &std::path::Path) {
     fs::create_dir_all(root.join("Projects")).unwrap();
