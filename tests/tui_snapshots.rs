@@ -338,7 +338,7 @@ fn narrow_help_title_descriptions_and_footer_fit_at_60x20() {
         .find(|row| row.contains("Obsidian Keybindings"))
         .unwrap();
     assert!(title.contains("j/k Scroll"));
-    assert!(title.contains("…─[✕ Esc]╮"), "{title}");
+    assert!(title.contains('…') && title.contains(" ✕ Esc "), "{title}");
     assert!(rendered.contains("Ctrl+O / Ctrl+K / Ctrl+P"));
     assert!(rendered.contains("Quick Switcher &"), "{rendered}");
     assert!(rendered.contains("Command Palette"), "{rendered}");

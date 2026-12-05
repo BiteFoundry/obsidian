@@ -4,7 +4,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
     Frame,
 };
 
@@ -15,7 +15,6 @@ use crate::{
         app::{AppState, UiState},
         hitmap::{HitMap, HitTarget},
         overlays::{centered_rect, OverlayKind, OverlayOutcome},
-        render::modal_border,
     },
 };
 
@@ -136,20 +135,15 @@ impl SettingsOverlay {
         bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
         hitmap.add(rect, HitTarget::OverlayBody);
 
-        let block = modal_border(Block::default().border_type(BorderType::Rounded), ascii)
-            .borders(Borders::ALL)
-            .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-            .border_style(theme.border_style(true))
-            .title(Line::from(Span::styled(
-                if ascii {
-                    " Settings | Enter/Left/Right Change | Esc Close "
-                } else {
-                    " Settings · Enter/←/→ Change · Esc Close "
-                },
-                theme.title(true),
-            )));
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
+        let title = if ascii {
+            "Settings | Enter/Left/Right Change | Esc Close"
+        } else {
+            "Settings · Enter/←/→ Change · Esc Close"
+        };
+        let mut fs = bitefoundry_tui_chrome::FrameStyles::from_semantic(&theme.styles);
+        fs.ascii = ascii;
+        let inner =
+            bitefoundry_tui_chrome::draw_elevated_card(frame.buffer_mut(), rect, title, None, &fs);
 
         let theme_label = self
             .theme_name
@@ -227,7 +221,7 @@ impl SettingsOverlay {
                 Paragraph::new(line).style(if is_sel {
                     theme.selection()
                 } else {
-                    Style::default().bg(theme.bg_elevated)
+                    Style::default().bg(theme.elevated_surface_bg())
                 }),
                 row_rect,
             );

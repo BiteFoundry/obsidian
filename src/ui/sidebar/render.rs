@@ -24,13 +24,25 @@ use super::tree::{build_sidebar_entries, cached_file_tree, tree_indent_levels, S
 pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hitmap: &mut HitMap) {
     let theme = &ui.theme;
     let focused = ui.focus == Focus::Sidebar;
+    let ascii = ui.icons.is_ascii();
+    let sidebar_bg = theme.sidebar_surface_bg();
 
-    let outer = chrome_border(Block::default(), ui.icons.is_ascii())
-        .borders(Borders::RIGHT)
-        .border_style(theme.border_style(focused))
-        .style(Style::default().bg(theme.bg_sidebar).fg(theme.fg));
-    let inner = outer.inner(area);
-    frame.render_widget(outer, area);
+    let inner = if theme.supports_tonal_surfaces() && !ascii {
+        bitefoundry_tui_chrome::fill_surface(
+            frame.buffer_mut(),
+            area,
+            Style::default().bg(sidebar_bg).fg(theme.fg),
+        );
+        Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height)
+    } else {
+        let outer = chrome_border(Block::default(), ascii)
+            .borders(Borders::RIGHT)
+            .border_style(theme.border_style(focused))
+            .style(Style::default().bg(sidebar_bg).fg(theme.fg));
+        let inner = outer.inner(area);
+        frame.render_widget(outer, area);
+        inner
+    };
     hitmap.add(area, HitTarget::Pane(Focus::Sidebar));
 
     if inner.width < 6 || inner.height < 3 {
@@ -76,12 +88,11 @@ fn draw_tab_bar(frame: &mut Frame, tab_area: Rect, ui: &UiState, hitmap: &mut Hi
             format!(" {}", tab.short_label())
         };
         let style = if active {
-            Style::default()
-                .fg(theme.bg_canvas)
-                .bg(theme.accent)
-                .add_modifier(Modifier::BOLD)
+            theme.brand_pill_style(true).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(theme.fg_muted).bg(theme.bg_sidebar)
+            Style::default()
+                .fg(theme.fg_muted)
+                .bg(theme.sidebar_surface_bg())
         };
         let w = full_label.chars().count() as u16;
         if cur_x + w <= tab_area.x + tab_area.width {

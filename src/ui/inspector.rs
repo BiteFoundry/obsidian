@@ -77,12 +77,28 @@ pub fn draw(
     let focused = ui.focus == Focus::Inspector;
 
     let ascii = ui.icons.is_ascii();
-    let outer = chrome_border(Block::default(), ascii)
-        .borders(Borders::LEFT)
-        .border_style(theme.border_style(focused))
-        .style(Style::default().bg(theme.bg_sidebar).fg(theme.fg));
-    let inner = outer.inner(area);
-    frame.render_widget(outer, area);
+    let sidebar_bg = theme.sidebar_surface_bg();
+    let inner = if theme.supports_tonal_surfaces() && !ascii {
+        bitefoundry_tui_chrome::fill_surface(
+            frame.buffer_mut(),
+            area,
+            Style::default().bg(sidebar_bg).fg(theme.fg),
+        );
+        Rect::new(
+            area.x.saturating_add(1),
+            area.y,
+            area.width.saturating_sub(1),
+            area.height,
+        )
+    } else {
+        let outer = chrome_border(Block::default(), ascii)
+            .borders(Borders::LEFT)
+            .border_style(theme.border_style(focused))
+            .style(Style::default().bg(sidebar_bg).fg(theme.fg));
+        let inner = outer.inner(area);
+        frame.render_widget(outer, area);
+        inner
+    };
     hitmap.add(area, HitTarget::Pane(Focus::Inspector));
 
     if inner.width < 10 || inner.height < 6 {

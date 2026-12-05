@@ -2,39 +2,39 @@
 source: tests/tui_snapshots.rs
 expression: rendered
 ---
-[◧] ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC       [Graph g r] [Daily D] [Backlinks B] [Cfg ,] [? Help]
- 1F  2#  3M  4O  5T    │ ✎ EDIT · ✓ Auto-saved [Src] [✓ Done] [Ctrl+S Save] [Ext $EDITOR] │ ← Linked Mentions (5)
- Files (8)             │ ---                                                              │ ▪ 2026-11-20
- ▾ Daily Notes (1)     │ status: active                                                   │   Review Q4 Architecture R…
-   ▪ 2026-11-20        │ owner: Alex Rivera                                               │ ▪ Graph Layout
- ▾ Engineering (5)     │ created: 2026-11-12                                              │   Deterministic radial + F…
-   ▪ Benchmarks        │ aliases: [RFC-042, Core Architecture]                            │ ▪ MCP Agent Spec
-   ▪ Graph Layout      │ tags: [architecture, rust, knowledge-graph]                      │   Defines typed JSON-RPC 2…
-   ▪ MCP Agent Spec    │ ---                                                              │ ▪ Release Checklist
-   ▪ SQLite FTS5       │                                                                  │   Tracking release readine…
-   ▪ Storage Engine    │ # Q4 Architecture RFC                                            │ ▪ Storage Engine
- ▾ Projects (2)        │                                                                  │   Backed by SQLite WAL (bu…
-▎  ★ Q4 Architecture … │ > [!tip] Zero-Auth Local-First Design                            │
-   ▪ Release Checklist │ > Read native `obsidian.json` vaults directly with incremental   │ → Outgoing Links (4)
-                       │ `mtime_ms` indexing and <2ms FTS5 queries.                       │ → Storage Engine
-                       │                                                                  │ → Graph Layout
-                       │ ## Core Pillars                                                  │ → MCP Agent Spec
-                       │                                                                  │ → Release Checklist
-                       │ - [x] Incremental SQLite WAL + FTS5 index in [[Storage Engine|S  │
-                       │ QLite Storage]]                                                  │
-                       │ - [ ] Interactive Braille graph renderer in [[Graph Layout]]     │
-                       │ - [ ] Ship stdio MCP server per [[MCP Agent Spec]]               │ § Outline (2)
-                       │                                                                  │ H1 Q4 Architecture RFC
-                       │ See [[Release Checklist]] and [OpenAPI Reference](https://githu  │  H2 Core Pillars
-                       │ b.com/BiteFoundry/obsidian) before tagging `v0.5.0`.             │
-                       │                                                                  │
-                       │ ```rust                                                          │
-                       │ let graph = storage.get_graph(&vault.id, Some("Projects/Q4 Arch  │
-                       │ itecture RFC.md"), 2)?;                                          │
-                       │ ```                                                              │ #architecture #knowledge-g…
-                       │                                                                  │─────────────────────────────
-                       │                                                                  │ ◈ Note Stats
-                       │                                                                  │  Words: 66  Tags: 3
-                       │                                                                  │  In: 5  Out: 4  Tasks: 1/3
-                       │                                                                  │  Updated: —
+ ◧  ◆ Acme Second Brain ▾  / Projects / Q4 Architecture RFC        Graph g r   Daily D   Backlinks B   Cfg ,   ? Help
+ 1F  2#  3M  4O  5T      ✎ EDIT · ✓ Auto-saved [Src] [✓ Done] [Ctrl+S Save] [Ext $EDITOR]   ← Linked Mentions (5)
+ Files (8)               ---                                                                ▪ 2026-11-20
+ ▾ Daily Notes (1)       status: active                                                       Review Q4 Architecture R…
+   ▪ 2026-11-20          owner: Alex Rivera                                                 ▪ Graph Layout
+ ▾ Engineering (5)       created: 2026-11-12                                                  Deterministic radial + F…
+   ▪ Benchmarks          aliases: [RFC-042, Core Architecture]                              ▪ MCP Agent Spec
+   ▪ Graph Layout        tags: [architecture, rust, knowledge-graph]                          Defines typed JSON-RPC 2…
+   ▪ MCP Agent Spec      ---                                                                ▪ Release Checklist
+   ▪ SQLite FTS5                                                                              Tracking release readine…
+   ▪ Storage Engine      # Q4 Architecture RFC                                              ▪ Storage Engine
+ ▾ Projects (2)                                                                               Backed by SQLite WAL (bu…
+▎  ★ Q4 Architecture …   > [!tip] Zero-Auth Local-First Design
+   ▪ Release Checklist   > Read native `obsidian.json` vaults directly with incremental     → Outgoing Links (4)
+                         `mtime_ms` indexing and <2ms FTS5 queries.                         → Storage Engine
+                                                                                            → Graph Layout
+                         ## Core Pillars                                                    → MCP Agent Spec
+                                                                                            → Release Checklist
+                         - [x] Incremental SQLite WAL + FTS5 index in [[Storage Engine|S
+                         QLite Storage]]
+                         - [ ] Interactive Braille graph renderer in [[Graph Layout]]
+                         - [ ] Ship stdio MCP server per [[MCP Agent Spec]]                 § Outline (2)
+                                                                                            H1 Q4 Architecture RFC
+                         See [[Release Checklist]] and [OpenAPI Reference](https://githu     H2 Core Pillars
+                         b.com/BiteFoundry/obsidian) before tagging `v0.5.0`.
+
+                         ```rust
+                         let graph = storage.get_graph(&vault.id, Some("Projects/Q4 Arch
+                         itecture RFC.md"), 2)?;
+                         ```                                                                #architecture #knowledge-g…
+                                                                                           ─────────────────────────────
+                                                                                            ◈ Note Stats
+                                                                                             Words: 66  Tags: 3
+                                                                                             In: 5  Out: 4  Tasks: 1/3
+                                                                                             Updated: —
  Esc Done · Ctrl+M Render/Live/Src · Ctrl+S Save · Ctrl+Z/Y Undo/Redo · Ctrl+V Paste · Ctrl+E External $ED… Ln 9, Col 1

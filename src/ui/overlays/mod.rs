@@ -18,7 +18,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
     Frame,
 };
 use unicode_width::UnicodeWidthStr;
@@ -27,7 +27,7 @@ use crate::ui::{
     action::{Action, OBSIDIAN_ACTIONS},
     app::{AppState, UiState},
     hitmap::{ButtonId, HitMap, HitTarget},
-    render::{modal_border, truncate_chrome},
+    render::truncate_chrome,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,32 +292,37 @@ pub fn draw_help_overlay(
     bitefoundry_tui_chrome::clear_box_area(frame.buffer_mut(), rect);
     hitmap.add(rect, HitTarget::OverlayBody);
 
-    let close_label = if ascii { "[x Esc]" } else { "[✕ Esc]" };
-    let close_w = close_label.width() as u16;
-    let title = if ascii {
-        " Obsidian Keybindings | j/k Scroll | Esc Close "
+    let tonal = theme.supports_tonal_surfaces() && !ascii;
+    let elev_bg = theme.elevated_surface_bg();
+    let close_label = if ascii {
+        "[x Esc]"
+    } else if tonal {
+        " ✕ Esc "
     } else {
-        " Obsidian Keybindings · j/k Scroll · Esc Close "
+        "[✕ Esc]"
     };
-    let title_w = rect.width.saturating_sub(close_w + 3);
-    let block = modal_border(Block::default().border_type(BorderType::Rounded), ascii)
-        .borders(Borders::ALL)
-        .style(Style::default().bg(theme.bg_elevated).fg(theme.fg))
-        .border_style(theme.border_style(true))
-        .title(Line::from(Span::styled(
-            truncate_chrome(title, usize::from(title_w), ascii),
-            theme.title(true),
-        )));
-    let inner = block.inner(rect);
-    frame.render_widget(block, rect);
+    let close_w = close_label.width() as u16;
+    let raw_title = if ascii {
+        "Obsidian Keybindings | j/k Scroll | Esc Close"
+    } else {
+        "Obsidian Keybindings · j/k Scroll · Esc Close"
+    };
+    let title_budget = usize::from(rect.width.saturating_sub(close_w + 5));
+    let title = truncate_chrome(raw_title, title_budget, ascii);
+    let mut fs = bitefoundry_tui_chrome::FrameStyles::from_semantic(&theme.styles);
+    fs.ascii = ascii;
+    let inner =
+        bitefoundry_tui_chrome::draw_elevated_card(frame.buffer_mut(), rect, &title, None, &fs);
 
     if rect.width > close_w + 4 {
         let close_x = rect.right().saturating_sub(close_w + 1);
+        let close_style = if tonal {
+            theme.surface_pill_label_style(false)
+        } else {
+            Style::default().fg(theme.fg).bg(elev_bg)
+        };
         frame.render_widget(
-            Paragraph::new(Span::styled(
-                close_label,
-                Style::default().fg(theme.fg).bg(theme.bg_elevated),
-            )),
+            Paragraph::new(Span::styled(close_label, close_style)),
             Rect::new(close_x, rect.y, close_w, 1),
         );
         hitmap.add_line(
