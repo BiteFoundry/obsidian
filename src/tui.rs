@@ -141,7 +141,7 @@ fn draw_frame(
     terminal.autoresize()?;
     {
         let mut frame = terminal.get_frame();
-        let _ = ui::draw(&mut frame, app, ui);
+        ui::draw(&mut frame, app, ui);
     }
 
     let (desired, sources) = app.collect_desired_pixels(ui);
@@ -398,7 +398,7 @@ pub async fn run_tui_with_options(
             let now = Instant::now();
             let wake_deadline = next_ui_deadline(
                 &ui,
-                dirty.then(|| pacer.next_render_deadline(now)).flatten(),
+                dirty.then(|| pacer.next_render_deadline(now).unwrap_or(now)),
                 now,
             );
             tokio::select! {

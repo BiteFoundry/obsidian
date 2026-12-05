@@ -4,7 +4,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection};
 
 use crate::{
-    models::{CodedError, ListPage},
+    models::CodedError,
     vault::fs::{folder_from_rel_path, title_from_rel_path},
 };
 
@@ -21,7 +21,7 @@ pub(super) fn normalize_folder_filter(folder: Option<&str>) -> Option<String> {
         .filter(|f| !f.is_empty())
 }
 
-pub(super) fn map_note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawNoteRow> {
+pub(in crate::storage::db) fn map_note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawNoteRow> {
     Ok((
         r.get::<_, String>(0)?,
         r.get::<_, String>(1)?,
@@ -33,42 +33,6 @@ pub(super) fn map_note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawNoteRow
         r.get::<_, i64>(7)?,
         r.get::<_, i64>(8)? != 0,
     ))
-}
-
-pub(in crate::storage::db) fn page_after<T, K: Ord>(
-    mut sorted: Vec<(K, T)>,
-    after: Option<K>,
-    limit: Option<usize>,
-    cursor_of: impl Fn(&T) -> String,
-) -> ListPage<T> {
-    sorted.sort_by(|(ka, _), (kb, _)| ka.cmp(kb));
-    let total = sorted.len();
-    let filtered = sorted.into_iter().filter_map(|(k, item)| match &after {
-        Some(bound) if k <= *bound => None,
-        _ => Some(item),
-    });
-    let (items, has_more) = match limit {
-        Some(lim) => {
-            let mut taken: Vec<T> = filtered.take(lim.saturating_add(1)).collect();
-            let has_more = taken.len() > lim;
-            if has_more {
-                taken.truncate(lim);
-            }
-            (taken, has_more)
-        }
-        None => (filtered.collect(), false),
-    };
-    let next_cursor = if has_more {
-        items.last().map(cursor_of)
-    } else {
-        None
-    };
-    ListPage {
-        items,
-        total,
-        has_more,
-        next_cursor,
-    }
 }
 
 pub(in crate::storage::db) fn parse_note_cursor(raw: &str) -> Result<(String, String, String)> {

@@ -4,7 +4,8 @@ mod detail;
 mod list;
 mod queries;
 
-pub(super) use queries::{load_tags_for_note, load_tags_map, page_after, parse_task_cursor};
+pub(super) use list::hydrate_paged_summaries;
+pub(super) use queries::{load_tags_for_note, load_tags_map, map_note_row, parse_task_cursor};
 
 use anyhow::{anyhow, Result};
 use rusqlite::params;

@@ -19,7 +19,7 @@ use obsidian_cli::{
 };
 
 const OBSIDIAN_FLAGS_WITH_VALUE: &[&str] = &["--vault", "--theme"];
-const OBSIDIAN_MULTI_THREAD_CMDS: &[&str] = &["serve", "mcp", "daemon run"];
+const OBSIDIAN_MULTI_THREAD_CMDS: &[&str] = &["serve", "daemon run"];
 
 fn needs_multi_thread_runtime<I, S>(args: I) -> bool
 where
@@ -91,7 +91,7 @@ mod tests {
     use super::needs_multi_thread_runtime;
 
     #[test]
-    fn detects_multi_thread_commands_only_for_tui_serve_mcp_daemon_run() {
+    fn detects_multi_thread_commands_only_for_tui_serve_daemon_run() {
         assert!(needs_multi_thread_runtime(["bitefoundry-obsidian"]));
         assert!(needs_multi_thread_runtime([
             "bitefoundry-obsidian",
@@ -112,7 +112,7 @@ mod tests {
             "bitefoundry-obsidian",
             "serve"
         ]));
-        assert!(needs_multi_thread_runtime([
+        assert!(!needs_multi_thread_runtime([
             "bitefoundry-obsidian",
             "--vault",
             "work",

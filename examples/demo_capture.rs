@@ -254,7 +254,7 @@ fn capture_frame(
     let mut terminal = Terminal::new(backend).expect("test terminal");
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, app, ui);
+            ui::draw(f, app, ui);
         })
         .expect("draw frame");
     let rows = buffer_to_rows(terminal.backend().buffer(), WIDTH, HEIGHT);

@@ -477,6 +477,7 @@ fn mcp_move_note_rewrites_link_targets_and_preserves_other_bytes() {
     let mut cfg = AppConfig::default();
     cfg.upsert_vault(vault.clone(), true);
     let mcp = McpServer::new(cfg, vault.clone(), Storage::open_in_memory().unwrap());
+    mcp.storage.sync_vault(&vault).unwrap();
     mcp.storage
         .set_bookmark(&vault.id, "Inbox/Draft.md", true)
         .unwrap();

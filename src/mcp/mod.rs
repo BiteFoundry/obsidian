@@ -75,9 +75,6 @@ impl McpServer {
         default_vault: Option<VaultProfile>,
         storage: Storage,
     ) -> Self {
-        if let Some(ref vault) = default_vault {
-            let _ = storage.sync_vault(vault);
-        }
         Self {
             cfg,
             default_vault,

@@ -59,7 +59,7 @@ fn test_ratatui_test_backend_3pane_and_braille_graph_view() {
     // 1. Render default 3-Pane Note Canvas
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let buf_text: String = terminal
@@ -77,7 +77,7 @@ fn test_ratatui_test_backend_3pane_and_braille_graph_view() {
     assert_eq!(ui.canvas_mode, CanvasMode::Graph);
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let graph_text: String = terminal
@@ -94,7 +94,7 @@ fn test_ratatui_test_backend_3pane_and_braille_graph_view() {
     app.dispatch(Action::SetSidebarTab(SidebarTab::Tags), &mut ui);
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let tags_text: String = terminal
@@ -147,7 +147,7 @@ fn test_all_button_ids_registered_and_dispatched_on_mouse_click() {
         ui.toasts.clear();
         terminal
             .draw(|f| {
-                let _ = ui::draw(f, app, ui);
+                ui::draw(f, app, ui);
             })
             .unwrap();
         let rect = ui
@@ -382,7 +382,7 @@ async fn test_html_preview_interactive_quickjs_native_serving_vault_files_and_au
     // Render note canvas -> `[H: HTML]` pill registered as ButtonId::HtmlPreview & HitTarget::HtmlChip
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let html_pill = ui
@@ -402,7 +402,7 @@ async fn test_html_preview_interactive_quickjs_native_serving_vault_files_and_au
 
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
 
@@ -430,7 +430,7 @@ async fn test_html_preview_interactive_quickjs_native_serving_vault_files_and_au
     );
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let after_click: String = terminal
@@ -581,7 +581,7 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
     // Render and confirm 3-pane layout (Sidebar + inline note_view + Inspector) stays 100% intact
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let initial_screen: String = terminal
@@ -661,7 +661,7 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
     // Render frame right now -> right-side Inspector shows `Live Heading` and `#livetag` live!
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let live_screen: String = terminal
@@ -817,7 +817,7 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
     ui.focus = Focus::Canvas;
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let canvas_rect = ui
@@ -846,7 +846,7 @@ fn test_in_place_inline_editor_0ms_live_reflection_autosave_upsert_scroll_and_mo
     assert_eq!(ui.inline_editor.as_ref().unwrap().scroll_y, 9);
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
 
@@ -968,7 +968,7 @@ fn test_graph_stability_click_hover_cursor_centered_wheel_zoom_pan_and_keys() {
     let mut terminal = Terminal::new(TestBackend::new(140, 36)).unwrap();
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
 
@@ -1013,7 +1013,7 @@ fn test_graph_stability_click_hover_cursor_centered_wheel_zoom_pan_and_keys() {
     // 2. Hovering a GraphNode must NOT change its pill width (zero label-jitter domino effect!)
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let rects_unhovered: Vec<(usize, ratatui::layout::Rect)> = (0..app.graph.nodes.len())
@@ -1034,7 +1034,7 @@ fn test_graph_stability_click_hover_cursor_centered_wheel_zoom_pan_and_keys() {
     assert_eq!(ui.graph_sim.hovered_node, Some(hover_target.0));
     terminal
         .draw(|f| {
-            let _ = ui::draw(f, &app, &mut ui);
+            ui::draw(f, &app, &mut ui);
         })
         .unwrap();
     let hovered_rect = ui
@@ -1192,7 +1192,7 @@ fn test_graph_stability_click_hover_cursor_centered_wheel_zoom_pan_and_keys() {
         ui.graph_sim.pan_y = -0.15;
         terminal
             .draw(|f| {
-                let _ = ui::draw(f, &app, &mut ui);
+                ui::draw(f, &app, &mut ui);
             })
             .unwrap();
         assert!(ui

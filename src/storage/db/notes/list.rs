@@ -13,6 +13,21 @@ use crate::models::{ListPage, NoteSummary};
 impl Storage {
     /// Lists all indexed notes in a vault, optionally filtered by folder prefix.
     pub fn list_notes(&self, vault_id: &str, folder: Option<&str>) -> Result<Vec<NoteSummary>> {
+        self.list_notes_inner(vault_id, folder, true)
+    }
+
+    /// TUI note list: `list_notes(vault_id, None)` with `frontmatter` left empty instead of
+    /// parsing every note's `frontmatter_json` (the TUI reads frontmatter from the note detail).
+    pub fn list_notes_without_frontmatter(&self, vault_id: &str) -> Result<Vec<NoteSummary>> {
+        self.list_notes_inner(vault_id, None, false)
+    }
+
+    fn list_notes_inner(
+        &self,
+        vault_id: &str,
+        folder: Option<&str>,
+        parse_frontmatter: bool,
+    ) -> Result<Vec<NoteSummary>> {
         let conn = self.read_conn()?;
         let tags_map = load_tags_map(&conn, vault_id)?;
         let (in_counts, out_counts) = load_degree_maps(&conn, vault_id)?;
@@ -55,11 +70,12 @@ impl Storage {
             is_bookmarked,
         ) in raw_rows
         {
-            let frontmatter: BTreeMap<String, serde_json::Value> = if fm_json == "{}" {
-                BTreeMap::new()
-            } else {
-                serde_json::from_str(&fm_json).unwrap_or_default()
-            };
+            let frontmatter: BTreeMap<String, serde_json::Value> =
+                if !parse_frontmatter || fm_json == "{}" {
+                    BTreeMap::new()
+                } else {
+                    serde_json::from_str(&fm_json).unwrap_or_default()
+                };
             let aliases: Vec<String> = if aliases_json == "[]" {
                 Vec::new()
             } else {
@@ -238,7 +254,7 @@ fn query_notes_page_rows(
     }
 }
 
-fn hydrate_paged_summaries(
+pub(in crate::storage::db) fn hydrate_paged_summaries(
     conn: &Connection,
     vault_id: &str,
     mut page_rows: Vec<RawNoteRow>,

@@ -34,6 +34,7 @@ fn setup_test_mcp() -> (tempfile::TempDir, McpServer) {
         ..AppConfig::default()
     };
     let server = McpServer::new(cfg, vault.clone(), storage);
+    server.storage.sync_vault(&vault).unwrap();
     server
         .storage
         .toggle_bookmark(&vault.id, "Target.md")
@@ -477,4 +478,59 @@ fn all_tool_definitions_include_mcp_2025_annotations_and_strict_schemas() {
         by_name("update_frontmatter")["annotations"]["idempotentHint"],
         true
     );
+}
+
+#[test]
+fn list_notes_find_by_tag_and_find_orphans_keep_frontmatter() {
+    let (tmp, mcp) = setup_test_mcp();
+    fs::write(
+        tmp.path().join("vault/Lonely.md"),
+        "---\nkind: solo\ntags: [design/sub]\n---\n\n# Lonely\n",
+    )
+    .unwrap();
+
+    let listed = mcp.dispatch_tool("list_notes", &json!({})).unwrap();
+    let target = listed["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["rel_path"] == "Target.md")
+        .unwrap();
+    assert_eq!(target["frontmatter"]["alpha"], "draft");
+
+    let tagged = mcp
+        .dispatch_tool("find_by_tag", &json!({ "tag": "#design" }))
+        .unwrap();
+    let paths: Vec<&str> = tagged["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["rel_path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["Lonely.md", "Target.md"]);
+    assert_eq!(tagged["notes"][1]["frontmatter"]["zeta"], 42);
+    assert_eq!(tagged["notes"][1]["backlink_count"], 1);
+
+    let orphans = mcp.dispatch_tool("find_orphans", &json!({})).unwrap();
+    let lonely = orphans["orphans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["rel_path"] == "Lonely.md")
+        .unwrap();
+    assert_eq!(lonely["frontmatter"]["kind"], "solo");
+
+    // The TUI list returns the same notes without parsing frontmatter.
+    let vault_id = &mcp.default_vault.as_ref().unwrap().id;
+    let full = mcp.storage.list_notes(vault_id, None).unwrap();
+    let tui = mcp
+        .storage
+        .list_notes_without_frontmatter(vault_id)
+        .unwrap();
+    let rel_paths = |notes: &[crate::models::NoteSummary]| {
+        notes.iter().map(|n| n.rel_path.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(rel_paths(&tui), rel_paths(&full));
+    assert!(tui.iter().all(|n| n.frontmatter.is_empty()));
+    assert!(full.iter().any(|n| !n.frontmatter.is_empty()));
 }
