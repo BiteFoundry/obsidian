@@ -15,18 +15,20 @@ mod write;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use daily::note_identifier_keys;
 pub use daily::{
     daily_note_settings, ensure_daily_note, format_moment_date, resolve_note_identifier,
     sanitize_note_filename, save_vault_attachment,
 };
-pub(crate) use links::VaultLinkIndex;
+pub(crate) use links::{markdown_target_key, note_name_key, wikilink_target_key, VaultLinkIndex};
 pub use links::{resolve_wikilink_from_source, resolve_wikilink_target};
 pub use resolve::{
     extract_local_markdown_note_link, hydrate_parsed_note_links, resolve_attachment_path,
     resolve_markdown_link_from_source,
 };
 pub(crate) use resolve::{
-    hydrate_parsed_note_links_indexed, is_local_attachment_dest, resolve_attachment_staged,
+    hydrate_parsed_note_links_indexed, is_local_attachment_dest, relativize_note_paths,
+    remote_error_message, resolve_attachment_staged,
 };
 pub use rewrite::rewrite_wikilinks_for_move;
 pub(crate) use rewrite::rewrite_wikilinks_for_move_paths;
@@ -39,7 +41,8 @@ pub use scan::{
     scan_vault_markdown_subdir, title_from_rel_path, DiskNoteEntry, VaultHtmlFile, VaultScan,
 };
 pub use write::{
-    append_to_note, append_to_note_under_heading, create_note, move_note, move_note_to_trash,
-    toggle_task_at_line, toggle_task_at_line_verified, update_note_frontmatter,
+    append_to_note, append_to_note_under_heading, check_note_mtime, create_note, move_note,
+    move_note_to_trash, overwrite_note, toggle_task_at_line, toggle_task_at_line_verified,
+    update_note_frontmatter,
 };
 pub(crate) use write::{replace_note_text, vault_write_lock};

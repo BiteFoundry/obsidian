@@ -108,9 +108,12 @@ impl WatcherLoop {
         ticker.tick().await;
 
         // 1. Initial reconciliation scan (after watcher registration!)
-        self.run_full_sync(true, false, self.binding.is_none())
-            .await;
-        self.diag.initial_scans.fetch_add(1, Ordering::Relaxed);
+        if self
+            .run_full_sync(true, false, self.binding.is_none())
+            .await
+        {
+            self.diag.initial_scans.fetch_add(1, Ordering::Relaxed);
+        }
 
         // 2. Drain any filesystem events queued while initial sync ran
         drain_pending_native_signals(
@@ -172,6 +175,7 @@ impl WatcherLoop {
                 }
             }
         }
+        self.storage.set_watched(&self.vault.id, false);
     }
 
     async fn handle_command(&mut self, maybe_cmd: Option<SyncCommand>) -> bool {
@@ -193,6 +197,7 @@ impl WatcherLoop {
                 self.last_poll_fingerprint = None;
                 self.last_data_version = None;
                 self.known_html_paths.clear();
+                self.storage.set_watched(&self.vault.id, false);
                 self.vault = next;
 
                 // Register watcher on the new vault BEFORE initial sync
@@ -207,9 +212,12 @@ impl WatcherLoop {
                     WatcherMode::PollingFallback
                 });
 
-                self.run_full_sync(true, false, self.binding.is_none())
-                    .await;
-                self.diag.initial_scans.fetch_add(1, Ordering::Relaxed);
+                if self
+                    .run_full_sync(true, false, self.binding.is_none())
+                    .await
+                {
+                    self.diag.initial_scans.fetch_add(1, Ordering::Relaxed);
+                }
                 drain_pending_native_signals(
                     self.binding.as_mut(),
                     &mut self.pending,
@@ -429,12 +437,13 @@ impl WatcherLoop {
         }
     }
 
+    /// Returns whether the scan succeeded; from then on requests rely on this watcher.
     async fn run_full_sync(
         &mut self,
         always_emit: bool,
         force_hash_check: bool,
         compute_poll_fingerprint: bool,
-    ) {
+    ) -> bool {
         let vault_clone = self.vault.clone();
         let storage_clone = self.storage.clone();
         let res = tokio::task::spawn_blocking(move || {
@@ -458,10 +467,11 @@ impl WatcherLoop {
             };
             Ok::<_, anyhow::Error>((stats, dv, poll_fp, html_rel_paths))
         })
-        .await;
+        .await
+        .unwrap_or_else(|join| Err(join.into()));
 
         match res {
-            Ok(Ok((stats, dv, poll_fp, html_rel_paths))) => {
+            Ok((stats, dv, poll_fp, html_rel_paths)) => {
                 if let Some(v) = dv {
                     self.last_data_version = Some(v);
                 }
@@ -477,14 +487,16 @@ impl WatcherLoop {
                 if always_emit || stats.updated > 0 || stats.removed > 0 || fp_changed {
                     let _ = self.events_tx.send(CoreEvent::VaultIndexed { stats });
                 }
+                self.storage.set_watched(&self.vault.id, true);
+                true
             }
-            Ok(Err(err)) => {
+            Err(err) => {
                 let _ = self.events_tx.send(CoreEvent::SyncStatus {
                     busy: false,
                     summary: format!("Index error: {err}"),
                 });
+                false
             }
-            Err(_) => {}
         }
     }
 }

@@ -12,6 +12,7 @@ mod tests;
 pub use args::{Cli, Commands, DaemonCmd, NotesCmd, VaultsCmd};
 
 use anyhow::Result;
+use bitefoundry_runtime::cli::read_text_input;
 
 use crate::{
     config::AppConfig, mcp::McpServer, serve, shell_alias, storage::Storage, tui, updater,
@@ -32,7 +33,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Some(Commands::Vaults { action }) => {
             vaults::handle_vaults(&cfg, cli.vault.as_deref(), cli.json, action)
         }
-        Some(Commands::Init { dir }) => vaults::handle_init(cli.json, dir),
+        Some(Commands::Init { dir, minimal }) => vaults::handle_init(cli.json, dir, minimal),
         Some(Commands::Reindex) => vaults::handle_reindex(&cfg, cli.vault.as_deref(), cli.json),
         Some(Commands::Search { query, limit }) => {
             query::handle_search(&cfg, cli.vault.as_deref(), cli.json, query, limit)
@@ -48,6 +49,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Some(Commands::Daily {
             date,
             append,
+            append_file,
             full,
             print,
             pager,
@@ -58,7 +60,7 @@ pub async fn run(cli: Cli) -> Result<()> {
             cli.theme.as_deref(),
             cli.no_nerd_fonts,
             date,
-            append,
+            read_text_input(append.as_deref(), append_file.as_deref())?,
             full,
             print,
             pager,
@@ -118,6 +120,8 @@ pub async fn run(cli: Cli) -> Result<()> {
             allow_keyless,
             allow_origin,
             allow_host,
+            mcp_allow_write,
+            mcp_max_output_chars,
         }) => {
             let vault = resolve_active_vault(&cfg, cli.vault.as_deref())?;
             let storage = Storage::open_default()?;
@@ -126,6 +130,10 @@ pub async fn run(cli: Cli) -> Result<()> {
                 allow_keyless,
                 allow_origins: allow_origin,
                 allow_hosts: allow_host,
+                mcp: serve::McpHttpOptions {
+                    allow_write: mcp_allow_write,
+                    max_output_chars: mcp_max_output_chars,
+                },
             };
             serve::run_http_server_with_options(cfg, vault, storage, &bind, port, opts).await
         }

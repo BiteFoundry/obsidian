@@ -48,6 +48,7 @@ pub struct Storage {
     pub(super) pool: SqlitePool,
     pub(super) conn: Arc<Mutex<Connection>>,
     pub(super) fts_tokenizer: FtsTokenizer,
+    pub(super) freshness: Arc<sync::Freshness>,
 }
 
 impl Storage {
@@ -82,6 +83,7 @@ impl Storage {
             pool,
             conn,
             fts_tokenizer,
+            freshness: Arc::default(),
         })
     }
 
@@ -138,7 +140,7 @@ impl Storage {
             "DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM notes WHERE vault_id = ?1)",
             params![vault_id],
         )?;
-        for table in ["links", "tags", "headings", "tasks"] {
+        for table in ["links", "tags", "headings", "tasks", "note_aliases"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE vault_id = ?1"),
                 params![vault_id],

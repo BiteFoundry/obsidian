@@ -3,7 +3,14 @@
 mod full;
 mod paths;
 
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, PoisonError,
+    },
+    time::{Duration, Instant},
+};
 
 use anyhow::{anyhow, Result};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
@@ -19,14 +26,79 @@ use crate::{
     models::IndexStats,
     vault::{
         fs::{
-            content_sha256_hex, file_mtime_ns_and_size, folder_from_rel_path, safe_vault_path,
-            title_from_rel_path,
+            content_sha256_hex, file_mtime_ns_and_size, folder_from_rel_path, note_name_key,
+            safe_vault_path, title_from_rel_path,
         },
         parser::parse_markdown,
     },
 };
 
+/// How long a request reuses the last successful scan of a vault no watcher keeps current.
+const UNWATCHED_TTL: Duration = Duration::from_secs(1);
+
+/// Which vaults a live watcher keeps current, and when each other vault was last scanned.
+#[derive(Default)]
+pub(crate) struct Freshness {
+    watched: Mutex<HashSet<String>>,
+    scanned_at: Mutex<HashMap<String, Arc<Mutex<Option<Instant>>>>>,
+    pub(super) full_scans: AtomicU64,
+}
+
+impl Freshness {
+    fn slot(&self, vault_id: &str) -> Arc<Mutex<Option<Instant>>> {
+        let mut slots = self
+            .scanned_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(slots.entry(vault_id.to_string()).or_default())
+    }
+}
+
 impl Storage {
+    /// Brings `vault` up to date before a server request. A vault a live watcher keeps current
+    /// is never rescanned; any other vault is rescanned at most once per second, counted from
+    /// its last successful scan. Concurrent requests for one vault share a single scan.
+    pub fn sync_vault_if_stale(&self, vault: &VaultProfile) -> Result<()> {
+        let watched = self
+            .freshness
+            .watched
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&vault.id);
+        if watched {
+            return Ok(());
+        }
+        let slot = self.freshness.slot(&vault.id);
+        let mut scanned_at = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if scanned_at.is_some_and(|at| at.elapsed() < UNWATCHED_TTL) {
+            return Ok(());
+        }
+        let started = Instant::now();
+        self.sync_vault(vault)?;
+        *scanned_at = Some(started);
+        Ok(())
+    }
+
+    /// Records whether a live watcher keeps `vault_id` current (set after its first index).
+    pub(crate) fn set_watched(&self, vault_id: &str, watched: bool) {
+        let mut set = self
+            .freshness
+            .watched
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if watched {
+            set.insert(vault_id.to_string());
+        } else {
+            set.remove(vault_id);
+        }
+    }
+
+    /// Full vault scans run through this storage so far (tests and benchmarks).
+    #[doc(hidden)]
+    pub fn full_scan_count(&self) -> u64 {
+        self.freshness.full_scans.load(Ordering::Relaxed)
+    }
+
     pub fn upsert_single_note(
         &self,
         vault: &VaultProfile,
@@ -89,7 +161,7 @@ impl Storage {
         }
         let mut stem_candidates = HashSet::new();
         if is_new {
-            stem_candidates.insert(title.to_ascii_lowercase());
+            stem_candidates.insert(note_name_key(rel_path));
             insert_alias_names(&mut stem_candidates, &parsed.aliases);
         } else if aliases_changed {
             let prev_aliases: Vec<String> = prev_aliases_json
@@ -104,7 +176,6 @@ impl Storage {
             vault_id,
             &affected_sources,
             &affected_targets,
-            is_new || aliases_changed,
             &stem_candidates,
         )?;
 
@@ -134,6 +205,13 @@ impl Storage {
 
     /// Explicit full verification scan (always verifies content hashes even on large vaults).
     pub fn reindex_vault(&self, vault: &VaultProfile) -> Result<IndexStats> {
-        self.sync_vault_with_options(vault, true)
+        let started = Instant::now();
+        let stats = self.sync_vault_with_options(vault, true)?;
+        *self
+            .freshness
+            .slot(&vault.id)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(started);
+        Ok(stats)
     }
 }

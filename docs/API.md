@@ -19,7 +19,7 @@ Every `/api/v1/*` request needs `Authorization: Bearer <token>`. `/health` needs
 | Non-loopback bind | `--bind 0.0.0.0` (or any non-loopback address) refuses to start without `--token`; `--allow-keyless` does not lift this. |
 | `Host` header | Must be `127.0.0.1`, `localhost`, `[::1]`, or the `--bind` address. Add other names (a LAN IP or host name clients use) with `--allow-host <host>`. Anything else gets `403 Host not allowed`. |
 | `Origin` header | Requests without `Origin` (curl, agents, native clients) pass. Browser requests pass only from loopback origins or an origin listed with `--allow-origin <origin>` (alias `--cors-origin`); others get `403 Origin not allowed`. |
-| CORS | No `Access-Control-Allow-*` headers are sent by default. `--allow-origin https://app.example.com` (repeatable, exact match, no wildcards) enables CORS for that origin with `GET`/`POST` and the `Authorization`/`Content-Type` headers. |
+| CORS | No `Access-Control-Allow-*` headers are sent by default. `--allow-origin https://app.example.com` (repeatable, exact match, no wildcards) enables CORS for that origin with `GET`/`POST`/`PUT` and the `Authorization`/`Content-Type` headers. |
 | `vault` parameter | Accepts the vault the server was started with and registered or auto-discovered vaults (name, ID, or path; see `GET /api/v1/vaults`). Any other directory returns `404` and is never scanned. Register a vault first with `bitefoundry-obsidian vaults add <path>`. |
 
 ## Endpoints
@@ -31,6 +31,7 @@ Every `/api/v1/*` request needs `Authorization: Bearer <token>`. `/health` needs
 | `GET` | `/api/v1/search?q=...&limit=25&vault=...` | Full-text FTS5 search; Korean/CJK queries also match inside longer words (`회의록` finds `주간회의록`) |
 | `GET` | `/api/v1/notes?folder=...&vault=...` | List notes in the vault, optionally filtered by folder prefix |
 | `GET` | `/api/v1/notes/{*path}?vault=...` | Read full note Markdown, frontmatter, headings, tasks, backlinks & outgoing links |
+| `PUT` | `/api/v1/notes/{*path}` | Replace an existing note's content (`{ content, overwrite: true, if_mtime?, vault? }`). The previous content is copied to `.trash/` first (`backup_path`); a missing or `false` `overwrite` returns `400`, a missing note `404`, and a note changed since `if_mtime` (the read's `mtime_ms`) `409` with nothing written |
 | `POST` | `/api/v1/notes` | Create a new Markdown note atomically (`{ title, folder?, content?, tags?, vault? }`) |
 | `POST` | `/api/v1/notes/append` | Append Markdown text to an existing note (`{ note, text, vault? }`) |
 | `POST` | `/api/v1/daily` | Open or create today's Daily Note and optionally append (`{ date?, append?, vault? }`) |
@@ -40,8 +41,9 @@ Every `/api/v1/*` request needs `Authorization: Bearer <token>`. `/health` needs
 | `GET` | `/api/v1/tasks?status=open\|done\|all&note=...` | List Markdown checklist tasks across vault or within one note |
 | `POST` | `/api/v1/tasks/toggle` | Surgically toggle `- [ ]` <-> `- [x]` at 1-based line (`{ note, line, vault? }`) |
 | `POST` | `/api/v1/reindex` | Trigger immediate incremental filesystem scan & SQLite index refresh |
+| `POST` | `/mcp` | MCP over streamable HTTP with the [MCP tools](MCP.md#http-endpoint-serve); write tools only with `serve --mcp-allow-write` |
 
-HTTP response shapes are unchanged: list endpoints return full arrays and note reads return full `NoteDetail` objects. Shared domain updates are reflected in field values: outgoing links include `status` (and `candidates` when ambiguous), graph responses clamp `depth` to `1..5` and report distinct-source `in_degree` and distinct-target `out_degree` (excluding image embeds and self-links), and ambiguous note references return `404` with the `Ambiguous note reference ...` error message.
+HTTP response shapes are unchanged: list endpoints return full arrays and note reads return full `NoteDetail` objects. Shared domain updates are reflected in field values: outgoing links include `status` (and `candidates` when ambiguous), graph responses clamp `depth` to `1..5` and report distinct-source `in_degree` and distinct-target `out_degree` (excluding image embeds and self-links), and ambiguous note references return `404` with the `Ambiguous note reference ...` error message. Attachment paths in note details (`images[].abs_path` and image embeds' `resolved_path`) are relative to the vault, and responses add `warnings` when a note's frontmatter YAML does not parse or a saved write could not be indexed. `/api/v1/notes/append` is the append route; `GET` and `PUT` on that path read and replace a note named `append.md`.
 
 See **[openapi.yaml](openapi.yaml)** for the full OpenAPI 3.1 specification.
 

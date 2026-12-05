@@ -1,11 +1,8 @@
 //! Axum HTTP route handlers for `bitefoundry-obsidian serve`.
 
-use std::time::Instant;
-
 use axum::{
     extract::{Path as AxumPath, Query, State},
     http::StatusCode,
-    response::IntoResponse,
     Json,
 };
 use bitefoundry_serve::ApiError;
@@ -13,39 +10,40 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    models::{CodedError, TaskFilter, VaultSummary},
+    config::VaultProfile,
+    models::{push_warnings, CodedError, NoteDetail, TaskFilter},
+    storage::Storage,
     vault::{
+        frontmatter::frontmatter_warning,
         fs::{
             append_to_note, append_to_note_under_heading, create_note, ensure_daily_note,
-            file_mtime_and_size, safe_vault_path, toggle_task_at_line_verified, vault_write_lock,
+            file_mtime_and_size, normalize_rel_path, overwrite_note, relativize_note_paths,
+            remote_error_message, safe_vault_path, toggle_task_at_line_verified, vault_write_lock,
         },
-        merged_vaults,
     },
 };
 
 use super::{resolve_req_vault, resolve_req_vault_unsynced, spawn_blocking_api, RouterState};
 
-pub(super) async fn handle_health(State(state): State<RouterState>) -> impl IntoResponse {
-    state
-        .sync_gate
-        .sync_vault_coalesced(
-            state.serve.storage.clone(),
-            state.serve.default_vault.clone(),
-        )
-        .await;
+pub(super) async fn handle_health(
+    State(state): State<RouterState>,
+) -> Result<Json<Value>, ApiError> {
     let storage = state.serve.storage.clone();
     let vault_id = state.serve.default_vault.id.clone();
-    let notes = tokio::task::spawn_blocking(move || storage.note_count(&vault_id).unwrap_or(0))
-        .await
-        .unwrap_or(0);
-    Json(json!({
+    let notes = spawn_blocking_api(move || {
+        storage
+            .note_count(&vault_id)
+            .map_err(|e| ApiError::internal(e.to_string()))
+    })
+    .await?;
+    Ok(Json(json!({
         "ok": true,
         "service": "obsidian-cli",
         "version": env!("CARGO_PKG_VERSION"),
         "vault": state.serve.default_vault.display_name(),
         "vault_id": state.serve.default_vault.id,
         "notes": notes,
-    }))
+    })))
 }
 
 pub(super) async fn handle_list_vaults(
@@ -54,31 +52,12 @@ pub(super) async fn handle_list_vaults(
     let cfg = state.serve.cfg.clone();
     let default_id = state.serve.default_vault.id.clone();
     let storage = state.serve.storage.clone();
-    let vaults = tokio::task::spawn_blocking(move || {
-        merged_vaults(&cfg)
-            .into_iter()
-            .map(|v| {
-                let exists = v.path.is_dir();
-                if exists {
-                    let _ = storage.sync_vault(&v);
-                }
-                let active = v.id == default_id;
-                let count = storage.note_count(&v.id).unwrap_or(0);
-                VaultSummary {
-                    id: v.id,
-                    name: v.name,
-                    exists,
-                    path: v.path,
-                    active,
-                    discovered: v.discovered,
-                    open_in_obsidian: v.open_in_obsidian,
-                    note_count: count,
-                }
-            })
-            .collect::<Vec<VaultSummary>>()
+    let vaults = spawn_blocking_api(move || {
+        storage
+            .vault_summaries(&cfg, Some(&default_id))
+            .map_err(|e| ApiError::internal(e.to_string()))
     })
-    .await
-    .unwrap_or_default();
+    .await?;
     Ok(Json(json!({ "ok": true, "vaults": vaults })))
 }
 
@@ -165,12 +144,85 @@ async fn read_note_response(
     let storage = state.serve.storage.clone();
     let note_ref = note_ref.to_string();
     let detail = spawn_blocking_api(move || {
-        storage
-            .load_note_detail(&vault, &note_ref)
-            .map_err(|e| ApiError::not_found(e.to_string()))
+        remote_detail(&storage, &vault, &note_ref).map_err(|e| ApiError::not_found(e.to_string()))
     })
     .await?;
-    Ok(Json(json!({ "ok": true, "note": detail })))
+    let mut payload = json!({ "ok": true, "note": detail });
+    push_warnings(&mut payload, frontmatter_warning(&detail.raw_markdown));
+    Ok(Json(payload))
+}
+
+/// A note's detail for an HTTP client, with vault-relative attachment paths.
+fn remote_detail(
+    storage: &Storage,
+    vault: &VaultProfile,
+    note: &str,
+) -> anyhow::Result<NoteDetail> {
+    let mut detail = storage.load_note_detail(vault, note)?;
+    relativize_note_paths(&mut detail, &vault.path);
+    Ok(detail)
+}
+
+#[derive(Deserialize)]
+pub(super) struct WriteNoteReq {
+    content: String,
+    #[serde(default)]
+    overwrite: bool,
+    if_mtime: Option<i64>,
+    vault: Option<String>,
+}
+
+pub(super) async fn handle_write_append_note(
+    State(state): State<RouterState>,
+    Json(req): Json<WriteNoteReq>,
+) -> Result<Json<Value>, ApiError> {
+    write_note_response(&state, "append", req).await
+}
+
+pub(super) async fn handle_write_note(
+    State(state): State<RouterState>,
+    AxumPath(path): AxumPath<String>,
+    Json(req): Json<WriteNoteReq>,
+) -> Result<Json<Value>, ApiError> {
+    write_note_response(&state, &path, req).await
+}
+
+/// Replaces an existing note's content, as MCP `write_note` does.
+async fn write_note_response(
+    state: &RouterState,
+    note_ref: &str,
+    req: WriteNoteReq,
+) -> Result<Json<Value>, ApiError> {
+    if !req.overwrite {
+        return Err(ApiError::bad_request(
+            "PUT replaces an existing note and requires \"overwrite\": true (POST /api/v1/notes creates a note)",
+        ));
+    }
+    let vault = resolve_req_vault(state, req.vault.as_deref()).await?;
+    let storage = state.serve.storage.clone();
+    let note_ref = note_ref.to_string();
+    let payload = spawn_blocking_api(move || {
+        let _write_lock = vault_write_lock().map_err(|e| ApiError::internal(e.to_string()))?;
+        let rel_path = storage
+            .resolve_note_path(&vault.id, &note_ref)
+            .map_err(|e| ApiError::not_found(e.to_string()))?;
+        let (backup, mtime_ms) = overwrite_note(&vault.path, &rel_path, &req.content, req.if_mtime)
+            .map_err(|e| match e.downcast_ref::<CodedError>().map(|c| c.code) {
+                Some("conflict") => ApiError::conflict(e.to_string()),
+                _ => ApiError::internal(remote_error_message(&e, &vault.path)),
+            })?;
+        let warning = storage.index_saved(&vault, std::slice::from_ref(&rel_path));
+        let mut payload = json!({
+            "ok": true,
+            "rel_path": rel_path,
+            "mtime_ms": mtime_ms,
+            "backup_path": normalize_rel_path(backup.strip_prefix(&vault.path).unwrap_or(&backup)),
+        });
+        push_warnings(&mut payload, warning);
+        Ok(payload)
+    })
+    .await?;
+    Ok(Json(payload))
 }
 
 #[derive(Deserialize)]
@@ -189,7 +241,7 @@ pub(super) async fn handle_create_note(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let vault = resolve_req_vault(&state, req.vault.as_deref()).await?;
     let storage = state.serve.storage.clone();
-    let (rel_path, detail) = spawn_blocking_api(move || {
+    let payload = spawn_blocking_api(move || {
         let _write_lock = vault_write_lock().map_err(|e| ApiError::internal(e.to_string()))?;
         let (rel_path, _) = create_note(
             &vault.path,
@@ -199,15 +251,14 @@ pub(super) async fn handle_create_note(
             &req.tags,
         )
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
-        let _ = storage.sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-        let detail = storage.load_note_detail(&vault, &rel_path).ok();
-        Ok((rel_path, detail))
+        let warning = storage.index_saved(&vault, std::slice::from_ref(&rel_path));
+        let detail = remote_detail(&storage, &vault, &rel_path).ok();
+        let mut payload = json!({ "ok": true, "rel_path": rel_path, "note": detail });
+        push_warnings(&mut payload, warning);
+        Ok(payload)
     })
     .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "ok": true, "rel_path": rel_path, "note": detail })),
-    ))
+    Ok((StatusCode::CREATED, Json(payload)))
 }
 
 #[derive(Deserialize)]
@@ -224,7 +275,7 @@ pub(super) async fn handle_append_note(
 ) -> Result<Json<Value>, ApiError> {
     let vault = resolve_req_vault(&state, req.vault.as_deref()).await?;
     let storage = state.serve.storage.clone();
-    let rel_path = spawn_blocking_api(move || {
+    let payload = spawn_blocking_api(move || {
         let _write_lock = vault_write_lock().map_err(|e| ApiError::internal(e.to_string()))?;
         let rel_path = storage
             .resolve_note_path(&vault.id, &req.note)
@@ -240,11 +291,13 @@ pub(super) async fn handle_append_note(
             Some("invalid_argument") => ApiError::bad_request(e.to_string()),
             _ => ApiError::internal(e.to_string()),
         })?;
-        let _ = storage.sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-        Ok(rel_path)
+        let warning = storage.index_saved(&vault, std::slice::from_ref(&rel_path));
+        let mut payload = json!({ "ok": true, "rel_path": rel_path });
+        push_warnings(&mut payload, warning);
+        Ok(payload)
     })
     .await?;
-    Ok(Json(json!({ "ok": true, "rel_path": rel_path })))
+    Ok(Json(payload))
 }
 
 #[derive(Deserialize)]
@@ -281,14 +334,20 @@ pub(super) async fn handle_daily_note(
         if let Some(text) = req.append.as_deref().filter(|s| !s.trim().is_empty()) {
             append_to_note(&abs_path, text).map_err(|e| ApiError::internal(e.to_string()))?;
         }
-        let _ = storage.sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-        let detail = storage.load_note_detail(&vault, &rel_path).ok();
-        Ok(json!({
+        let warning = storage.index_saved(&vault, std::slice::from_ref(&rel_path));
+        let detail = remote_detail(&storage, &vault, &rel_path).ok();
+        let yaml_warning = detail
+            .as_ref()
+            .and_then(|d| frontmatter_warning(&d.raw_markdown));
+        let mut payload = json!({
             "ok": true,
             "rel_path": rel_path,
             "created": created,
             "note": detail,
-        }))
+        });
+        push_warnings(&mut payload, warning);
+        push_warnings(&mut payload, yaml_warning);
+        Ok(payload)
     })
     .await?;
     Ok(Json(payload))
@@ -476,13 +535,15 @@ pub(super) async fn handle_toggle_task(
                 ApiError::bad_request(msg)
             }
         })?;
-        let _ = storage.sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-        Ok(json!({
+        let warning = storage.index_saved(&vault, std::slice::from_ref(&rel_path));
+        let mut payload = json!({
             "ok": true,
             "rel_path": rel_path,
             "line": req.line,
             "checked": checked,
-        }))
+        });
+        push_warnings(&mut payload, warning);
+        Ok(payload)
     })
     .await?;
     Ok(Json(payload))
@@ -497,16 +558,12 @@ pub(super) async fn handle_reindex(
         .and_then(|v| v.0.get("vault"))
         .and_then(|v| v.as_str());
     let vault = resolve_req_vault_unsynced(&state.serve, vault_spec)?;
-    let started_at = Instant::now();
     let storage = state.serve.storage.clone();
-    let vault_id = vault.id.clone();
     let stats = spawn_blocking_api(move || {
         storage
             .reindex_vault(&vault)
             .map_err(|e| ApiError::internal(e.to_string()))
     })
-    .await;
-    state.sync_gate.record_synced(&vault_id, started_at).await;
-    let stats = stats?;
+    .await?;
     Ok(Json(json!({ "ok": true, "stats": stats })))
 }

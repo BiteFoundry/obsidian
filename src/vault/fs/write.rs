@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -7,10 +8,11 @@ use anyhow::{bail, Context, Result};
 use bitefoundry_runtime::write_atomic_no_follow;
 use chrono::Local;
 
-use super::daily::sanitize_note_filename;
+use super::daily::{new_note_leaf, sanitize_note_filename};
 use super::resolve::normalize_vault_rel_path;
 use super::scan::{
-    is_ignored_dir_name, is_markdown_file_path, new_note_path, safe_vault_path, title_from_rel_path,
+    file_mtime_and_size, is_ignored_dir_name, is_markdown_file_path, new_note_path,
+    safe_vault_path, title_from_rel_path,
 };
 use crate::{
     config::ensure_parent,
@@ -160,27 +162,24 @@ pub fn create_note(
     content: Option<&str>,
     tags: &[String],
 ) -> Result<(String, PathBuf)> {
-    let clean_title = sanitize_note_filename(title);
-    if clean_title.is_empty() {
+    // A title may name sub-folders (`Projects/Plan`); its last segment is the new file name,
+    // where a backslash is a character, not a separator.
+    let (title_dir, leaf) = title.trim().rsplit_once('/').unwrap_or(("", title.trim()));
+    if leaf.trim().is_empty() {
         return Err(CodedError::new("invalid_argument", "Note title cannot be empty").into());
     }
-    let rel_path = match folder.map(str::trim).filter(|f| !f.is_empty()) {
-        Some(f) => {
-            let f_norm = f.replace('\\', "/").trim_matches('/').to_string();
-            if clean_title.to_ascii_lowercase().ends_with(".md") {
-                format!("{f_norm}/{clean_title}")
-            } else {
-                format!("{f_norm}/{clean_title}.md")
-            }
-        }
-        None => {
-            if clean_title.to_ascii_lowercase().ends_with(".md") {
-                clean_title.clone()
-            } else {
-                format!("{clean_title}.md")
-            }
-        }
-    };
+    let mut name = new_note_leaf(&leaf.replace('\\', "_"));
+    if !name.to_ascii_lowercase().ends_with(".md") {
+        name.push_str(".md");
+    }
+    let folder = folder.unwrap_or_default().replace('\\', "/");
+    let title_dir = sanitize_note_filename(title_dir);
+    let rel_path = [folder.as_str(), title_dir.as_str(), name.as_str()]
+        .into_iter()
+        .map(|part| part.trim().trim_matches('/'))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
     let abs_path = new_note_path(vault_root, &rel_path)?;
     let rel_path = super::scan::normalize_rel_path(abs_path.strip_prefix(vault_root)?);
     if abs_path.exists() {
@@ -394,31 +393,106 @@ pub fn update_note_frontmatter(
     Ok(())
 }
 
+/// `.trash/` paths for `rel_path`: the same path, then `<stem>-<timestamp>`, then that name with
+/// `-2`, `-3`, ... so that every trashed or backed-up version keeps its own file.
+fn trash_candidates(vault_root: &Path, rel_path: &str) -> Result<impl Iterator<Item = PathBuf>> {
+    let first = safe_vault_path(vault_root, &format!(".trash/{rel_path}"))?;
+    let stem = first
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("note")
+        .to_string();
+    let ext = first
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("md")
+        .to_string();
+    let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let base = first.clone();
+    let stamped = (1u32..).map(move |n| {
+        let counter = if n == 1 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        base.with_file_name(format!("{stem}-{stamp}{counter}.{ext}"))
+    });
+    Ok(std::iter::once(first).chain(stamped))
+}
+
 /// Moves a note to `<vault>/.trash/` (never permanently unlinking user notes).
 pub fn move_note_to_trash(vault_root: &Path, rel_path: &str) -> Result<PathBuf> {
     let src = safe_vault_path(vault_root, rel_path)?;
     if !src.is_file() {
         bail!("Note not found: {rel_path}");
     }
-    let mut dst = safe_vault_path(vault_root, &format!(".trash/{rel_path}"))?;
-    if dst.exists() {
-        let stem = dst
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("note")
-            .to_string();
-        let ext = dst
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("md")
-            .to_string();
-        let stamp = Local::now().format("%Y%m%d-%H%M%S");
-        dst.set_file_name(format!("{stem}-{stamp}.{ext}"));
-    }
+    let Some(dst) =
+        trash_candidates(vault_root, rel_path)?.find(|path| fs::symlink_metadata(path).is_err())
+    else {
+        unreachable!("trash candidates never run out");
+    };
     ensure_parent(&dst)?;
     fs::rename(&src, &dst)
         .with_context(|| format!("Failed to move {} to .trash/", src.display()))?;
     Ok(dst)
+}
+
+/// Refuses with a `conflict` error when `expected` (a `read_note` `mtime_ms`) is not the note's
+/// current modification time.
+pub fn check_note_mtime(abs_path: &Path, rel_path: &str, expected: Option<i64>) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let (actual, _) = file_mtime_and_size(abs_path);
+    if actual != expected {
+        return Err(CodedError::new(
+            "conflict",
+            format!(
+                "Note '{rel_path}' changed since it was read (if_mtime {expected}, now {actual}). Read it again before writing."
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Replaces the whole content of the existing note `rel_path`; the caller holds
+/// [`vault_write_lock`]. A stale `if_mtime` is refused before anything is written. The current
+/// bytes are copied to a new `.trash/` file before the atomic replace. Returns that backup's path
+/// and the note's new `mtime_ms`.
+pub fn overwrite_note(
+    vault_root: &Path,
+    rel_path: &str,
+    content: &str,
+    if_mtime: Option<i64>,
+) -> Result<(PathBuf, i64)> {
+    let abs_path = safe_vault_path(vault_root, rel_path)?;
+    check_note_mtime(&abs_path, rel_path, if_mtime)?;
+    let original = fs::read(&abs_path)
+        .with_context(|| format!("Failed to read note: {}", abs_path.display()))?;
+    let mut candidates = trash_candidates(vault_root, rel_path)?;
+    let (backup, mut file) = loop {
+        let Some(path) = candidates.next() else {
+            unreachable!("trash candidates never run out");
+        };
+        ensure_parent(&path)?;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => break (path, file),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => {
+                return Err(err).with_context(|| format!("Failed to create {}", path.display()))
+            }
+        }
+    };
+    file.write_all(&original)
+        .and_then(|()| file.sync_all())
+        .with_context(|| format!("Failed to back up the note to {}", backup.display()))?;
+    write_atomic_no_follow(&abs_path, content.as_bytes())?;
+    Ok((backup, file_mtime_and_size(&abs_path).0))
 }
 
 /// Renames/moves a note within the vault.
@@ -459,6 +533,11 @@ pub fn move_note(vault_root: &Path, src_rel: &str, dst_rel: &str) -> Result<Stri
         )
         .into());
     }
+    // The moved note gets a link-safe file name; its folders stay as given.
+    let normalized_dst = match normalized_dst.rsplit_once('/') {
+        Some((dir, leaf)) => format!("{dir}/{}", new_note_leaf(leaf)),
+        None => new_note_leaf(&normalized_dst),
+    };
     let dst = safe_vault_path(vault_root, &normalized_dst).map_err(|err| {
         if err.is::<CodedError>() {
             CodedError::new("invalid_destination", err.to_string()).into()

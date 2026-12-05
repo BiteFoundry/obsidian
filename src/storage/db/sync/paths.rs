@@ -12,10 +12,11 @@ use super::super::{
 };
 use crate::{
     config::VaultProfile,
+    models::IndexStats,
     vault::{
         fs::{
             canonical_rel_path_in_vault, content_sha256_hex, file_mtime_ns_and_size,
-            folder_from_rel_path, has_symlink_component_in_vault, safe_vault_path,
+            folder_from_rel_path, has_symlink_component_in_vault, note_name_key, safe_vault_path,
             title_from_rel_path,
         },
         parser::parse_markdown,
@@ -51,13 +52,41 @@ impl Storage {
         rel_paths: &[String],
         removed_dir_prefixes: &[String],
     ) -> Result<PathSyncOutcome> {
+        self.sync_paths_with_stats(vault, rel_paths, removed_dir_prefixes, true)
+    }
+
+    /// Indexes notes the caller just wrote, like `sync_paths` but without the vault totals.
+    pub fn index_paths(&self, vault: &VaultProfile, rel_paths: &[String]) -> Result<()> {
+        self.sync_paths_with_stats(vault, rel_paths, &[], false)
+            .map(|_| ())
+    }
+
+    /// Indexes notes a request already saved. The save stands either way, so a failure comes
+    /// back as a warning for the response instead of an error.
+    pub fn index_saved(&self, vault: &VaultProfile, rel_paths: &[String]) -> Option<String> {
+        self.index_paths(vault, rel_paths)
+            .err()
+            .map(|err| format!("Saved, but the search index was not updated: {err:#}"))
+    }
+
+    fn sync_paths_with_stats(
+        &self,
+        vault: &VaultProfile,
+        rel_paths: &[String],
+        removed_dir_prefixes: &[String],
+        with_stats: bool,
+    ) -> Result<PathSyncOutcome> {
         let start = Instant::now();
         let vault_id = vault.id.as_str();
         let candidate_paths =
             self.collect_candidate_paths(vault_id, rel_paths, removed_dir_prefixes)?;
 
         if candidate_paths.is_empty() {
-            let stats = self.index_stats(vault, 0, 0, 0, start.elapsed().as_millis() as u64)?;
+            let stats = if with_stats {
+                self.index_stats(vault, 0, 0, 0, start.elapsed().as_millis() as u64)?
+            } else {
+                IndexStats::default()
+            };
             return Ok(PathSyncOutcome {
                 stats,
                 locked_paths: Vec::new(),
@@ -79,6 +108,7 @@ impl Storage {
                 candidate_paths.len(),
                 inspection.locked_paths,
                 start,
+                with_stats,
             );
         }
 
@@ -89,6 +119,7 @@ impl Storage {
             &inspection.live_notes,
             inspection.locked_paths,
             start,
+            with_stats,
         )
     }
 
@@ -156,6 +187,7 @@ impl Storage {
         scanned_count: usize,
         locked_paths: Vec<String>,
         start: Instant,
+        with_stats: bool,
     ) -> Result<PathSyncOutcome> {
         let unchanged = {
             let conn = self
@@ -195,19 +227,24 @@ impl Storage {
             )?;
             1
         };
-        let stats = self.index_stats(
-            vault,
-            scanned_count,
-            updated,
-            0,
-            start.elapsed().as_millis() as u64,
-        )?;
+        let stats = if with_stats {
+            self.index_stats(
+                vault,
+                scanned_count,
+                updated,
+                0,
+                start.elapsed().as_millis() as u64,
+            )?
+        } else {
+            IndexStats::default()
+        };
         Ok(PathSyncOutcome {
             stats,
             locked_paths,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_path_sync_batch(
         &self,
         vault: &VaultProfile,
@@ -216,6 +253,7 @@ impl Storage {
         live_notes: &[LiveNoteDisk],
         locked_paths: Vec<String>,
         start: Instant,
+        with_stats: bool,
     ) -> Result<PathSyncOutcome> {
         let vault_id = vault.id.as_str();
         let mut conn = self
@@ -229,23 +267,14 @@ impl Storage {
         let mut affected_sources: HashSet<String> = HashSet::new();
         let mut affected_targets: HashSet<String> = HashSet::new();
         let mut stem_candidates: HashSet<String> = HashSet::new();
-        let mut resolve_unresolved = false;
 
         for rel in removed_paths {
-            let existed: bool = tx
-                .query_row(
-                    "SELECT 1 FROM notes WHERE vault_id = ?1 AND rel_path = ?2",
-                    params![vault_id, rel],
-                    |_| Ok(true),
-                )
-                .optional()?
-                .unwrap_or(false);
-            if existed {
-                delete_note_in_tx(&tx, vault_id, rel)?;
+            // A deleted note's stem and aliases may now name another note, or fewer of them.
+            if let Some(aliases) = delete_note_in_tx(&tx, vault_id, rel)? {
                 removed_count += 1;
                 affected_targets.insert(rel.clone());
-                stem_candidates.insert(title_from_rel_path(rel).to_ascii_lowercase());
-                resolve_unresolved = true;
+                stem_candidates.insert(note_name_key(rel));
+                insert_alias_names(&mut stem_candidates, &aliases);
             }
         }
 
@@ -306,11 +335,9 @@ impl Storage {
             updated_count += 1;
             affected_sources.insert(note.rel_path.clone());
             if is_new {
-                resolve_unresolved = true;
-                stem_candidates.insert(title.to_ascii_lowercase());
+                stem_candidates.insert(note_name_key(&note.rel_path));
                 insert_alias_names(&mut stem_candidates, &parsed.aliases);
             } else if aliases_changed {
-                resolve_unresolved = true;
                 affected_targets.insert(note.rel_path.clone());
                 let prev: Vec<String> = prev_aliases_json
                     .as_deref()
@@ -327,19 +354,22 @@ impl Storage {
                 vault_id,
                 &affected_sources,
                 &affected_targets,
-                resolve_unresolved,
                 &stem_candidates,
             )?;
         }
 
-        let stats = index_stats_on_conn(
-            &tx,
-            vault,
-            scanned_count,
-            updated_count,
-            removed_count,
-            start.elapsed().as_millis() as u64,
-        )?;
+        let stats = if with_stats {
+            index_stats_on_conn(
+                &tx,
+                vault,
+                scanned_count,
+                updated_count,
+                removed_count,
+                start.elapsed().as_millis() as u64,
+            )?
+        } else {
+            IndexStats::default()
+        };
         tx.commit()?;
 
         Ok(PathSyncOutcome {

@@ -69,8 +69,8 @@ fn parses_hyphen_values_across_free_text_commands() {
         assert!(matches!(
             appended.command,
             Some(Commands::Notes {
-                action: NotesCmd::Append { ref note, ref text, heading: None }
-            }) if note == "Note" && text == sample
+                action: NotesCmd::Append { ref note, ref text, heading: None, .. }
+            }) if note == "Note" && text.as_deref() == Some(sample)
         ));
 
         let replaced = parse(&[
@@ -88,8 +88,8 @@ fn parses_hyphen_values_across_free_text_commands() {
         assert!(matches!(
             replaced.command,
             Some(Commands::Notes {
-                action: NotesCmd::Replace { ref note, ref find, ref replace }
-            }) if note == "Note" && find == sample && replace == sample
+                action: NotesCmd::Replace { ref note, ref find, ref replace, .. }
+            }) if note == "Note" && find.as_deref() == Some(sample) && replace.as_deref() == Some(sample)
         ));
     }
 
@@ -177,7 +177,7 @@ fn preserves_known_flags_missing_values_help_equals_and_positional_separator() {
         replace_eq.command,
         Some(Commands::Notes {
             action: NotesCmd::Replace { ref find, ref replace, .. }
-        }) if find == "--json" && replace == "--help"
+        }) if find.as_deref() == Some("--json") && replace.as_deref() == Some("--help")
     ));
 
     let search_sep = parse(&["search", "--", "--json"]).unwrap();
@@ -201,7 +201,7 @@ fn preserves_known_flags_missing_values_help_equals_and_positional_separator() {
         append_sep.command,
         Some(Commands::Notes {
             action: NotesCmd::Append { ref text, .. }
-        }) if text == "--json"
+        }) if text.as_deref() == Some("--json")
     ));
 
     // Missing values followed by real flags must fail rather than swallow the flag.

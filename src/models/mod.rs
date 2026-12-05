@@ -12,6 +12,22 @@ pub use note::*;
 
 pub const POLL_RETRY_SUMMARY: &str = "Watcher idle — retrying on next interval";
 
+/// Appends to the `warnings` array of a JSON object response (created on first use).
+pub fn push_warnings(payload: &mut serde_json::Value, warnings: impl IntoIterator<Item = String>) {
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    for warning in warnings {
+        if let Some(list) = obj
+            .entry("warnings")
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+            .as_array_mut()
+        {
+            list.push(warning.into());
+        }
+    }
+}
+
 /// Machine-readable error carrying a stable code and optional disambiguation candidates.
 #[derive(Debug, Clone)]
 pub struct CodedError {

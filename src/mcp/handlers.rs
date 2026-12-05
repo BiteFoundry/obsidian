@@ -8,14 +8,16 @@ use serde_json::{json, Value};
 
 use crate::{
     config::VaultProfile,
-    models::{NoteOmittedCounts, TaskFilter, VaultSummary},
+    models::{push_warnings, NoteDetail, NoteOmittedCounts, TaskFilter},
     vault::{
+        frontmatter::frontmatter_warning,
         fs::{
-            append_to_note, append_to_note_under_heading, create_note, ensure_daily_note,
-            file_mtime_and_size, move_note_to_trash, safe_vault_path, toggle_task_at_line_verified,
-            update_note_frontmatter, vault_write_lock,
+            append_to_note, append_to_note_under_heading, check_note_mtime, create_note,
+            ensure_daily_note, file_mtime_and_size, move_note_to_trash, normalize_rel_path,
+            overwrite_note, relativize_note_paths, remote_error_message, safe_vault_path,
+            toggle_task_at_line_verified, update_note_frontmatter, vault_write_lock,
         },
-        merged_vaults, resolve_request_vault_optional,
+        resolve_request_vault_optional,
     },
 };
 
@@ -36,62 +38,70 @@ fn resolve_vault_unsynced(server: &McpServer, args: &Args<'_>) -> Result<VaultPr
 
 fn resolve_vault(server: &McpServer, args: &Args<'_>) -> Result<VaultProfile> {
     let vault = resolve_vault_unsynced(server, args)?;
-    let _ = server.storage.sync_vault(&vault);
+    let _ = server.storage.sync_vault_if_stale(&vault);
     Ok(vault)
+}
+
+/// Response for a note this request saved, with a warning when indexing it failed.
+fn saved(server: &McpServer, vault: &VaultProfile, rel_path: &str, mut payload: Value) -> Value {
+    push_warnings(
+        &mut payload,
+        server.storage.index_saved(vault, &[rel_path.to_string()]),
+    );
+    payload
+}
+
+/// Full note detail; a remote client gets vault-relative attachment paths.
+fn note_detail(server: &McpServer, vault: &VaultProfile, note: &str) -> Result<NoteDetail> {
+    let mut detail = server.storage.load_note_detail(vault, note)?;
+    if server.remote {
+        relativize_note_paths(&mut detail, &vault.path);
+    }
+    Ok(detail)
 }
 
 pub(super) fn dispatch_tool(server: &McpServer, name: &str, raw_args: &Value) -> Result<Value> {
     let args = Args::new(raw_args)?;
+    match dispatch(server, name, &args) {
+        // A remote client sees an error's causes, with vault paths shown relative to the vault.
+        Err(err) if server.remote => match resolve_vault_unsynced(server, &args) {
+            Ok(vault) => Err(anyhow!(remote_error_message(&err, &vault.path))),
+            Err(_) => Err(err),
+        },
+        result => result,
+    }
+}
+
+fn dispatch(server: &McpServer, name: &str, args: &Args<'_>) -> Result<Value> {
     match name {
         "list_vaults" => handle_list_vaults(server),
-        "search_notes" => handle_search_notes(server, &args),
-        "read_note" => handle_read_note(server, &args),
-        "list_notes" => handle_list_notes(server, &args),
-        "create_note" => handle_create_note(server, &args),
-        "append_note" => handle_append_note(server, &args),
-        "replace_note_text" => handle_replace_note_text(server, &args),
-        "update_frontmatter" => handle_update_frontmatter(server, &args),
-        "delete_note" => handle_delete_note(server, &args),
-        "move_note" => handle_move_note(server, &args),
-        "daily_note" => handle_daily_note(server, &args),
-        "get_backlinks" => handle_get_backlinks(server, &args),
-        "get_outgoing_links" => handle_get_outgoing_links(server, &args),
-        "get_local_graph" => handle_get_local_graph(server, &args),
-        "list_tags" => handle_list_tags(server, &args),
-        "find_by_tag" => handle_find_by_tag(server, &args),
-        "list_tasks" => handle_list_tasks(server, &args),
-        "toggle_task" => handle_toggle_task(server, &args),
-        "find_orphans" => handle_find_orphans(server, &args),
-        "reindex_vault" => handle_reindex_vault(server, &args),
+        "search_notes" => handle_search_notes(server, args),
+        "read_note" => handle_read_note(server, args),
+        "list_notes" => handle_list_notes(server, args),
+        "create_note" => handle_create_note(server, args),
+        "append_note" => handle_append_note(server, args),
+        "replace_note_text" => handle_replace_note_text(server, args),
+        "write_note" => handle_write_note(server, args),
+        "update_frontmatter" => handle_update_frontmatter(server, args),
+        "delete_note" => handle_delete_note(server, args),
+        "move_note" => handle_move_note(server, args),
+        "daily_note" => handle_daily_note(server, args),
+        "get_backlinks" => handle_get_backlinks(server, args),
+        "get_outgoing_links" => handle_get_outgoing_links(server, args),
+        "get_local_graph" => handle_get_local_graph(server, args),
+        "list_tags" => handle_list_tags(server, args),
+        "find_by_tag" => handle_find_by_tag(server, args),
+        "list_tasks" => handle_list_tasks(server, args),
+        "toggle_task" => handle_toggle_task(server, args),
+        "find_orphans" => handle_find_orphans(server, args),
+        "reindex_vault" => handle_reindex_vault(server, args),
         other => bail!("Unknown MCP tool: {other}"),
     }
 }
 
 fn handle_list_vaults(server: &McpServer) -> Result<Value> {
-    let vaults: Vec<VaultSummary> = merged_vaults(&server.cfg)
-        .into_iter()
-        .map(|v| {
-            let exists = v.path.is_dir();
-            if exists {
-                let _ = server.storage.sync_vault(&v);
-            }
-            let active = server
-                .default_vault
-                .as_ref()
-                .is_some_and(|dv| v.id == dv.id);
-            let count = server.storage.note_count(&v.id).unwrap_or(0);
-            VaultSummary {
-                id: v.id,
-                name: v.name,
-                exists,
-                path: v.path,
-                active,
-                discovered: v.discovered,
-                open_in_obsidian: v.open_in_obsidian,
-                note_count: count,
-            }
-        })
-        .collect();
+    let active_id = server.default_vault.as_ref().map(|v| v.id.as_str());
+    let vaults = server.storage.vault_summaries(&server.cfg, active_id)?;
     Ok(json!({ "vaults": vaults }))
 }
 
@@ -129,17 +139,19 @@ fn handle_read_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
             .get_note_summary(&vault.id, &content.rel_path)?
             .map(|s| s.frontmatter.keys().cloned().collect())
             .unwrap_or_default();
-        return Ok(json!({
+        let mut payload = json!({
             "rel_path": content.rel_path,
             "title": content.title,
             "raw_markdown": content.raw_markdown,
             "mtime_ms": content.mtime_ms,
             "omitted": mcp_read_note_omitted(counts, &frontmatter_keys),
             "hint": mcp_read_note_hint(&content.rel_path),
-        }));
+        });
+        push_warnings(&mut payload, frontmatter_warning(&content.raw_markdown));
+        return Ok(payload);
     }
-    let detail = server.storage.load_note_detail(&vault, &note)?;
-    Ok(json!({
+    let detail = note_detail(server, &vault, &note)?;
+    let mut payload = json!({
         "rel_path": detail.summary.rel_path,
         "title": detail.summary.title,
         "folder": detail.summary.folder,
@@ -157,7 +169,9 @@ fn handle_read_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
         "images": detail.images,
         "backlinks": detail.backlinks,
         "outgoing_links": detail.outgoing_links,
-    }))
+    });
+    push_warnings(&mut payload, frontmatter_warning(&detail.raw_markdown));
+    Ok(payload)
 }
 
 fn page_limit(args: &Args<'_>) -> Result<usize> {
@@ -206,10 +220,8 @@ fn handle_create_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
         content.as_deref(),
         &tags,
     )?;
-    let _ = server
-        .storage
-        .sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-    Ok(json!({ "created": true, "rel_path": rel_path }))
+    let payload = json!({ "created": true, "rel_path": rel_path });
+    Ok(saved(server, &vault, &rel_path, payload))
 }
 
 fn handle_append_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
@@ -227,10 +239,8 @@ fn handle_append_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
         Some(h) => append_to_note_under_heading(&abs, &text, h)?,
         None => append_to_note(&abs, &text)?,
     }
-    let _ = server
-        .storage
-        .sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-    Ok(json!({ "appended": true, "rel_path": rel_path }))
+    let payload = json!({ "appended": true, "rel_path": rel_path });
+    Ok(saved(server, &vault, &rel_path, payload))
 }
 
 fn handle_replace_note_text(server: &McpServer, args: &Args<'_>) -> Result<Value> {
@@ -242,12 +252,41 @@ fn handle_replace_note_text(server: &McpServer, args: &Args<'_>) -> Result<Value
     let replace = args
         .optional_text("replace")?
         .ok_or_else(|| anyhow!("Missing required string argument 'replace'"))?;
+    let if_mtime = args.optional_i64("if_mtime")?;
     let _write_lock = vault_write_lock()?;
+    let rel_path = server.storage.resolve_note_path(&vault.id, &note)?;
+    check_note_mtime(
+        &safe_vault_path(&vault.path, &rel_path)?,
+        &rel_path,
+        if_mtime,
+    )?;
     Ok(serde_json::to_value(
         server
             .storage
-            .replace_note_text(&vault, &note, &find, &replace)?,
+            .replace_note_text(&vault, &rel_path, &find, &replace)?,
     )?)
+}
+
+fn handle_write_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
+    let vault = resolve_vault(server, args)?;
+    let note = args.required_str("note")?;
+    let content = args
+        .optional_text("content")?
+        .ok_or_else(|| anyhow!("Missing required string argument 'content'"))?;
+    if args.optional_bool("overwrite")? != Some(true) {
+        bail!("write_note replaces an existing note and requires overwrite: true (create_note makes a new note)");
+    }
+    let if_mtime = args.optional_i64("if_mtime")?;
+    let _write_lock = vault_write_lock()?;
+    let rel_path = server.storage.resolve_note_path(&vault.id, &note)?;
+    let (backup, mtime_ms) = overwrite_note(&vault.path, &rel_path, &content, if_mtime)?;
+    let payload = json!({
+        "written": true,
+        "rel_path": rel_path,
+        "mtime_ms": mtime_ms,
+        "backup_path": normalize_rel_path(backup.strip_prefix(&vault.path).unwrap_or(&backup)),
+    });
+    Ok(saved(server, &vault, &rel_path, payload))
 }
 
 fn handle_update_frontmatter(server: &McpServer, args: &Args<'_>) -> Result<Value> {
@@ -261,18 +300,18 @@ fn handle_update_frontmatter(server: &McpServer, args: &Args<'_>) -> Result<Valu
     for (k, v) in properties {
         map.insert(k.clone(), v.clone());
     }
+    let if_mtime = args.optional_i64("if_mtime")?;
     let _write_lock = vault_write_lock()?;
     let rel_path = server.storage.resolve_note_path(&vault.id, &note)?;
     let abs = safe_vault_path(&vault.path, &rel_path)?;
+    check_note_mtime(&abs, &rel_path, if_mtime)?;
     update_note_frontmatter(&abs, &map)?;
-    let _ = server
-        .storage
-        .sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-    Ok(json!({
+    let payload = json!({
         "updated": true,
         "rel_path": rel_path,
         "keys": map.keys().collect::<Vec<_>>(),
-    }))
+    });
+    Ok(saved(server, &vault, &rel_path, payload))
 }
 
 fn handle_delete_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
@@ -284,21 +323,22 @@ fn handle_delete_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     let _write_lock = vault_write_lock()?;
     let rel_path = server.storage.resolve_note_path(&vault.id, &note)?;
     let trashed = move_note_to_trash(&vault.path, &rel_path)?;
-    let _ = server
-        .storage
-        .sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-    Ok(json!({
+    let trash_path = match trashed.strip_prefix(&vault.path) {
+        Ok(rel) if server.remote => normalize_rel_path(rel),
+        _ => trashed.to_string_lossy().into_owned(),
+    };
+    let payload = json!({
         "deleted": true,
         "rel_path": rel_path,
-        "trash_path": trashed.to_string_lossy(),
-    }))
+        "trash_path": trash_path,
+    });
+    Ok(saved(server, &vault, &rel_path, payload))
 }
 
 fn handle_move_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     let src = args.required_str("src")?;
     let dst = args.required_text("dst")?;
-    let vault = resolve_vault_unsynced(server, args)?;
-    server.storage.sync_vault(&vault)?;
+    let vault = resolve_vault(server, args)?;
     let _write_lock = vault_write_lock()?;
     let moved = server.storage.move_note_with_links(&vault, &src, &dst)?;
     Ok(serde_json::to_value(moved)?)
@@ -316,19 +356,20 @@ fn handle_daily_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     } else {
         Some(fs::read(&abs)?)
     };
-    let synced = server
+    let index_warning = server
         .storage
-        .sync_paths(&vault, std::slice::from_ref(&rel_path), &[])
-        .is_ok();
+        .index_saved(&vault, std::slice::from_ref(&rel_path));
     let Some(raw_bytes) = raw_bytes else {
-        return Ok(json!({
+        let mut payload = json!({
             "rel_path": rel_path,
             "created": created,
             "appended": true,
             "hint": mcp_read_note_hint(&rel_path),
-        }));
+        });
+        push_warnings(&mut payload, index_warning);
+        return Ok(payload);
     };
-    let counts = if synced {
+    let counts = if index_warning.is_none() {
         server
             .storage
             .note_omitted_counts(&vault.id, &rel_path)
@@ -338,7 +379,8 @@ fn handle_daily_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     };
     let raw_markdown = String::from_utf8(raw_bytes)
         .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-    Ok(json!({
+    let yaml_warning = frontmatter_warning(&raw_markdown);
+    let mut payload = json!({
         "rel_path": rel_path,
         "created": created,
         "raw_markdown": raw_markdown,
@@ -347,7 +389,10 @@ fn handle_daily_note(server: &McpServer, args: &Args<'_>) -> Result<Value> {
             &["title", "mtime_ms", "folder", "frontmatter", "word_count"],
         ),
         "hint": mcp_read_note_hint(&rel_path),
-    }))
+    });
+    push_warnings(&mut payload, index_warning);
+    push_warnings(&mut payload, yaml_warning);
+    Ok(payload)
 }
 
 fn handle_get_backlinks(server: &McpServer, args: &Args<'_>) -> Result<Value> {
@@ -451,10 +496,8 @@ fn handle_toggle_task(server: &McpServer, args: &Args<'_>) -> Result<Value> {
     }
     let checked =
         toggle_task_at_line_verified(&abs, line, expected_text.as_deref(), expected_checked)?;
-    let _ = server
-        .storage
-        .sync_paths(&vault, std::slice::from_ref(&rel_path), &[]);
-    Ok(json!({ "rel_path": rel_path, "line": line, "checked": checked }))
+    let payload = json!({ "rel_path": rel_path, "line": line, "checked": checked });
+    Ok(saved(server, &vault, &rel_path, payload))
 }
 
 fn handle_find_orphans(server: &McpServer, args: &Args<'_>) -> Result<Value> {
@@ -488,7 +531,7 @@ fn read_note_projected(
         )
     });
     let detail = if needs_detail {
-        Some(server.storage.load_note_detail(vault, &rel_path)?)
+        Some(note_detail(server, vault, &rel_path)?)
     } else {
         None
     };
@@ -614,7 +657,16 @@ fn read_note_projected(
         obj.insert("missing_fields".into(), json!(missing_fields));
     }
 
-    Ok(Value::Object(obj))
+    // Without the loaded note, only its file is read to check the frontmatter.
+    let yaml_warning = match &detail {
+        Some(d) => frontmatter_warning(&d.raw_markdown),
+        None => fs::read_to_string(safe_vault_path(&vault.path, &rel_path)?)
+            .ok()
+            .and_then(|raw| frontmatter_warning(&raw)),
+    };
+    let mut payload = Value::Object(obj);
+    push_warnings(&mut payload, yaml_warning);
+    Ok(payload)
 }
 
 fn lookup_frontmatter_key<'a>(

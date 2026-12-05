@@ -5,26 +5,35 @@ use std::collections::{HashMap, HashSet};
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 
+use super::VaultPathsAndAliases;
 use crate::{
     config::VaultProfile,
     models::{IndexStats, ParsedNote},
-    vault::fs::{extract_local_markdown_note_link, title_from_rel_path, VaultLinkIndex},
+    vault::fs::{
+        extract_local_markdown_note_link, markdown_target_key, note_name_key, wikilink_target_key,
+        VaultLinkIndex,
+    },
 };
 
 pub(super) fn decode_utf8_lossy(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
+/// Deletes every row of a note. Returns its aliases when it was indexed.
 pub(super) fn delete_note_in_tx(
     tx: &rusqlite::Transaction<'_>,
     vault_id: &str,
     rel_path: &str,
-) -> Result<()> {
-    let deleted_rowid: Option<i64> = tx
-        .prepare_cached("DELETE FROM notes WHERE vault_id = ?1 AND rel_path = ?2 RETURNING rowid")?
-        .query_row(params![vault_id, rel_path], |r| r.get(0))
+) -> Result<Option<Vec<String>>> {
+    let deleted: Option<(i64, String)> = tx
+        .prepare_cached(
+            "DELETE FROM notes WHERE vault_id = ?1 AND rel_path = ?2 RETURNING rowid, aliases_json",
+        )?
+        .query_row(params![vault_id, rel_path], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     tx.prepare_cached("DELETE FROM links WHERE vault_id = ?1 AND source_path = ?2")?
+        .execute(params![vault_id, rel_path])?;
+    tx.prepare_cached("DELETE FROM note_aliases WHERE vault_id = ?1 AND note_path = ?2")?
         .execute(params![vault_id, rel_path])?;
     tx.prepare_cached("DELETE FROM tags WHERE vault_id = ?1 AND note_path = ?2")?
         .execute(params![vault_id, rel_path])?;
@@ -32,11 +41,14 @@ pub(super) fn delete_note_in_tx(
         .execute(params![vault_id, rel_path])?;
     tx.prepare_cached("DELETE FROM tasks WHERE vault_id = ?1 AND note_path = ?2")?
         .execute(params![vault_id, rel_path])?;
-    if let Some(rowid) = deleted_rowid {
-        tx.prepare_cached("DELETE FROM notes_fts WHERE rowid = ?1")?
-            .execute(params![rowid])?;
-    }
-    Ok(())
+    let Some((rowid, aliases_json)) = deleted else {
+        return Ok(None);
+    };
+    tx.prepare_cached("DELETE FROM notes_fts WHERE rowid = ?1")?
+        .execute(params![rowid])?;
+    Ok(Some(
+        serde_json::from_str(&aliases_json).unwrap_or_default(),
+    ))
 }
 
 pub(super) fn index_stats_on_conn(
@@ -191,152 +203,136 @@ pub(super) fn resolve_all_links_in_tx(
     Ok(())
 }
 
+type LinkRow = (i64, String, String, String, Option<String>, Option<String>);
+
+/// Re-resolves the links a change can affect: those of `affected_sources`, those resolved to
+/// `affected_targets`, and, resolved or not, every link keyed by one of `names` (the file stems
+/// and aliases of notes that appeared, disappeared or changed aliases). Each link is looked up
+/// among the notes sharing its key, so the cost follows the links touched, not the vault size.
 pub(super) fn resolve_affected_links_in_tx(
     tx: &rusqlite::Transaction<'_>,
     vault_id: &str,
     affected_sources: &HashSet<String>,
     affected_targets: &HashSet<String>,
-    resolve_unresolved: bool,
-    stem_candidates: &HashSet<String>,
+    names: &HashSet<String>,
 ) -> Result<()> {
-    if affected_sources.is_empty()
-        && affected_targets.is_empty()
-        && !resolve_unresolved
-        && stem_candidates.is_empty()
-    {
+    let mut seen_link_ids: HashSet<i64> = HashSet::new();
+    let mut link_rows: Vec<LinkRow> = Vec::new();
+    for (column, values) in [
+        ("source_path", affected_sources),
+        ("target_resolved_path", affected_targets),
+        ("target_key", names),
+    ] {
+        if values.is_empty() {
+            continue;
+        }
+        let mut stmt = tx.prepare_cached(&format!(
+            "SELECT id, source_path, target_raw, link_kind, target_resolved_path, target_key
+             FROM links WHERE vault_id = ?1 AND {column} = ?2"
+        ))?;
+        for value in values {
+            let rows = stmt.query_map(params![vault_id, value], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?;
+            for r in rows {
+                let row: LinkRow = r?;
+                if seen_link_ids.insert(row.0) {
+                    link_rows.push(row);
+                }
+            }
+        }
+    }
+    if link_rows.is_empty() {
         return Ok(());
     }
 
-    let mut all_paths: Vec<String> = Vec::new();
-    let mut aliases_by_path: HashMap<String, Vec<String>> = HashMap::new();
-    {
-        let mut stmt =
-            tx.prepare_cached("SELECT rel_path, aliases_json FROM notes WHERE vault_id = ?1")?;
-        let rows = stmt.query_map(params![vault_id], |r| {
+    let keys: HashSet<String> = link_rows.iter().filter_map(|row| row.5.clone()).collect();
+    let (paths, aliases) = notes_matching_keys(tx, vault_id, &keys)?;
+    let index = VaultLinkIndex::build(&paths, &aliases);
+    let mut upd = tx.prepare_cached("UPDATE links SET target_resolved_path = ?1 WHERE id = ?2")?;
+    for (id, source_path, target_raw, link_kind, prev_resolved, _) in link_rows {
+        let resolved = if link_kind == "markdown" {
+            index.resolve_markdown_link(&target_raw, &source_path)
+        } else {
+            index.resolve_wikilink(&target_raw, &source_path)
+        };
+        if resolved != prev_resolved {
+            upd.execute(params![resolved, id])?;
+        }
+    }
+    Ok(())
+}
+
+/// Paths and aliases of the notes whose [`note_name_key`] or alias is one of `keys`: every note a
+/// link or note reference with those keys can match, so resolving against them gives the answer
+/// the whole vault would.
+pub(super) fn notes_matching_keys(
+    conn: &Connection,
+    vault_id: &str,
+    keys: &HashSet<String>,
+) -> Result<VaultPathsAndAliases> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT rel_path, aliases_json FROM notes WHERE vault_id = ?1 AND stem_lower = ?2
+         UNION
+         SELECT n.rel_path, n.aliases_json FROM note_aliases a
+         JOIN notes n ON n.vault_id = a.vault_id AND n.rel_path = a.note_path
+         WHERE a.vault_id = ?1 AND a.alias_lower = ?2",
+    )?;
+    let (mut paths, mut aliases_by_path) = VaultPathsAndAliases::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    for key in keys {
+        let rows = stmt.query_map(params![vault_id, key], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         for r in rows {
             let (rp, aj) = r?;
+            if !seen.insert(rp.clone()) {
+                continue;
+            }
             if aj != "[]" {
                 let aliases: Vec<String> = serde_json::from_str(&aj).unwrap_or_default();
                 if !aliases.is_empty() {
                     aliases_by_path.insert(rp.clone(), aliases);
                 }
             }
-            all_paths.push(rp);
+            paths.push(rp);
         }
     }
+    Ok((paths, aliases_by_path))
+}
 
-    // A name in `stem_candidates` may now resolve differently, so revisit every link that points
-    // at a note carrying that name, either as its file stem or as one of its aliases. Without
-    // the alias half, `[[Foo]]` resolved through an alias would keep its old target after
-    // `Foo.md` (or a second note with the alias `Foo`) appears.
-    let mut target_set = affected_targets.clone();
-    if !stem_candidates.is_empty() {
-        for rp in &all_paths {
-            let by_stem = stem_candidates.contains(&title_from_rel_path(rp).to_ascii_lowercase());
-            let by_alias = || {
-                aliases_by_path.get(rp).is_some_and(|aliases| {
-                    aliases
-                        .iter()
-                        .any(|a| stem_candidates.contains(&a.trim().to_ascii_lowercase()))
-                })
-            };
-            if by_stem || by_alias() {
-                target_set.insert(rp.clone());
-            }
-        }
-    }
-
-    let mut seen_link_ids: HashSet<i64> = HashSet::new();
-    let mut link_rows: Vec<(i64, String, String, String, Option<String>)> = Vec::new();
-
-    if !affected_sources.is_empty() {
-        let mut stmt = tx.prepare_cached(
-            "SELECT id, source_path, target_raw, link_kind, target_resolved_path
-             FROM links WHERE vault_id = ?1 AND source_path = ?2",
-        )?;
-        for src in affected_sources {
-            let rows = stmt.query_map(params![vault_id, src], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                ))
-            })?;
-            for r in rows {
-                let (id, source_path, target_raw, link_kind, prev_resolved) = r?;
-                if seen_link_ids.insert(id) {
-                    link_rows.push((id, source_path, target_raw, link_kind, prev_resolved));
-                }
-            }
-        }
-    }
-
-    if !target_set.is_empty() {
-        let mut stmt = tx.prepare_cached(
-            "SELECT id, source_path, target_raw, link_kind, target_resolved_path
-             FROM links WHERE vault_id = ?1 AND target_resolved_path = ?2",
-        )?;
-        for tgt in &target_set {
-            let rows = stmt.query_map(params![vault_id, tgt], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                ))
-            })?;
-            for r in rows {
-                let (id, source_path, target_raw, link_kind, prev_resolved) = r?;
-                if seen_link_ids.insert(id) {
-                    link_rows.push((id, source_path, target_raw, link_kind, prev_resolved));
-                }
-            }
-        }
-    }
-
-    if resolve_unresolved {
-        let mut stmt = tx.prepare_cached(
-            "SELECT id, source_path, target_raw, link_kind, target_resolved_path
-             FROM links WHERE vault_id = ?1 AND target_resolved_path IS NULL",
-        )?;
-        let rows = stmt.query_map(params![vault_id], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, Option<String>>(4)?,
-            ))
-        })?;
-        for r in rows {
-            let (id, source_path, target_raw, link_kind, prev_resolved) = r?;
-            if seen_link_ids.insert(id) {
-                link_rows.push((id, source_path, target_raw, link_kind, prev_resolved));
-            }
-        }
-    }
-
-    if !link_rows.is_empty() {
-        let index = VaultLinkIndex::build(&all_paths, &aliases_by_path);
-        let mut upd =
-            tx.prepare_cached("UPDATE links SET target_resolved_path = ?1 WHERE id = ?2")?;
-        for (id, source_path, target_raw, link_kind, prev_resolved) in link_rows {
-            let resolved = if link_kind == "markdown" {
-                index.resolve_markdown_link(&target_raw, &source_path)
-            } else {
-                index.resolve_wikilink(&target_raw, &source_path)
-            };
-            if resolved != prev_resolved {
-                upd.execute(params![resolved, id])?;
-            }
-        }
+/// Records a note's aliases as lookups compare them (trimmed, ASCII-lower-cased).
+pub(super) fn insert_note_aliases(
+    conn: &Connection,
+    vault_id: &str,
+    rel_path: &str,
+    aliases: &[String],
+) -> Result<()> {
+    let mut names = HashSet::new();
+    insert_alias_names(&mut names, aliases);
+    let mut ins = conn.prepare_cached(
+        "INSERT OR IGNORE INTO note_aliases (vault_id, alias_lower, note_path) VALUES (?1, ?2, ?3)",
+    )?;
+    for name in names {
+        ins.execute(params![vault_id, name, rel_path])?;
     }
     Ok(())
+}
+
+/// [`note_name_key`] of the notes a stored link can resolve to.
+pub(super) fn link_target_key(link_kind: &str, target_raw: &str) -> Option<String> {
+    if link_kind == "markdown" {
+        markdown_target_key(target_raw)
+    } else {
+        wikilink_target_key(target_raw)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -363,8 +359,9 @@ pub(super) fn upsert_note_in_tx(
         .prepare_cached(
             "INSERT INTO notes (
                 vault_id, rel_path, title, folder, frontmatter_json, aliases_json,
-                body_plain, word_count, mtime_ms, mtime_ns, size_bytes, content_hash, is_bookmarked
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                body_plain, word_count, mtime_ms, mtime_ns, size_bytes, content_hash, is_bookmarked,
+                stem_lower
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(vault_id, rel_path) DO UPDATE SET
                 title = excluded.title,
                 folder = excluded.folder,
@@ -393,17 +390,23 @@ pub(super) fn upsert_note_in_tx(
                 size_bytes,
                 content_hash,
                 i64::from(is_bookmarked),
+                note_name_key(rel_path),
             ],
             |r| r.get(0),
         )?;
+
+    tx.prepare_cached("DELETE FROM note_aliases WHERE vault_id = ?1 AND note_path = ?2")?
+        .execute(params![vault_id, rel_path])?;
+    insert_note_aliases(tx, vault_id, rel_path, &parsed.aliases)?;
 
     tx.prepare_cached("DELETE FROM links WHERE vault_id = ?1 AND source_path = ?2")?
         .execute(params![vault_id, rel_path])?;
     if !parsed.wikilinks.is_empty() {
         let mut ins_wl = tx.prepare_cached(
             "INSERT INTO links (
-                vault_id, source_path, target_raw, target_resolved_path, alias, heading, is_embed, link_kind
-             ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, 'wikilink')",
+                vault_id, source_path, target_raw, target_resolved_path, alias, heading, is_embed,
+                link_kind, target_key
+             ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, 'wikilink', ?7)",
         )?;
         for wl in &parsed.wikilinks {
             ins_wl.execute(params![
@@ -413,14 +416,16 @@ pub(super) fn upsert_note_in_tx(
                 wl.alias,
                 wl.heading,
                 i64::from(wl.is_embed),
+                wikilink_target_key(&wl.target_raw),
             ])?;
         }
     }
     if !parsed.md_links.is_empty() {
         let mut ins_ml = tx.prepare_cached(
             "INSERT INTO links (
-                vault_id, source_path, target_raw, target_resolved_path, alias, heading, is_embed, link_kind
-             ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, 0, 'markdown')",
+                vault_id, source_path, target_raw, target_resolved_path, alias, heading, is_embed,
+                link_kind, target_key
+             ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, 0, 'markdown', ?6)",
         )?;
         for ml in &parsed.md_links {
             if ml.is_image {
@@ -428,7 +433,8 @@ pub(super) fn upsert_note_in_tx(
             }
             if let Some((target_raw, heading)) = extract_local_markdown_note_link(&ml.url) {
                 let alias = (!ml.label.trim().is_empty()).then(|| ml.label.trim().to_string());
-                ins_ml.execute(params![vault_id, rel_path, target_raw, alias, heading])?;
+                let key = markdown_target_key(&target_raw);
+                ins_ml.execute(params![vault_id, rel_path, target_raw, alias, heading, key])?;
             }
         }
     }

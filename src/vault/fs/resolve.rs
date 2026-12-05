@@ -5,9 +5,9 @@ use std::{
 };
 
 use super::links::VaultLinkIndex;
-use super::scan::{folder_from_rel_path, is_html_file_path, IGNORED_DIRS};
+use super::scan::{folder_from_rel_path, is_html_file_path, normalize_rel_path, IGNORED_DIRS};
 use crate::{
-    models::{InlineSpan, NoteBlock, NoteImageRef, ParsedNote},
+    models::{InlineSpan, NoteBlock, NoteDetail, NoteImageRef, ParsedNote},
     vault::parser::{is_image_target, mime_type_for_path},
 };
 pub(super) fn normalize_vault_rel_path(base_folder: &str, raw_path: &str) -> Option<String> {
@@ -487,6 +487,47 @@ fn hydrate_blocks(
             _ => {}
         }
     }
+}
+
+/// Rewrites a loaded note's attachment paths for a remote client: vault-relative `/` paths, and
+/// no path for a file outside the vault.
+pub(crate) fn relativize_note_paths(detail: &mut NoteDetail, vault_root: &Path) {
+    let relative = |path: &Path| {
+        let rel = path.strip_prefix(vault_root).ok()?;
+        Some(PathBuf::from(normalize_rel_path(rel)))
+    };
+    detail
+        .images
+        .retain_mut(|image| match relative(&image.abs_path) {
+            Some(rel) => {
+                image.abs_path = rel;
+                true
+            }
+            None => false,
+        });
+    relativize_blocks(&mut detail.parsed.blocks, &relative);
+}
+
+fn relativize_blocks(blocks: &mut [NoteBlock], relative: &dyn Fn(&Path) -> Option<PathBuf>) {
+    for block in blocks {
+        match block {
+            NoteBlock::Callout {
+                body_blocks: blocks,
+                ..
+            }
+            | NoteBlock::Blockquote { blocks, .. } => relativize_blocks(blocks, relative),
+            NoteBlock::ImageEmbed { resolved_path, .. } => {
+                *resolved_path = resolved_path.as_deref().and_then(relative);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// An error with its causes for a remote client, paths inside the vault shown relative to it.
+pub(crate) fn remote_error_message(err: &anyhow::Error, vault_root: &Path) -> String {
+    let prefix = format!("{}{}", vault_root.display(), std::path::MAIN_SEPARATOR);
+    format!("{err:#}").replace(&prefix, "")
 }
 
 fn resolve_spans(spans: &mut [InlineSpan], source_rel: &str, index: &VaultLinkIndex) {

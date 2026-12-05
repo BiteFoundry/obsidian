@@ -1252,8 +1252,19 @@ fn search_dsl_non_ascii_filters_match_stored_case() {
     assert_eq!(q("plain -tag:Ärger -path:Über"), ["Other.md", "Third.md"]);
 }
 
+fn query_plan(conn: &rusqlite::Connection, sql: &str) -> String {
+    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let args = vec!["v"; stmt.parameter_count()];
+    let plan: Vec<String> = stmt
+        .query_map(rusqlite::params_from_iter(args), |r| r.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    plan.join(" | ")
+}
+
 #[test]
-fn v3_index_opens_as_v4_with_notes_sort_index() {
+fn v3_index_opens_as_v5_with_notes_sort_index() {
     let tmp = tempfile::tempdir().unwrap();
     let db_path = tmp.path().join("index.db");
     drop(Storage::open(&db_path).unwrap());
@@ -1275,22 +1286,115 @@ fn v3_index_opens_as_v4_with_notes_sort_index() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     assert!(has_index);
 
-    let plan: Vec<String> = conn
-        .prepare(
-            "EXPLAIN QUERY PLAN SELECT rel_path FROM notes WHERE vault_id = ?1
-             ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC",
-        )
-        .unwrap()
-        .query_map(["v"], |r| r.get(3))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    let plan = plan.join(" | ");
+    let plan = query_plan(
+        &conn,
+        "SELECT rel_path FROM notes WHERE vault_id = ?1
+         ORDER BY LOWER(folder) ASC, LOWER(title) ASC, rel_path ASC",
+    );
     assert!(plan.contains("idx_notes_vault_sort"), "{plan}");
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    for (sql, index) in [
+        (
+            "SELECT id FROM links WHERE vault_id = ?1 AND target_key = ?2",
+            "idx_links_target_key (vault_id=? AND target_key=?)",
+        ),
+        (
+            "SELECT rel_path FROM notes WHERE vault_id = ?1 AND stem_lower = ?2",
+            "idx_notes_stem (vault_id=? AND stem_lower=?)",
+        ),
+        (
+            "SELECT note_path FROM note_aliases WHERE vault_id = ?1 AND alias_lower = ?2",
+            "(vault_id=? AND alias_lower=?)",
+        ),
+    ] {
+        let plan = query_plan(&conn, sql);
+        assert!(plan.contains(index), "{plan}");
+    }
+}
+
+#[test]
+fn v4_index_upgrades_once_and_resolves_before_any_rescan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("vault");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("Holder.md"),
+        "---\naliases: [Codename]\n---\n# Holder\n",
+    )
+    .unwrap();
+    fs::write(root.join("Plan.Md"), "# Plan\n").unwrap();
+    fs::write(
+        root.join("Src.md"),
+        "[[Codename]] [[Later]] [md](Later.md)\n",
+    )
+    .unwrap();
+    let vault = vault_from_dir(&root, Some("v4"));
+    let db_path = tmp.path().join("index.db");
+    let storage = Storage::open(&db_path).unwrap();
+    storage.sync_vault(&vault).unwrap();
+    drop(storage);
+
+    // Strip what v5 added, leaving the tables and rows a 0.7 index holds.
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX idx_notes_stem; DROP INDEX idx_links_target_key; DROP TABLE note_aliases;
+             ALTER TABLE notes DROP COLUMN stem_lower; ALTER TABLE links DROP COLUMN target_key;
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
+
+    // Names, aliases and link keys come from the stored rows: no scan reads the vault.
+    let storage = Storage::open(&db_path).unwrap();
+    assert_eq!(
+        storage.resolve_note_path(&vault.id, "codename").unwrap(),
+        "Holder.md"
+    );
+    assert_eq!(
+        storage.resolve_note_path(&vault.id, "plan").unwrap(),
+        "Plan.Md"
+    );
+    fs::write(root.join("Later.md"), "# Later\n").unwrap();
+    storage
+        .index_paths(&vault, &["Later.md".to_string()])
+        .unwrap();
+    assert_eq!(
+        obs12_link_snapshot(&storage, &vault.id),
+        [
+            ("Src.md".into(), "Codename".into(), Some("Holder.md".into())),
+            ("Src.md".into(), "Later".into(), Some("Later.md".into())),
+            ("Src.md".into(), "Later.md".into(), Some("Later.md".into())),
+        ]
+    );
+    assert_eq!(storage.full_scan_count(), 0);
+
+    // The upgrade runs once: reopening keeps a row its backfill would have dropped.
+    storage
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO note_aliases VALUES (?1, 'kept', 'Src.md')",
+            params![vault.id],
+        )
+        .unwrap();
+    drop(storage);
+    let storage = Storage::open(&db_path).unwrap();
+    let conn = storage.read_conn().unwrap();
+    let kept: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM note_aliases WHERE alias_lower = 'kept'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!((kept, version), (1, 5));
 }
 
 #[test]
@@ -1346,4 +1450,204 @@ fn task_page_cursor_walk_matches_filtered_task_list() {
             "{filter:?} {note:?}"
         );
     }
+}
+
+#[test]
+fn unwatched_vault_rescans_once_per_second_counted_from_a_successful_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("Later");
+    let vault = vault_from_dir(&root, Some("Later"));
+    let storage = Storage::open_in_memory().unwrap();
+
+    // A failed scan leaves no timestamp, so the next request scans again.
+    assert!(storage.sync_vault_if_stale(&vault).is_err());
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("A.md"), "# A\n").unwrap();
+    storage.sync_vault_if_stale(&vault).unwrap();
+    assert_eq!(storage.note_count(&vault.id).unwrap(), 1);
+
+    // Right after a successful scan, requests reuse the index.
+    fs::write(root.join("B.md"), "# B\n").unwrap();
+    storage.sync_vault_if_stale(&vault).unwrap();
+    assert_eq!(storage.note_count(&vault.id).unwrap(), 1);
+    assert_eq!(storage.full_scan_count(), 2);
+
+    // An explicit reindex always scans; requests never scan a vault a watcher keeps current.
+    storage.reindex_vault(&vault).unwrap();
+    assert_eq!(storage.note_count(&vault.id).unwrap(), 2);
+    storage.set_watched(&vault.id, true);
+    fs::write(root.join("C.md"), "# C\n").unwrap();
+    storage.sync_vault_if_stale(&vault).unwrap();
+    assert_eq!(storage.full_scan_count(), 3);
+}
+
+#[test]
+fn creating_a_note_reads_only_the_links_named_after_it() {
+    use rusqlite::ffi;
+    use std::{
+        cell::Cell,
+        ffi::{c_int, c_uint, c_void, CStr},
+        ptr,
+    };
+
+    unsafe extern "C" fn sum_link_lookup_steps(
+        _: c_uint,
+        context: *mut c_void,
+        statement: *mut c_void,
+        _: *mut c_void,
+    ) -> c_int {
+        // SQLITE_TRACE_PROFILE supplies the finished statement and the registered context.
+        unsafe {
+            let stmt = statement.cast::<ffi::sqlite3_stmt>();
+            let sql = ffi::sqlite3_sql(stmt);
+            if !sql.is_null()
+                && CStr::from_ptr(sql)
+                    .to_bytes()
+                    .windows(6)
+                    .any(|w| w == b" links")
+            {
+                let steps = &*context.cast::<Cell<i64>>();
+                let ran = ffi::sqlite3_stmt_status(stmt, ffi::SQLITE_STMTSTATUS_VM_STEP, 1);
+                steps.set(steps.get() + i64::from(ran));
+            }
+        }
+        0
+    }
+
+    // Declared first so it outlives both connections that report into it.
+    let steps = Cell::new(0i64);
+    let seed = |root: &Path, sources: usize| {
+        for i in 0..sources {
+            fs::write(root.join(format!("Src{i:04}.md")), "[[link]]\n").unwrap();
+        }
+        let vault = vault_from_dir(root, Some("keyed"));
+        let storage = Storage::open_in_memory().unwrap();
+        storage.sync_vault(&vault).unwrap();
+        let conn = storage.conn.lock().unwrap();
+        // Statements cached by the first index carry its step counts; start from fresh ones.
+        conn.flush_prepared_statement_cache();
+        // The callback runs synchronously on this connection, which drops before `steps`.
+        assert_eq!(
+            unsafe {
+                ffi::sqlite3_trace_v2(
+                    conn.handle(),
+                    ffi::SQLITE_TRACE_PROFILE as c_uint,
+                    Some(sum_link_lookup_steps),
+                    ptr::from_ref(&steps).cast_mut().cast(),
+                )
+            },
+            ffi::SQLITE_OK
+        );
+        drop(conn);
+        (vault, storage)
+    };
+    let create = |vault: &crate::config::VaultProfile, storage: &Storage, name: &str| {
+        steps.set(0);
+        fs::write(vault.path.join(format!("{name}.md")), "# New\n").unwrap();
+        storage.index_paths(vault, &[format!("{name}.md")]).unwrap();
+        steps.get()
+    };
+
+    let one = tempfile::tempdir().unwrap();
+    let thousand = tempfile::tempdir().unwrap();
+    let (one_vault, one_link) = seed(one.path(), 1);
+    let (vault, storage) = seed(thousand.path(), 1000);
+
+    // `other` reads no `[[link]]` row: the statements on `links` run the same SQLite steps
+    // whether 1 or 1,000 notes link elsewhere.
+    let baseline = create(&one_vault, &one_link, "other");
+    assert_eq!(create(&vault, &storage, "other"), baseline);
+    assert!(storage
+        .get_outgoing_links(&vault, "Src0000.md")
+        .unwrap()
+        .iter()
+        .all(|link| link.target_resolved_path.is_none()));
+
+    // `link` resolves the backlinks of 1,000 distinct notes, which those steps now count.
+    assert!(create(&vault, &storage, "link") > 1000);
+    let sources: HashSet<String> = storage
+        .get_backlinks(&vault.id, "link.md")
+        .unwrap()
+        .into_iter()
+        .map(|backlink| backlink.source_path)
+        .collect();
+    assert_eq!(sources.len(), 1000);
+    assert_eq!(storage.full_scan_count(), 1);
+}
+
+#[test]
+fn path_sync_matches_full_resolution_for_keyed_lookups() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let write = |rel: &str, body: &str| fs::write(root.join(rel), body).unwrap();
+    write("A.md", "---\naliases: [X]\n---\n# A\n");
+    write("B.md", "---\naliases: [X]\n---\n# B\n");
+    write("Mover.md", "# Mover\n");
+    write(
+        "Src.md",
+        "[[X]] [[plan]] [[Mover]] [space](My%20Note.md) [hash](C%23%20Guide.md)\n",
+    );
+    let vault = vault_from_dir(root, Some("keyed-paths"));
+    let storage = Storage::open_in_memory().unwrap();
+    storage.sync_vault(&vault).unwrap();
+
+    type Step<'a> = (&'a str, Box<dyn Fn() -> Vec<String> + 'a>);
+    let steps: Vec<Step> = vec![
+        (
+            "delete the second holder of an alias",
+            Box::new(|| {
+                fs::remove_file(root.join("B.md")).unwrap();
+                vec!["B.md".into()]
+            }),
+        ),
+        (
+            "create a .Md note",
+            Box::new(|| {
+                write("Plan.Md", "# Plan\n");
+                vec!["Plan.Md".into()]
+            }),
+        ),
+        (
+            "create the targets of percent-encoded Markdown links",
+            Box::new(|| {
+                write("My Note.md", "# Mine\n");
+                write("C# Guide.md", "# Guide\n");
+                vec!["My Note.md".into(), "C# Guide.md".into()]
+            }),
+        ),
+        (
+            "move a linked note",
+            Box::new(|| {
+                storage
+                    .move_note_with_links(&vault, "Mover", "Renamed.md")
+                    .unwrap();
+                Vec::new()
+            }),
+        ),
+    ];
+    for (label, apply) in &steps {
+        let changed = apply();
+        storage.sync_paths(&vault, &changed, &[]).unwrap();
+        let incremental = obs12_link_snapshot(&storage, &vault.id);
+        storage.reindex_vault(&vault).unwrap();
+        assert_eq!(
+            incremental,
+            obs12_link_snapshot(&storage, &vault.id),
+            "{label}"
+        );
+    }
+    let resolved: Vec<(String, Option<String>)> = obs12_link_snapshot(&storage, &vault.id)
+        .into_iter()
+        .map(|(_, target, resolved)| (target, resolved))
+        .collect();
+    assert_eq!(
+        resolved,
+        [
+            ("C%23%20Guide.md".into(), Some("C# Guide.md".into())),
+            ("My%20Note.md".into(), Some("My Note.md".into())),
+            ("Renamed".into(), Some("Renamed.md".into())),
+            ("X".into(), Some("A.md".into())),
+            ("plan".into(), Some("Plan.Md".into())),
+        ]
+    );
 }

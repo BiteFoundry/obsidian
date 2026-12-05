@@ -10,13 +10,16 @@ pub(super) use queries::{load_tags_for_note, load_tags_map, map_note_row, parse_
 use anyhow::{anyhow, Result};
 use rusqlite::params;
 
-use super::Storage;
+use super::{tx::notes_matching_keys, Storage};
 use crate::{
-    config::VaultProfile,
-    models::{NoteMove, NoteTextReplacement},
-    vault::fs::{
-        move_note, replace_note_text, resolve_note_identifier, rewrite_wikilinks_for_move_paths,
-        safe_vault_path,
+    config::{AppConfig, VaultProfile},
+    models::{NoteMove, NoteTextReplacement, VaultSummary},
+    vault::{
+        fs::{
+            move_note, note_identifier_keys, replace_note_text, resolve_note_identifier,
+            rewrite_wikilinks_for_move_paths, safe_vault_path,
+        },
+        merged_vaults,
     },
 };
 
@@ -29,10 +32,36 @@ impl Storage {
         Ok(count.max(0) as usize)
     }
 
-    /// Resolves any user-provided note identifier (relative path, title, stem, or alias) in `vault_id`.
+    /// Lists every registered or discovered vault with its indexed note count, without scanning
+    /// any vault: one that was never indexed counts 0.
+    pub fn vault_summaries(
+        &self,
+        cfg: &AppConfig,
+        active_id: Option<&str>,
+    ) -> Result<Vec<VaultSummary>> {
+        merged_vaults(cfg)
+            .into_iter()
+            .map(|v| {
+                Ok(VaultSummary {
+                    exists: v.path.is_dir(),
+                    active: active_id == Some(v.id.as_str()),
+                    note_count: self.note_count(&v.id)?,
+                    id: v.id,
+                    name: v.name,
+                    path: v.path,
+                    discovered: v.discovered,
+                    open_in_obsidian: v.open_in_obsidian,
+                })
+            })
+            .collect()
+    }
+
+    /// Resolves any user-provided note identifier (relative path, title, stem, or alias) in
+    /// `vault_id`, reading only the notes that share its name or alias.
     pub fn resolve_note_path(&self, vault_id: &str, note_ref: &str) -> Result<String> {
-        let (all_paths, aliases_map) = self.all_paths_and_aliases(vault_id)?;
-        resolve_note_identifier(note_ref, &all_paths, &aliases_map)
+        let keys = note_identifier_keys(note_ref);
+        let (paths, aliases) = notes_matching_keys(&*self.read_conn()?, vault_id, &keys)?;
+        resolve_note_identifier(note_ref, &paths, &aliases)
     }
 
     pub fn replace_note_text(
@@ -47,7 +76,7 @@ impl Storage {
         let matches = replace_note_text(&abs_path, find, replace)?;
         let replaced = matches == 1;
         if replaced {
-            self.sync_paths(vault, std::slice::from_ref(&rel_path), &[])?;
+            self.index_paths(vault, std::slice::from_ref(&rel_path))?;
         }
         Ok(NoteTextReplacement {
             replaced,
@@ -76,7 +105,7 @@ impl Storage {
         changed_paths.push(from.clone());
         changed_paths.push(to.clone());
         changed_paths.extend(rewritten_paths);
-        self.sync_paths(vault, &changed_paths, &[])?;
+        self.index_paths(vault, &changed_paths)?;
         if was_bookmarked {
             self.set_bookmark(&vault.id, &to, true)?;
         }

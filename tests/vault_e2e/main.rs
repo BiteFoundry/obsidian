@@ -10,3 +10,4 @@ mod regressions_vault;
 mod security_hardening;
 mod sync_watcher;
 mod tui_editor_graph;
+mod write_input_remote;

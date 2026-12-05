@@ -338,7 +338,7 @@ async fn test_http_api_8792_endpoints() {
 
 #[test]
 fn test_mcp_catalog_and_core_tools_json_rpc() {
-    assert_eq!(tool_definitions().len(), 20);
+    assert_eq!(tool_definitions().len(), 21);
 
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("McpVault");
@@ -363,7 +363,7 @@ fn test_mcp_catalog_and_core_tools_json_rpc() {
     let list = mcp
         .handle_rpc(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
         .unwrap();
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 21);
 
     // Exercise existing tools. Moving notes has a separate byte-level fixture.
     assert!(mcp.dispatch_tool("list_vaults", &json!({})).is_ok());
@@ -1137,15 +1137,16 @@ fn cli_append_accepts_dash_prefixed_text_and_still_has_help() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("<NOTE> <TEXT>"));
+    // The text may instead come from --text-file, so the positional is optional in the usage.
+    assert!(String::from_utf8_lossy(&output.stdout).contains("<NOTE> [TEXT]"));
     assert_eq!(
         fs::read(vault.join("Help.md")).unwrap(),
         "# 제목\n원래 본문\n".as_bytes()
     );
 }
 
-#[test]
-fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("vault");
     fs::create_dir(&root).unwrap();
@@ -1160,7 +1161,9 @@ fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
     let vault = vault_from_dir(&root, Some("fixture"));
     let mut cfg = AppConfig::default();
     cfg.upsert_vault(vault.clone(), true);
-    let mcp = McpServer::new(cfg, vault, Storage::open_in_memory().unwrap());
+    let storage = Storage::open_in_memory().unwrap();
+    let (_watcher, mut events) = watch_vault(&vault, &storage).await;
+    let mcp = McpServer::new(cfg, vault, storage);
     let schema = tool_definitions()
         .into_iter()
         .find(|tool| tool["name"] == "replace_note_text")
@@ -1263,11 +1266,13 @@ fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
     );
     assert_eq!(fs::read(root.join("CLI.md")).unwrap(), expected.as_bytes());
     assert_eq!(fs::read(root.join("MCP.md")).unwrap(), expected.as_bytes());
-    assert_eq!(
+    // The CLI process wrote CLI.md; the server sees it once its watcher indexes the change.
+    until_indexed(&mut events, || {
         mcp.dispatch_tool("search_notes", &json!({"query":"published"}))
-            .unwrap()["count"],
-        2
-    );
+            .unwrap()["count"]
+            == 2
+    })
+    .await;
 
     assert_eq!(cli_replace("Trailing spaces  ", "", true)["replaced"], true);
     assert_eq!(replace("MCP.md", "Trailing spaces  ", "")["replaced"], true);

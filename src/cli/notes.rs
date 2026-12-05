@@ -1,6 +1,9 @@
 //! Note CRUD and Daily Note CLI handlers.
 
+use std::path::Path;
+
 use anyhow::Result;
+use bitefoundry_runtime::cli::{read_required_text_input, read_text_input};
 use bitefoundry_theme::TerminalColorTier;
 use bitefoundry_tui_chrome::{print_lines_with_pager, IconSet};
 use serde_json::json;
@@ -190,8 +193,14 @@ pub(super) fn handle_notes(
             title,
             folder,
             content,
+            content_file,
             tags,
         } => {
+            // `--content -` reads stdin like `--content-file -` (clap refuses both options).
+            let content = match content.as_deref() {
+                Some("-") => read_text_input(None, Some(Path::new("-")))?,
+                inline => read_text_input(inline, content_file.as_deref())?,
+            };
             let tag_vec: Vec<String> = tags
                 .unwrap_or_default()
                 .split([',', ' '])
@@ -222,8 +231,11 @@ pub(super) fn handle_notes(
         NotesCmd::Append {
             note,
             text,
+            text_file,
             heading,
         } => {
+            let text =
+                read_required_text_input(text.as_deref(), text_file.as_deref(), "Text to append")?;
             if text.is_empty() {
                 return Err(CodedError::new(
                     "invalid_argument",
@@ -253,8 +265,21 @@ pub(super) fn handle_notes(
         NotesCmd::Replace {
             note,
             find,
+            find_file,
             replace,
+            replace_file,
         } => {
+            let stdin = Some(Path::new("-"));
+            if find_file.as_deref() == stdin && replace_file.as_deref() == stdin {
+                return Err(CodedError::new(
+                    "invalid_argument",
+                    "--find-file - and --replace-file - cannot both read stdin",
+                )
+                .into());
+            }
+            let find = read_required_text_input(find.as_deref(), find_file.as_deref(), "--find")?;
+            let replace =
+                read_required_text_input(replace.as_deref(), replace_file.as_deref(), "--replace")?;
             let _write_lock = vault_write_lock()?;
             let result = storage.replace_note_text(&vault, &note, &find, &replace)?;
             if as_json {

@@ -7,6 +7,7 @@
 //! - `GET  /api/v1/search?q=...&limit=...`
 //! - `GET  /api/v1/notes?folder=...`
 //! - `GET  /api/v1/notes/{*path}`
+//! - `PUT  /api/v1/notes/{*path}` (`"overwrite": true`; the previous content is copied to `.trash/`)
 //! - `POST /api/v1/notes`
 //! - `POST /api/v1/notes/append`
 //! - `POST /api/v1/daily`
@@ -16,6 +17,7 @@
 //! - `GET  /api/v1/tasks?status=open|done|all&note=...`
 //! - `POST /api/v1/tasks/toggle`
 //! - `POST /api/v1/reindex`
+//! - `POST /mcp` (streamable HTTP MCP; read-only unless `--mcp-allow-write`)
 
 mod routes;
 
@@ -23,10 +25,8 @@ mod routes;
 mod tests;
 
 use std::{
-    collections::HashMap,
     net::{Ipv6Addr, SocketAddr},
     sync::Arc,
-    time::Instant,
 };
 
 use anyhow::{bail, Context, Result};
@@ -40,11 +40,12 @@ use bitefoundry_serve::{
     generate_session_token, harden_router, shutdown_signal, validate_bind_and_auth, AuthConfig,
     HardenedServeConfig, RequestGuardConfig, ServeAuth, ServeConfigError,
 };
-use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
     config::{AppConfig, VaultProfile},
+    mcp::McpServer,
     storage::Storage,
+    sync::start_server_watcher,
     vault::resolve_request_vault,
 };
 
@@ -56,45 +57,9 @@ pub struct ServeState {
     pub token: Option<String>,
 }
 
-/// Coalesces concurrent `sync_vault` requests per vault so bursty HTTP traffic runs a single
-/// background filesystem scan while sequential requests after disk writes always observe fresh state.
-#[derive(Default)]
-pub(super) struct VaultSyncGate {
-    slots: std::sync::Mutex<HashMap<String, Arc<AsyncMutex<Option<Instant>>>>>,
-}
-
-impl VaultSyncGate {
-    fn slot(&self, vault_id: &str) -> Arc<AsyncMutex<Option<Instant>>> {
-        let mut map = self.slots.lock().unwrap_or_else(|e| e.into_inner());
-        Arc::clone(
-            map.entry(vault_id.to_string())
-                .or_insert_with(|| Arc::new(AsyncMutex::new(None))),
-        )
-    }
-
-    pub(super) async fn sync_vault_coalesced(&self, storage: Storage, vault: VaultProfile) {
-        let arrived_at = Instant::now();
-        let slot = self.slot(&vault.id);
-        let mut last_started = slot.lock().await;
-        if last_started.is_some_and(|started| started >= arrived_at) {
-            return;
-        }
-        let started_at = Instant::now();
-        let _ = tokio::task::spawn_blocking(move || storage.sync_vault(&vault)).await;
-        *last_started = Some(started_at);
-    }
-
-    pub(super) async fn record_synced(&self, vault_id: &str, started_at: Instant) {
-        let slot = self.slot(vault_id);
-        let mut last_started = slot.lock().await;
-        *last_started = Some(started_at);
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct RouterState {
     pub(super) serve: Arc<ServeState>,
-    pub(super) sync_gate: Arc<VaultSyncGate>,
 }
 
 /// Request-origin policy of the HTTP API. The default accepts loopback hosts only and refuses
@@ -105,6 +70,25 @@ pub struct ServePolicy {
     pub extra_hosts: Vec<String>,
     /// Exact browser origins (`scheme://host[:port]`) allowed to call the API cross-origin.
     pub allowed_origins: Vec<String>,
+    /// The `POST /mcp` endpoint.
+    pub mcp: McpHttpOptions,
+}
+
+/// What the `POST /mcp` endpoint offers: read-only tools and the kit's output budget unless
+/// `--mcp-allow-write` / `--mcp-max-output-chars` are given.
+#[derive(Debug, Clone, Copy)]
+pub struct McpHttpOptions {
+    pub allow_write: bool,
+    pub max_output_chars: usize,
+}
+
+impl Default for McpHttpOptions {
+    fn default() -> Self {
+        Self {
+            allow_write: false,
+            max_output_chars: bitefoundry_mcp::DEFAULT_MAX_OUTPUT_CHARS,
+        }
+    }
 }
 
 /// Launch options for [`run_http_server_with_options`].
@@ -118,6 +102,8 @@ pub struct ServeOptions {
     pub allow_origins: Vec<String>,
     /// Extra `Host` header names to accept (`--allow-host`).
     pub allow_hosts: Vec<String>,
+    /// The `POST /mcp` endpoint (`--mcp-allow-write`, `--mcp-max-output-chars`).
+    pub mcp: McpHttpOptions,
 }
 
 impl ServeOptions {
@@ -155,11 +141,13 @@ fn validate_allow_host(raw: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-fn build_inner_router(state: Arc<ServeState>) -> Router {
-    let router_state = RouterState {
-        serve: state,
-        sync_gate: Arc::new(VaultSyncGate::default()),
-    };
+fn build_inner_router(state: Arc<ServeState>, mcp: McpHttpOptions) -> Router {
+    let mcp_server = McpServer::new(
+        state.cfg.clone(),
+        state.default_vault.clone(),
+        state.storage.clone(),
+    );
+    let router_state = RouterState { serve: state };
     Router::new()
         .route("/health", get(routes::handle_health))
         .route("/api/v1/vaults", get(routes::handle_list_vaults))
@@ -168,11 +156,17 @@ fn build_inner_router(state: Arc<ServeState>) -> Router {
             "/api/v1/notes",
             get(routes::handle_list_notes).post(routes::handle_create_note),
         )
+        // The static route wins over the wildcard, so it also reads and writes `append.md`.
         .route(
             "/api/v1/notes/append",
-            get(routes::handle_read_append_note).post(routes::handle_append_note),
+            get(routes::handle_read_append_note)
+                .post(routes::handle_append_note)
+                .put(routes::handle_write_append_note),
         )
-        .route("/api/v1/notes/{*path}", get(routes::handle_read_note))
+        .route(
+            "/api/v1/notes/{*path}",
+            get(routes::handle_read_note).put(routes::handle_write_note),
+        )
         .route("/api/v1/daily", post(routes::handle_daily_note))
         .route("/api/v1/backlinks", get(routes::handle_backlinks))
         .route("/api/v1/graph", get(routes::handle_graph))
@@ -181,6 +175,7 @@ fn build_inner_router(state: Arc<ServeState>) -> Router {
         .route("/api/v1/tasks/toggle", post(routes::handle_toggle_task))
         .route("/api/v1/reindex", post(routes::handle_reindex))
         .with_state(router_state)
+        .merge(mcp_server.http_router(mcp.allow_write, mcp.max_output_chars))
 }
 
 /// Builds the API router with the default loopback-only [`ServePolicy`].
@@ -205,7 +200,7 @@ pub fn build_router_with_policy(state: Arc<ServeState>, policy: ServePolicy) -> 
     let guard = RequestGuardConfig::new(true, &policy.allowed_origins, StatusCode::FORBIDDEN)
         .with_allowed_hosts(policy.extra_hosts);
     let hardened_cfg = HardenedServeConfig::new(guard, AuthConfig::new(auth));
-    harden_router(build_inner_router(state), &hardened_cfg)
+    harden_router(build_inner_router(state, policy.mcp), &hardened_cfg)
 }
 
 /// Generates a 32-byte random Bearer token (64 hex characters) from the OS CSPRNG.
@@ -278,9 +273,7 @@ pub async fn run_http_server_with_options(
         hardened_cfg.guard = hardened_cfg.guard.with_allowed_hosts(allowed_hosts);
     }
 
-    let init_storage = storage.clone();
-    let init_vault = vault.clone();
-    let _ = tokio::task::spawn_blocking(move || init_storage.sync_vault(&init_vault)).await;
+    let _watcher = start_server_watcher(vault.clone(), storage.clone(), cfg.watch_poll_ms).await;
 
     let state = Arc::new(ServeState {
         cfg,
@@ -288,7 +281,7 @@ pub async fn run_http_server_with_options(
         storage,
         token: hardened_cfg.auth.auth.token().map(str::to_string),
     });
-    let app = harden_router(build_inner_router(state), &hardened_cfg);
+    let app = harden_router(build_inner_router(state, opts.mcp), &hardened_cfg);
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -310,6 +303,14 @@ pub async fn run_http_server_with_options(
         ),
         ServeAuth::Token(_) => {}
     }
+    eprintln!(
+        "MCP endpoint: POST http://{local_addr}/mcp ({})",
+        if opts.mcp.allow_write {
+            "write tools enabled"
+        } else {
+            "read-only; --mcp-allow-write enables write tools"
+        }
+    );
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -334,10 +335,9 @@ pub(super) async fn resolve_req_vault(
     vault_param: Option<&str>,
 ) -> Result<VaultProfile, ApiError> {
     let vault = resolve_req_vault_unsynced(&state.serve, vault_param)?;
-    state
-        .sync_gate
-        .sync_vault_coalesced(state.serve.storage.clone(), vault.clone())
-        .await;
+    let storage = state.serve.storage.clone();
+    let target = vault.clone();
+    let _ = tokio::task::spawn_blocking(move || storage.sync_vault_if_stale(&target)).await;
     Ok(vault)
 }
 

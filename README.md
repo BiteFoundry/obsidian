@@ -31,7 +31,7 @@
 | **Zero-Auth Native Vault Discovery** | Automatically discovers every local Obsidian vault from `%APPDATA%\obsidian\obsidian.json` (Windows), `~/Library/Application Support/obsidian/obsidian.json` (macOS), or `~/.config/obsidian/obsidian.json` (Linux) — 100% local-first Markdown files on disk, zero API keys or cloud auth required. |
 | **Obsidian-Native 3-Pane TUI** | Signature Obsidian purple (`#a78bfa` / `#7c3aed`) Minimal-Chrome workspace (`bitefoundry-obsidian`): collapsible **5-Tab Left Sidebar (`[`)** (`1 Files · 2 Tags · 3 Bookmarks · 4 Outline · 5 Tasks`), **Live Note Canvas** with YAML Frontmatter pills, `#tag` chips, semantic Callout cards, interactive `- [ ]` checkboxes (`Space`/`x` updates the `.md` file atomically), clickable `[[wikilinks]]`, inline HD `![[image.png]]` previews (`v`), **Right Backlinks & Outgoing Inspector (`B`)**, **Quick Switcher (`Ctrl+O`)**, **Daily Notes (`D`)**, and a **Live-Preview Theme Picker (`Ctrl+T` / `T`)** across **14 built-in themes** (including Terminal Inherit `default`) plus drop-in custom `.toml` themes. |
 | **Interactive Knowledge Graph (`g r`)** | Force-directed & radial **Braille Canvas Knowledge Graph** rendered right inside the terminal: purple focal edges, 1-hop / 2-hop / unresolved ghost nodes, Local vs Global scope (`l`), hop depth (`+/-`), node cycling (`j`/`k`/`Tab`), and `Enter` jump-to-note. |
-| **SQLite WAL + FTS5 + 4-in-1 Agent Interface** | Incremental `mtime_ms` + `size_bytes` filesystem scanner powering SQLite WAL + FTS5 search (Korean/CJK queries also match inside longer words), background watcher IPC daemon (`bitefoundry-obsidian daemon`), scriptable `--json` CLI, local **HTTP JSON API** (`bitefoundry-obsidian serve`, `:8792`), and **stdio MCP server** (`bitefoundry-obsidian mcp`, **20 typed tools** with `confirm: true` `.trash/` safety guard). |
+| **SQLite WAL + FTS5 + 4-in-1 Agent Interface** | Incremental `mtime_ms` + `size_bytes` filesystem scanner powering SQLite WAL + FTS5 search (Korean/CJK queries also match inside longer words), background watcher IPC daemon (`bitefoundry-obsidian daemon`), scriptable `--json` CLI, local **HTTP JSON API** (`bitefoundry-obsidian serve`, `:8792`, with MCP at `POST /mcp`), and **stdio MCP server** (`bitefoundry-obsidian mcp`, **21 typed tools** with `confirm: true` `.trash/` safety guard). |
 
 ---
 
@@ -121,8 +121,10 @@ Drop custom `.toml` theme files into `~/.config/obsidian-cli/themes/*.toml` (or 
 # Discover, register, scaffold & reindex local vaults
 bitefoundry-obsidian vaults list --json
 bitefoundry-obsidian vaults add ~/Vaults/Work --name work
+bitefoundry-obsidian vaults add ~/Vaults/Archive --no-activate   # register without switching vaults
 bitefoundry-obsidian vaults use work
 bitefoundry-obsidian init ~/Vaults/Starter
+bitefoundry-obsidian init --minimal ~/Vaults/Scratch            # just a Welcome note
 bitefoundry-obsidian reindex
 
 # Search, read (raw, styled ANSI `-p`/`--print`/`--pager`, or `--json`), author, daily notes & surgical checkbox toggles
@@ -135,10 +137,13 @@ bitefoundry-obsidian notes read "Q4 Architecture RFC" --pager    # pipe rendered
 bitefoundry-obsidian notes read "Q4 Architecture RFC" --json
 bitefoundry-obsidian notes read "Q4 Architecture RFC" --json --full
 bitefoundry-obsidian notes create "Sprint Retro" --folder Notes --tags "retro,q4"
+bitefoundry-obsidian notes create "Meeting Notes" --content-file notes.md   # --content - reads stdin
 bitefoundry-obsidian notes append "Q4 Architecture RFC" "- [ ] Verify the release"
+bitefoundry-obsidian notes append "Q4 Architecture RFC" --text-file changes.md
 bitefoundry-obsidian notes replace "Q4 Architecture RFC" --find "Draft review" --replace "Review complete" --json
 bitefoundry-obsidian notes move "Q4 Architecture RFC" "Archive/Q4 Architecture RFC" --json
 bitefoundry-obsidian daily "--append=- [ ] Review PRs"
+git log --oneline -5 | bitefoundry-obsidian daily --append-file -
 bitefoundry-obsidian tasks --open --json   # paginated response (default 50; use --cursor or --all)
 bitefoundry-obsidian toggle-task "Q4 Architecture RFC" 14
 
@@ -156,6 +161,8 @@ bitefoundry-obsidian update --check
 ```
 
 `notes read` prints raw Markdown. With `--json`, it returns a compact object by default (`rel_path`, `title`, `raw_markdown`, `mtime_ms`, `omitted`, and `hint`); add `--full` to include `summary`, `parsed`, `backlinks`, `outgoing_links`, and `images` (`--compact` is kept as an alias for the default compact output). In `--full` output, `parsed` includes rendering `blocks` and body copies that can be around 10x the raw note size; select metadata with `jq` or use MCP `read_note` with `compact: false` when you do not need AST blocks. `daily --json` follows the same compact-by-default and `--full` rule, except that calls with a non-empty `--append` without `--full` return a minimal receipt (`rel_path`, `created`, `appended`). `notes list --json` and `tasks --json` return paginated objects with `returned`, `total`, `has_more`, `next_cursor`, and `notes`/`tasks` (default page size 50, max 500; pass `--cursor` to continue or `--all` for every item). `search --json` returns `query`, `limit` (clamped to `1..200`), `returned`, `has_more`, `next_cursor` (`null`), and `results`; when `has_more` is `true`, raise `--limit` up to 200 or narrow the query. Use `notes edit <NOTE>` for arbitrary body edits in your editor. `notes replace` edits a single literal match in the Markdown body and returns `replaced`, `matches`, and `rel_path`. When a `--json` command fails at runtime, stdout contains `{"ok":false,"error":{"code","message"}}` (with `candidates` on ambiguous note references), stderr is empty, and the exit code is 1; argument parsing errors print clap usage to stderr with exit code 2.
+
+`--content-file`, `--text-file`, `--find-file`, `--replace-file`, and `daily --append-file` read text from a file, or from stdin with `-` (one leading BOM is dropped); `notes create --content -` reads stdin as well. A new note's file name has `_` in place of `#`, `[`, `]`, `^`, and characters file names cannot contain, so `notes create "C# Guide"` writes `C_ Guide.md` (a `#` would start a heading inside a `[[wikilink]]`). Existing files keep their names.
 
 | v0.2.3 | Equivalent command |
 | :--- | :--- |
@@ -175,6 +182,8 @@ curl -H "Authorization: Bearer $API_TOKEN" "http://127.0.0.1:8792/api/v1/graph?n
 
 Without `--token`, `serve` prints a random token for the run on stderr (`--allow-keyless` turns this off on loopback). Requests from other websites and unknown `Host` names are rejected, a non-loopback `--bind` requires `--token`, and `vault=` accepts registered vaults only. Browser apps on another origin need `--allow-origin <origin>`.
 
+`PUT /api/v1/notes/<path>` with `{"content": "...", "overwrite": true}` replaces a note after copying its previous content to `.trash/`. `POST /mcp` serves the MCP tools below over streamable HTTP with the same token. They are read-only unless `serve` runs with `--mcp-allow-write`; `--mcp-max-output-chars` sets the response budget.
+
 See the [HTTP endpoint catalog](https://github.com/BiteFoundry/obsidian/blob/master/docs/API.md) and [OpenAPI schema](https://github.com/BiteFoundry/obsidian/blob/master/docs/openapi.yaml).
 
 ### MCP Server (`bitefoundry-obsidian mcp`)
@@ -190,13 +199,13 @@ See the [HTTP endpoint catalog](https://github.com/BiteFoundry/obsidian/blob/mas
 }
 ```
 
-Exposes 20 Obsidian tools: `list_vaults`, `search_notes`, `read_note`, `list_notes`, `create_note`, `append_note`, `update_frontmatter`, `delete_note`, `daily_note`, `get_backlinks`, `get_outgoing_links`, `get_local_graph`, `list_tags`, `find_by_tag`, `list_tasks`, `toggle_task`, `find_orphans`, `reindex_vault`, `move_note`, `replace_note_text`.
+Exposes 21 Obsidian tools: `list_vaults`, `search_notes`, `read_note`, `list_notes`, `create_note`, `append_note`, `update_frontmatter`, `delete_note`, `daily_note`, `get_backlinks`, `get_outgoing_links`, `get_local_graph`, `list_tags`, `find_by_tag`, `list_tasks`, `toggle_task`, `find_orphans`, `reindex_vault`, `move_note`, `replace_note_text`, `write_note`.
 
 Add `--read-only` to the MCP server's `args` to expose only read tools and reject write and destructive calls. Add `--max-output-chars <N>` to set the response text budget (default 32,000 characters). JSON tool results include `structuredContent` alongside text. If the payload exceeds the budget, the server trims list items where possible or returns a text-only excerpt with an omission marker.
 
 See the [MCP tool catalog and argument schemas](https://github.com/BiteFoundry/obsidian/blob/master/docs/MCP.md), [engineering design](https://github.com/BiteFoundry/obsidian/blob/master/docs/design.md), and [npm packaging details](https://github.com/BiteFoundry/obsidian/blob/master/docs/NPM.md).
 
-`move_note` renames or moves a note within a vault, updates incoming wikilinks and Markdown links that need a new target, and rewrites relative Markdown links, images, and attachments inside the moved note so they keep pointing to the same files. Ambiguous note references return an error; pass a vault-relative path when multiple notes share a title or alias. Use `append_note` and `replace_note_text` for Markdown, `toggle_task` for checkboxes, and `update_frontmatter` for YAML properties. [Editing surfaces and move examples](https://github.com/BiteFoundry/obsidian/blob/master/docs/MCP.md#read-and-edit-notes)
+`move_note` renames or moves a note within a vault, updates incoming wikilinks and Markdown links that need a new target, and rewrites relative Markdown links, images, and attachments inside the moved note so they keep pointing to the same files. Ambiguous note references return an error; pass a vault-relative path when multiple notes share a title or alias. Use `append_note` and `replace_note_text` for Markdown, `write_note` (`overwrite: true`; the previous content goes to `.trash/`) to replace a whole note, `toggle_task` for checkboxes, and `update_frontmatter` for YAML properties. [Editing surfaces and move examples](https://github.com/BiteFoundry/obsidian/blob/master/docs/MCP.md#read-and-edit-notes)
 
 ## Security & Privacy
 

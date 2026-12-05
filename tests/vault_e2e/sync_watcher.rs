@@ -315,16 +315,17 @@ async fn test_http_serve_and_mcp_live_external_sync_and_stale_task_guard() {
     let vault = vault_from_dir(&root, Some("ServerSyncVault"));
     let mut cfg = AppConfig::default();
     cfg.upsert_vault(vault.clone(), true);
-    let db_file = tmp.path().join("srv_index.db");
-    let storage_http = Storage::open(&db_file).unwrap();
-    storage_http.sync_vault(&vault).unwrap();
-
-    let mcp = McpServer::new(cfg.clone(), vault.clone(), Storage::open(&db_file).unwrap());
+    // HTTP, MCP and the TUI each keep their own index, so one cannot mask another's misses.
+    let storage_http = Storage::open(&tmp.path().join("srv_http.db")).unwrap();
+    let (_http_watcher, mut http_events) = watch_vault(&vault, &storage_http).await;
+    let storage_mcp = Storage::open(&tmp.path().join("srv_mcp.db")).unwrap();
+    let (_mcp_watcher, mut mcp_events) = watch_vault(&vault, &storage_mcp).await;
+    let mcp = McpServer::new(cfg.clone(), vault.clone(), storage_mcp.clone());
 
     let state = Arc::new(ServeState {
         cfg: cfg.clone(),
         default_vault: vault.clone(),
-        storage: storage_http,
+        storage: storage_http.clone(),
         token: None,
     });
     let app_router = build_router(state);
@@ -351,10 +352,12 @@ async fn test_http_serve_and_mcp_live_external_sync_and_stale_task_guard() {
     // Also set up TUI AppState snapshot BEFORE the external insertion to test TUI stale task guard
     let (focus_tx, _focus_rx) = watch::channel(FocusTarget::default());
     let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel::<SyncCommand>();
+    let storage_tui = Storage::open(&tmp.path().join("srv_tui.db")).unwrap();
+    storage_tui.sync_vault(&vault).unwrap();
     let mut tui_app = AppState::new(
         cfg.clone(),
         vault.clone(),
-        Storage::open(&db_file).unwrap(),
+        storage_tui,
         SyncController::from_channels(focus_tx, cmd_tx),
     );
     let mut tui_ui = UiState::from_config(&cfg);
@@ -395,7 +398,24 @@ async fn test_http_serve_and_mcp_live_external_sync_and_stale_task_guard() {
     );
     assert!(disk_after_tui.contains("- [ ] First task alpha"));
 
-    // 2. HTTP default vault requests (no ?vault= param) immediately see create/edit/rename/delete
+    // 2. Once each watcher indexes the four external changes, HTTP default vault requests
+    //    (no ?vault= param) see create/edit/rename/delete.
+    let indexed = |storage: &Storage| {
+        let mut paths: Vec<String> = storage
+            .list_notes(&vault.id, None)
+            .unwrap()
+            .into_iter()
+            .map(|n| n.rel_path)
+            .collect();
+        paths.sort();
+        paths == ["ObsidianNew.md", "RenamedExternally.md", "TasksNote.md"]
+            && storage
+                .get_note_summary(&vault.id, "TasksNote.md")
+                .unwrap()
+                .is_some_and(|n| n.frontmatter.get("status") == Some(&json!("edited_by_obsidian")))
+    };
+    until_indexed(&mut http_events, || indexed(&storage_http)).await;
+    until_indexed(&mut mcp_events, || indexed(&storage_mcp)).await;
     let s_create: Value = client
         .get(format!("{base}/api/v1/search?q=HTTP_EXT_CREATE_991"))
         .send()
@@ -472,7 +492,7 @@ async fn test_http_serve_and_mcp_live_external_sync_and_stale_task_guard() {
         .unwrap()
         .contains("- [ ] Inserted by Obsidian at line 8"));
 
-    // 4. MCP default vault tools immediately see all external changes and reject stale expected_text
+    // 4. MCP default vault tools see all external changes and reject stale expected_text
     let mcp_search = mcp
         .dispatch_tool("search_notes", &json!({ "query": "HTTP_EXT_CREATE_991" }))
         .unwrap();
@@ -849,4 +869,120 @@ async fn test_realtime_watcher_html_preview_reload_rapid_saves_backlinks_and_dir
     assert!(fs::read_to_string(root.join("Alpha.md"))
         .unwrap()
         .contains("EXTERNAL_CONCURRENT_EDIT_555"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watched_vault_serves_100_creates_and_lists_without_full_scans() {
+    use obsidian_cli::{
+        models::CoreEvent,
+        sync::{spawn_vault_watcher_with_options, WatcherOptions},
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("ScanVault");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("Seed.md"), "# Seed\n").unwrap();
+    let vault = vault_from_dir(&root, Some("ScanVault"));
+    let mut cfg = AppConfig::default();
+    cfg.upsert_vault(vault.clone(), true);
+    let storage = Storage::open_in_memory().unwrap();
+    // A polling watcher whose next tick is a minute away: only its first index scans the vault.
+    let (tx, mut events) = mpsc::unbounded_channel();
+    let (_watcher, _diag) = spawn_vault_watcher_with_options(
+        vault.clone(),
+        storage.clone(),
+        60_000,
+        tx,
+        WatcherOptions {
+            force_polling_fallback: true,
+            ..WatcherOptions::default()
+        },
+    );
+    assert!(matches!(
+        events.recv().await,
+        Some(CoreEvent::VaultIndexed { .. })
+    ));
+    assert_eq!(storage.full_scan_count(), 1);
+
+    let mcp = McpServer::new(cfg, vault, storage.clone());
+    for i in 0..100 {
+        let created = mcp
+            .dispatch_tool("create_note", &json!({ "title": format!("Note {i}") }))
+            .unwrap();
+        assert_eq!(created["rel_path"], format!("Note {i}.md"));
+        let page = mcp
+            .dispatch_tool("list_notes", &json!({ "limit": 1 }))
+            .unwrap();
+        assert_eq!(page["total"], i + 2);
+    }
+    assert_eq!(
+        storage.full_scan_count(),
+        1,
+        "requests must not rescan a watched vault"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_indexes_its_launch_vault_once_before_answering() {
+    use obsidian_cli::serve::{run_http_server_with_options, ServeOptions};
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("StartVault");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("Start.md"), "# Start\n\nSTART_TOKEN_404\n").unwrap();
+    let vault = vault_from_dir(&root, Some("StartVault"));
+    let mut cfg = AppConfig::default();
+    cfg.upsert_vault(vault.clone(), true);
+    let storage = Storage::open_in_memory().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let server = tokio::spawn(run_http_server_with_options(
+        cfg,
+        vault,
+        storage.clone(),
+        "127.0.0.1",
+        port,
+        ServeOptions {
+            token: Some("start-token".into()),
+            ..ServeOptions::default()
+        },
+    ));
+    let client = reqwest::Client::new();
+    let base = format!("http://127.0.0.1:{port}");
+    // The listener opens only after the first index, so its first answer counts the note.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let health: Value = loop {
+        if let Ok(resp) = client.get(format!("{base}/health")).send().await {
+            break resp.json().await.unwrap();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "serve did not start"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(health["notes"], 1);
+    assert_eq!(storage.full_scan_count(), 1);
+    for _ in 0..3 {
+        let hits: Value = client
+            .get(format!("{base}/api/v1/search?q=START_TOKEN_404"))
+            .bearer_auth("start-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(hits["count"], 1);
+    }
+    assert_eq!(
+        storage.full_scan_count(),
+        1,
+        "no second startup scan and no per-request scans"
+    );
+    server.abort();
 }
