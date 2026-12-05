@@ -4,6 +4,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
+    sync::Arc,
 };
 
 use bitefoundry_html::NativeHtmlServer;
@@ -77,7 +78,7 @@ pub struct PendingPixelGraphic {
     pub rect: ratatui::layout::Rect,
     pub protocol: TerminalImageProtocol,
     /// Optional pre-encoded terminal graphics payload (used by `HtmlPreviewOverlay` inline graphics).
-    pub payload: Option<String>,
+    pub payload: Option<Arc<str>>,
 }
 
 pub(super) enum EditorDiskState {

@@ -1,6 +1,6 @@
 //! Inline/modal image preview caching and interactive HTML preview / native HTTP serving.
 
-use std::{borrow::Cow, fs};
+use std::{borrow::Cow, fs, sync::Arc};
 
 use bitefoundry_html::{sniff_content_kind, ContentKind};
 use bitefoundry_media::pixel_layer::{clamp_pixel_rect_above_status, parse_pixel_key};
@@ -361,10 +361,10 @@ impl AppState {
 
     pub(crate) fn resolve_pixel_source<'a>(
         &'a self,
-        source: &mut DeferredPixelSource,
+        source: &'a DeferredPixelSource,
     ) -> Option<Cow<'a, str>> {
         match source {
-            DeferredPixelSource::Direct(p) => Some(Cow::Owned(std::mem::take(p))),
+            DeferredPixelSource::Direct(p) => Some(Cow::Borrowed(p)),
             DeferredPixelSource::CacheFull(base) => self
                 .preview_cache
                 .get(base)?
@@ -380,14 +380,14 @@ impl AppState {
             } => self
                 .preview_cache
                 .get(base_key)?
-                .viewport_pixel_payload(*sx, *sy, *vw, *vh)
-                .map(|(p, _, _)| Cow::Owned(p)),
+                .viewport_pixel_payload_cow(*sx, *sy, *vw, *vh)
+                .map(|(p, _, _)| p),
         }
     }
 }
 
 pub(crate) enum DeferredPixelSource {
-    Direct(String),
+    Direct(Arc<str>),
     CacheFull(String),
     CacheCrop {
         base_key: String,
