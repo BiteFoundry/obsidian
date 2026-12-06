@@ -27,6 +27,7 @@ use crate::{
         hitmap::{DividerId, HitMap, ScrollId},
         inline_editor::InlineNoteEditor,
         keymap::KeyMap,
+        masthead::MastheadFrameState,
         note_view::CanvasLinesCache,
         overlays::{html_preview::note_has_html, Overlay},
         sidebar::SidebarTreeCache,
@@ -114,6 +115,8 @@ pub struct AppState {
     pub(crate) active_note_has_html: bool,
     /// `preview_cache` holds image-preview modal decodes that go once the modal closes.
     pub(crate) modal_previews_cached: bool,
+    /// Desktop-font masthead renders, kept apart so they never evict inline images.
+    pub(crate) typo_cache: bitefoundry_media::DecodedImageCache,
 }
 
 pub struct UiState {
@@ -161,6 +164,11 @@ pub struct UiState {
     pub should_quit: bool,
     pub last_hitmap: HitMap,
     pub last_note_content_area: ratatui::layout::Rect,
+    /// Fixed title band of the frame being drawn (empty when the title scrolls with the body).
+    pub masthead: MastheadFrameState,
+    /// Whether the note title is drawn in the fixed band rather than the scrolled body; the canvas
+    /// layout and its cache key read it, and a change remaps the scroll.
+    pub(crate) masthead_title_fixed: bool,
     pub(crate) last_note_block_ranges: Vec<(usize, usize)>,
     pub last_sidebar_inner: ratatui::layout::Rect,
     pub last_canvas_pane_area: ratatui::layout::Rect,
@@ -259,6 +267,8 @@ impl UiState {
             should_quit: false,
             last_hitmap: HitMap::new(),
             last_note_content_area: ratatui::layout::Rect::default(),
+            masthead: MastheadFrameState::default(),
+            masthead_title_fixed: false,
             last_note_block_ranges: Vec::new(),
             last_sidebar_inner: ratatui::layout::Rect::default(),
             last_canvas_pane_area: ratatui::layout::Rect::default(),
@@ -315,12 +325,12 @@ impl UiState {
         };
     }
 
-    /// Logical scroll offset of `pane`: the sidebar, the inspector (never scrolled), or the
-    /// note canvas (the inline editor's own offset while it is open).
+    /// Logical scroll offset of `pane`: the sidebar, the inspector and the fixed title band
+    /// (never scrolled), or the note canvas (the inline editor's own offset while it is open).
     pub fn pane_scroll(&self, pane: ratatui::layout::Rect) -> usize {
         if pane == self.last_sidebar_inner {
             self.sidebar_scroll
-        } else if pane == self.last_inspector_inner {
+        } else if pane == self.last_inspector_inner || pane == self.masthead.rect {
             0
         } else {
             self.inline_editor
@@ -381,6 +391,7 @@ impl AppState {
             active_note_epoch: 0,
             active_note_has_html: false,
             modal_previews_cached: false,
+            typo_cache: bitefoundry_media::DecodedImageCache::with_limits(1024 * 1024, 32),
         }
     }
 

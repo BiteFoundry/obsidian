@@ -2018,6 +2018,7 @@ fn wave_m1_pane_divider_drag_clamping_and_note_scrollbar_drag() {
         long_note.push_str(&format!("Paragraph line {i} with scrollable content.\n\n"));
     }
     fs::write(tmp.path().join("Long.md"), &long_note).unwrap();
+    fs::write(tmp.path().join("Short.md"), "# Short\n\nOne line.\n").unwrap();
     let (mut app, mut ui) = make_harness(tmp.path(), "DividerScrollVault");
     app.open_note(&mut ui, "Long.md", false);
     ui.show_sidebar = true;
@@ -2137,6 +2138,37 @@ fn wave_m1_pane_divider_drag_clamping_and_note_scrollbar_drag() {
         &mut ui,
     );
     assert!(!ui.scrollbar_drag.is_dragging());
+
+    // Sans/Serif masthead: the 2-row title band sits above the scrollbar track, so the Inspector
+    // divider must still yield the scrollbar column of a long note and keep it on a short one.
+    for typography in [
+        crate::config::TypographyPreference::Sans,
+        crate::config::TypographyPreference::Serif,
+    ] {
+        app.cfg.typography = typography;
+        app.open_note(&mut ui, "Long.md", false);
+        let hm = draw_frame(&app, &mut ui, 120, 30);
+        assert!(!ui.masthead.rect.is_empty());
+        let body_row = ui.masthead.rect.bottom();
+        let sb_col = ui.last_canvas_pane_area.right() - 1;
+        let hit = hm.hit(body_row, sb_col);
+        assert!(
+            matches!(hit, Some(HitTarget::Scrollbar { .. })),
+            "{typography:?} long note: expected Scrollbar, got {hit:?}"
+        );
+
+        app.open_note(&mut ui, "Short.md", false);
+        let hm = draw_frame(&app, &mut ui, 120, 30);
+        assert!(!ui.masthead.rect.is_empty());
+        let hit = hm.hit(body_row, sb_col);
+        assert_eq!(
+            hit,
+            Some(HitTarget::PaneDivider(
+                crate::ui::hitmap::DividerId::Inspector
+            )),
+            "{typography:?} short note"
+        );
+    }
 }
 
 #[test]
@@ -3606,3 +3638,5 @@ fn reused_hitmap_forgets_targets_from_the_previous_frame() {
         .is_none());
     assert!(after.region_of(HitTarget::Pane(Focus::Sidebar)).is_some());
 }
+
+mod masthead;

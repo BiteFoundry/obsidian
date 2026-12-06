@@ -14,6 +14,7 @@ use crate::{
     },
     models::{NoteDetail, NoteImageRef},
     ui::{
+        masthead::prepare_masthead_pixel,
         overlays::{
             html_preview::{extract_note_html_candidates, HtmlPreviewOverlay, HtmlPreviewSource},
             image_preview::ImagePreviewOverlay,
@@ -311,7 +312,7 @@ impl AppState {
     }
 
     pub(crate) fn collect_desired_pixels(
-        &self,
+        &mut self,
         ui: &mut UiState,
     ) -> (Vec<ActivePixelGraphic>, Vec<DeferredPixelSource>) {
         let mut desired = Vec::new();
@@ -355,6 +356,18 @@ impl AppState {
                 ));
                 sources.push(src);
             }
+        }
+        if let Some((graphic, payload)) = self.active_note.as_ref().and_then(|d| {
+            prepare_masthead_pixel(
+                ui,
+                &d.summary.title,
+                self.cfg.typography,
+                self.graphics_caps,
+                &mut self.typo_cache,
+            )
+        }) {
+            desired.push(graphic);
+            sources.push(DeferredPixelSource::Direct(payload));
         }
         (desired, sources)
     }
@@ -404,10 +417,12 @@ pub(crate) fn pixel_graphics_allowed_for_overlays(
 ) -> bool {
     match overlay {
         Some(Overlay::ImagePreview(_)) => {
-            !cache_key.starts_with("inline:") && !cache_key.starts_with("html:")
+            !cache_key.starts_with("inline:")
+                && !cache_key.starts_with("html:")
+                && !cache_key.starts_with("typo:")
         }
         Some(Overlay::HtmlPreview(_)) => cache_key.starts_with("html:"),
-        None => cache_key.starts_with("inline:"),
+        None => cache_key.starts_with("inline:") || cache_key.starts_with("typo:"),
         Some(_) => false,
     }
 }
@@ -506,5 +521,13 @@ mod tests {
             Some(&Overlay::Help { scroll: 0 }),
             "modal:p.png"
         ));
+        // The desktop-font masthead shows only on the bare reader.
+        assert!(pixel_graphics_allowed_for_overlays(None, "typo:t:Kitty"));
+        for overlay in [&img_ov, &html_ov, &Overlay::Help { scroll: 0 }] {
+            assert!(!pixel_graphics_allowed_for_overlays(
+                Some(overlay),
+                "typo:t:Kitty"
+            ));
+        }
     }
 }

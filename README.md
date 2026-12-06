@@ -111,6 +111,8 @@ bitefoundry-obsidian --theme default --no-nerd-fonts
 
 Drop custom `.toml` theme files into `~/.config/obsidian-cli/themes/*.toml` (or `~/.config/bitefoundry/themes/*.toml` to share across all BiteFoundry apps) — they appear automatically in the Theme Picker with a `[User]` badge.
 
+**Desktop masthead typography** is opt-in: run `>Cycle desktop masthead typography` from the Command Palette (`Ctrl+P`) to switch `Off` → `Sans` → `Serif` (saved as `typography` in `config.toml`). With `Sans` or `Serif`, the note title stays pinned in a 2-row band above the scrolling body and, on Kitty, iTerm2 or Sixel terminals with a color theme, is drawn in a desktop font; other terminals show the native title in the same band. `Off` (the default) keeps the classic layout.
+
 ---
 
 ## CLI, HTTP API & MCP

@@ -746,6 +746,10 @@ async fn serve_mcp_endpoint_needs_the_token_and_writes_only_when_allowed() {
     }
     let refused = obs_mcp_post(&served.base, Some(&token), "tools/call", create.clone()).await;
     assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(
+        refused.to_string().contains("--mcp-allow-write"),
+        "the HTTP refusal names the serve flag: {refused}"
+    );
     assert!(!root.join("Remote.md").exists());
     let read = obs_mcp_post(
         &served.base,

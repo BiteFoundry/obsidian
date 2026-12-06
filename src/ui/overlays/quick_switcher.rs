@@ -13,7 +13,7 @@ use ratatui::{
 };
 
 use crate::ui::{
-    action::{Action, OBSIDIAN_ACTIONS},
+    action::{Action, ObsidianActionId, OBSIDIAN_ACTIONS},
     app::{AppState, UiState},
     chrome::selection_offset,
     hitmap::{HitMap, HitTarget},
@@ -148,8 +148,13 @@ impl QuickSwitcherOverlay {
                 || key_low.contains(&needle)
                 || chord_low.contains(&needle)
             {
+                let label = if desc.id == ObsidianActionId::CycleTypography {
+                    format!("{} ({})", desc.label, app.cfg.typography.label())
+                } else {
+                    desc.label.to_string()
+                };
                 out.push(SwitcherItem::Command {
-                    label: desc.label.to_string(),
+                    label,
                     shortcut,
                     action: desc.id.to_action(),
                 });

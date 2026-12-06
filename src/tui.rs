@@ -11,10 +11,11 @@ use std::{
 
 use anyhow::Result;
 use bitefoundry_media::pixel_layer::{
-    flush_kitty_cleanup_if_used, reconcile_and_emit_pixels, PixelLayerTracker,
+    flush_kitty_cleanup_if_used, mark_always_update_rects, reconcile_and_emit_pixels,
+    PixelLayerTracker, PixelReconcilePlan,
 };
 use bitefoundry_tui_chrome::{
-    guard::{is_safe_terminal_area, mark_always_update_rects},
+    guard::is_safe_terminal_area,
     terminal::{
         event_invalidates_hitmap, install_panic_hook, next_loop_deadline, open_resilient_terminal,
         refresh_cell_px_paused, register_panic_cleanup, resolve_external_editor,
@@ -26,6 +27,7 @@ use bitefoundry_tui_chrome::{
 };
 use ratatui::{
     backend::{Backend, CrosstermBackend},
+    buffer::Buffer,
     crossterm::event::Event as CrosstermEvent,
     layout::Rect,
     Terminal,
@@ -34,7 +36,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     config::{AppConfig, VaultProfile},
-    img_preview,
+    img_preview::{self, ActivePixelGraphic},
     models::CoreEvent,
     storage::Storage,
     sync,
@@ -123,6 +125,46 @@ impl LayoutSnapshot {
     }
 }
 
+/// Marks the frame's buffer before it is applied: every erased pixel area (with its terminal
+/// erase margin) is repainted, and on a frame that keeps its pixels in place the cells under a
+/// masthead title graphic are skipped so no native text write lands on it.
+pub(crate) fn mark_pixel_frame(
+    buf: &mut Buffer,
+    plan: &PixelReconcilePlan,
+    desired: &[ActivePixelGraphic],
+) {
+    if plan.erase_and_redraw {
+        mark_always_update_rects(buf, &plan.erase_rects);
+    } else if !plan.emit_desired {
+        for graphic in desired.iter().filter(|g| g.cache_key.starts_with("typo:")) {
+            bitefoundry_tui_preview::mask_pixel_cells(buf, graphic.rect);
+        }
+    }
+}
+
+/// Starts loading the desktop fonts once, on a blocking worker, when the masthead needs them;
+/// the worker sends one signal when they are ready so the reader redraws with them.
+fn start_font_warmup(
+    app: &AppState,
+    started: &mut bool,
+    fonts_ready_tx: &mpsc::UnboundedSender<()>,
+) {
+    if !cfg!(feature = "svg-graphics")
+        || *started
+        || !app.cfg.typography.is_enabled()
+        || bitefoundry_media::fonts_ready()
+    {
+        return;
+    }
+    *started = true;
+    let tx = fonts_ready_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        if bitefoundry_media::warm_fonts_blocking() {
+            let _ = tx.send(());
+        }
+    });
+}
+
 fn draw_frame(
     terminal: &mut TuiTerminal,
     app: &mut AppState,
@@ -152,9 +194,7 @@ fn draw_frame(
         &desired,
         (ui.term_width, ui.term_height),
         |_w, plan| {
-            if plan.erase_and_redraw {
-                mark_always_update_rects(terminal.current_buffer_mut(), &plan.erase_rects);
-            }
+            mark_pixel_frame(terminal.current_buffer_mut(), plan, &desired);
             terminal.apply_buffer_with_cursor(None).map(|_| ())
         },
         |idx, _| app.resolve_pixel_source(sources.get(idx)?),
@@ -344,8 +384,11 @@ pub async fn run_tui_with_options(
     let (mut dirty, mut force_immediate_draw) = (false, false);
     let mut pending_resize: Option<(u16, u16)> = None;
     let mut term_backlog = TermEventBacklog::new();
+    let (fonts_ready_tx, mut fonts_ready_rx) = mpsc::unbounded_channel::<()>();
+    let mut font_warmup_started = false;
 
     loop {
+        start_font_warmup(&app, &mut font_warmup_started, &fonts_ready_tx);
         if let Some((w, h)) = pending_resize.take() {
             refresh_cell_px_paused(Some(&event_reader), &guard, || {
                 img_preview::refresh_cell_pixel_size(&mut app.graphics_caps);
@@ -420,6 +463,7 @@ pub async fn run_tui_with_options(
                         dirty = true;
                     }
                 }
+                Some(()) = fonts_ready_rx.recv() => dirty = true,
                 Some(core_ev) = events_rx.recv() => {
                     let before = LayoutSnapshot::capture(&app, &ui);
                     app.handle_core_event(core_ev, &mut ui);

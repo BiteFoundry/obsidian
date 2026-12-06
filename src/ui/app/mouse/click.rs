@@ -348,6 +348,12 @@ impl AppState {
         ui.focus = focus;
         let pane = match focus {
             Focus::Sidebar => ui.last_sidebar_inner,
+            // The fixed title band is its own selection pane (scroll 0) above the scrolled body.
+            Focus::Canvas
+                if ui.canvas_mode == CanvasMode::Note && ui.masthead.rect.contains(pos) =>
+            {
+                ui.masthead.rect
+            }
             Focus::Canvas if ui.canvas_mode == CanvasMode::Note => note_pane_rect,
             Focus::Inspector => ui.last_inspector_inner,
             _ => Rect::default(),

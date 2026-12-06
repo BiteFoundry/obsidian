@@ -18,6 +18,7 @@ pub mod hitmap;
 pub mod inline_editor;
 pub mod inspector;
 pub mod keymap;
+pub mod masthead;
 pub mod note_view;
 pub mod overlays;
 pub mod render;
