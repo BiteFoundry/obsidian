@@ -253,6 +253,7 @@ impl AppState {
             | Action::SetPageWidth(_)
             | Action::SetImageProtocol(_)
             | Action::CycleImageProtocol
+            | Action::CycleTypography
             | Action::ToggleInlineImages
             | Action::ToggleMouseCapture
             | Action::MouseClick { .. }

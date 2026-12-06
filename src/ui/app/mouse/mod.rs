@@ -182,8 +182,9 @@ impl AppState {
             let max = build_sidebar_entries(self, ui).len().saturating_sub(1);
             ui.sidebar_follow_selected = false;
             ui.sidebar_scroll = ui.sidebar_scroll.saturating_add_signed(delta).min(max);
-        } else if pane == ui.last_inspector_inner {
-            // The inspector windows its rows around the selection; it has no scroll offset.
+        } else if pane == ui.last_inspector_inner || pane == ui.masthead.rect {
+            // The inspector windows its rows around the selection and the title band is fixed;
+            // neither has a scroll offset.
         } else if let Some(ed) = ui.inline_editor.as_mut().filter(|ed| ed.uses_full_canvas()) {
             ed.follow_cursor = false;
             ed.scroll_y = ed.scroll_y.saturating_add_signed(delta as i16);

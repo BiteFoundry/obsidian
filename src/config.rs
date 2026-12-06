@@ -109,6 +109,7 @@ impl ThemePreset {
 }
 
 pub use bitefoundry_media::ImageProtocolPreference;
+pub use bitefoundry_media::TypographyPreference;
 
 /// Registered or auto-discovered local Obsidian vault.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -183,6 +184,8 @@ pub struct AppConfig {
     /// over `theme` when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_name: Option<String>,
+    /// Desktop-font note masthead (`off`, `sans`, `serif`); `off` keeps the native title.
+    pub typography: TypographyPreference,
     /// Set by [`AppConfig::load`] when the config file exists but could not be read or parsed.
     /// Such a config holds defaults only, and [`AppConfig::save_to`] refuses to write it, so the
     /// broken file is never replaced. Never stored in the file.
@@ -209,6 +212,7 @@ impl Default for AppConfig {
             watch_poll_ms: 2_500,
             theme: ThemePreset::default(),
             theme_name: None,
+            typography: TypographyPreference::Off,
             load_failed: false,
         }
     }
@@ -711,6 +715,27 @@ mod tests {
         assert_eq!(p, ThemePreset::Auto);
         assert_eq!(PageWidthMode::Centered.toggle(), PageWidthMode::Full);
         assert_eq!(PageWidthMode::Full.toggle(), PageWidthMode::Centered);
+    }
+
+    #[test]
+    fn typography_defaults_off_for_legacy_config_and_round_trips() {
+        let legacy: AppConfig = toml::from_str("show_sidebar = false\ntheme = \"nord\"\n").unwrap();
+        assert_eq!(legacy.typography, TypographyPreference::Off);
+        assert_eq!(AppConfig::default().typography, TypographyPreference::Off);
+        for (pref, stored) in [
+            (TypographyPreference::Off, "off"),
+            (TypographyPreference::Sans, "sans"),
+            (TypographyPreference::Serif, "serif"),
+        ] {
+            let cfg = AppConfig {
+                typography: pref,
+                ..AppConfig::default()
+            };
+            let raw = toml::to_string_pretty(&cfg).unwrap();
+            assert!(raw.contains(&format!("typography = \"{stored}\"")), "{raw}");
+            let back: AppConfig = toml::from_str(&raw).unwrap();
+            assert_eq!(back.typography, pref);
+        }
     }
 
     #[tokio::test]

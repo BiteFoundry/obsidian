@@ -1,6 +1,7 @@
 //! Lifecycle (quit/refresh), vault switching, settings, and pointer drag/scroll actions.
 
 use crate::{
+    config::AppConfig,
     img_preview::detect_graphics_caps,
     models::GraphData,
     ui::{
@@ -165,6 +166,24 @@ impl AppState {
                     "Image protocol: {}",
                     self.graphics_caps.protocol.label()
                 ));
+            }
+            Action::CycleTypography => {
+                let next = self.cfg.typography.cycle();
+                self.cfg.typography = next;
+                // Store only this setting in the file as written, leaving env overrides out.
+                let saved = AppConfig::load_persisted().and_then(|mut stored| {
+                    stored.typography = next;
+                    stored.save()
+                });
+                match saved {
+                    Ok(()) => ui
+                        .toasts
+                        .info(format!("Desktop masthead typography: {}", next.label())),
+                    Err(e) => ui.toasts.warning(format!(
+                        "Desktop masthead typography: {} (not saved: {e})",
+                        next.label()
+                    )),
+                }
             }
             Action::ToggleInlineImages => {
                 self.cfg.inline_images = !self.cfg.inline_images;

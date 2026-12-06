@@ -44,6 +44,7 @@ use self::{
         apply_selection_to_line, cached_canvas_note, BlockPatch, CanvasViewLines, RenderedLine,
         SelectLineKind,
     },
+    layout::note_title_lines,
 };
 use crate::{
     config::PageWidthMode,
@@ -51,6 +52,7 @@ use crate::{
         app::{AppState, Focus, UiState},
         hitmap::{HitMap, HitTarget, ScrollId},
         inline_editor::highlight::build_line_context,
+        masthead::{draw_masthead_native, split_reader_with_masthead},
     },
 };
 pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hitmap: &mut HitMap) {
@@ -115,6 +117,48 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
             return;
         }
     }
+
+    // Desktop typography: the title moves into a fixed band, and every body coordinate (block
+    // ranges, scroll, scrollbar, hit targets, click-to-edit) is measured in the body below it.
+    let masthead = split_reader_with_masthead(content_area, app.cfg.typography);
+    let fixed_title = masthead.is_some();
+    if fixed_title != ui.masthead_title_fixed {
+        // Keep the same content in view when the title rows leave or rejoin the scrolled body.
+        ui.masthead_title_fixed = fixed_title;
+        let title_rows = note_title_lines(detail, ui, &theme, width).len();
+        ui.canvas_scroll = if fixed_title {
+            ui.canvas_scroll.saturating_sub(title_rows)
+        } else if ui.canvas_scroll > 0 {
+            ui.canvas_scroll.saturating_add(title_rows)
+        } else {
+            0
+        };
+        if ui
+            .drag_selection
+            .pane()
+            .is_some_and(|pane| pane.intersects(area))
+        {
+            ui.drag_selection.clear();
+        }
+    }
+    let content_area = match masthead {
+        Some((band, body)) => {
+            let star = detail
+                .summary
+                .is_bookmarked
+                .then_some(if ui.icons.is_ascii() { " *" } else { " ★" });
+            let band_row = Rect {
+                x: area.x,
+                width: area.width,
+                ..band
+            };
+            ui.masthead =
+                draw_masthead_native(frame, band, band_row, &detail.summary.title, star, &theme);
+            ui.last_note_content_area = body;
+            body
+        }
+        None => content_area,
+    };
 
     let focused = ui.focus == Focus::Canvas;
     let cached = cached_canvas_note(detail, app, ui, &theme, width);
@@ -382,7 +426,12 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &AppState, ui: &mut UiState, hit
     // Main note/reader pane scrollbar: always register hit track when scrollable; visually
     // paint on pointer hover or active thumb drag so default/headless frames keep clean margins.
     if total_lines > visible && area.width >= 4 && area.height > 0 {
-        let track = Rect::new(area.right().saturating_sub(1), area.y, 1, area.height);
+        let track = Rect::new(
+            area.right().saturating_sub(1),
+            content_area.y,
+            1,
+            content_area.height,
+        );
         let geom = ScrollbarGeom::new(track, total_lines, visible, scroll);
         hitmap.add(
             track,

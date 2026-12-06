@@ -45,6 +45,7 @@ pub fn draw(frame: &mut Frame, app: &AppState, ui: &mut UiState) {
     ui.term_height = area.height;
     ui.pending_pixel_graphics.clear();
     ui.cursor_pos = None;
+    ui.masthead = Default::default();
 
     frame.render_widget(
         Block::default().style(Style::default().bg(ui.theme.bg_canvas).fg(ui.theme.fg)),
@@ -428,7 +429,7 @@ fn draw_workspace(
         let divider_x = p.x;
         let left_has_scrollbar = divider_x > area.x
             && matches!(
-                hitmap.hit(area.y, divider_x.saturating_sub(1)),
+                hitmap.hit(area.bottom().saturating_sub(1), divider_x.saturating_sub(1)),
                 Some(HitTarget::Scrollbar { .. })
             );
         let hit = if left_has_scrollbar {

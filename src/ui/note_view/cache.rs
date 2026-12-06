@@ -61,6 +61,7 @@ struct NoteBaseCacheKey {
     html_files_len: usize,
     cell_px: (u16, u16),
     theme_key: (Color, Color, Color),
+    fixed_title: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -271,6 +272,7 @@ pub(super) fn cached_canvas_note(
         html_files_len: app.html_files.len(),
         cell_px: app.graphics_caps.cell_px,
         theme_key: (theme.bg_canvas, theme.fg_primary, theme.accent),
+        fixed_title: ui.masthead_title_fixed,
     };
     let mut cache = ui.canvas_lines_cache.borrow_mut();
     let frame = cache.bump_frame();

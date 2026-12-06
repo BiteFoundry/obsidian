@@ -35,14 +35,13 @@ pub(super) struct BlockRenderCtx<'a> {
     pub(super) image_counter: usize,
 }
 
-fn push_note_header_lines(
+/// The note title and bookmark star, wrapped to `width` as the scrolled header shows them.
+pub(super) fn note_title_lines(
     detail: &NoteDetail,
     ui: &UiState,
     theme: &Theme,
     width: usize,
-    out: &mut Vec<RenderedLine>,
-) {
-    // 1. Note Title + Bookmark indicator
+) -> Vec<Line<'static>> {
     let mut title_spans = vec![Span::styled(
         detail.summary.title.clone(),
         Style::default()
@@ -53,8 +52,22 @@ fn push_note_header_lines(
         let star = if ui.icons.is_ascii() { " *" } else { " ★" };
         title_spans.push(Span::styled(star, Style::default().fg(theme.warning)));
     }
-    for line in wrap_styled_spans(&title_spans, width, WrapPrefix::empty()) {
-        push_plain(out, line, None);
+    wrap_styled_spans(&title_spans, width, WrapPrefix::empty())
+}
+
+fn push_note_header_lines(
+    detail: &NoteDetail,
+    ui: &UiState,
+    theme: &Theme,
+    width: usize,
+    fixed_title: bool,
+    out: &mut Vec<RenderedLine>,
+) {
+    // 1. Note Title + Bookmark indicator (drawn in the fixed masthead instead when `fixed_title`)
+    if !fixed_title {
+        for line in note_title_lines(detail, ui, theme, width) {
+            push_plain(out, line, None);
+        }
     }
 
     // 1b. Interactive Note Action Pill Bar (Bookmark, Width, Append, New, Edit, Links, Hrefs, Img)
@@ -290,7 +303,7 @@ pub(super) fn build_canvas_note_incremental(
     frame: u64,
 ) -> CachedCanvasNote {
     let mut out: Vec<RenderedLine> = Vec::new();
-    push_note_header_lines(detail, ui, theme, width, &mut out);
+    push_note_header_lines(detail, ui, theme, width, ui.masthead_title_fixed, &mut out);
 
     let env_sig = compute_block_env_sig(app, ui, theme);
     let width_u16 = width.min(u16::MAX as usize) as u16;
@@ -400,7 +413,7 @@ pub(super) fn build_canvas_lines(
     focused: bool,
 ) -> Vec<RenderedLine> {
     let mut out: Vec<RenderedLine> = Vec::new();
-    push_note_header_lines(detail, ui, theme, width, &mut out);
+    push_note_header_lines(detail, ui, theme, width, false, &mut out);
 
     // 3. Rendered Obsidian Markdown blocks
     let mut ctx = BlockRenderCtx {

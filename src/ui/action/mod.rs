@@ -151,6 +151,7 @@ pub enum Action {
     SetPageWidth(PageWidthMode),
     SetImageProtocol(ImageProtocolPreference),
     CycleImageProtocol,
+    CycleTypography,
     ToggleInlineImages,
     ToggleMouseCapture,
 
