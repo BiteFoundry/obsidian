@@ -23,7 +23,7 @@ use std::{
 };
 
 use obsidian_cli::{
-    config::{AppConfig, PageWidthMode, ThemePreset, VaultProfile},
+    config::{AppConfig, PageWidthMode, ThemePreset, TypographyPreference, VaultProfile},
     models::{CoreEvent, SidebarTab},
     storage::Storage,
     sync::{FocusTarget, SyncCommand, SyncController},
@@ -48,8 +48,22 @@ use ratatui::{
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
 
-const WIDTH: u16 = 120;
-const HEIGHT: u16 = 34;
+const DEFAULT_WIDTH: u16 = 120;
+const DEFAULT_HEIGHT: u16 = 34;
+
+fn demo_cols() -> u16 {
+    env::var("DEMO_COLS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_WIDTH)
+}
+
+fn demo_rows() -> u16 {
+    env::var("DEMO_ROWS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_HEIGHT)
+}
 
 /// A path from the environment, or `fallback` under the repository root when the variable is
 /// unset or blank.
@@ -250,14 +264,16 @@ fn capture_frame(
     caption: &str,
     key_badge: &str,
 ) -> Value {
-    let backend = TestBackend::new(WIDTH, HEIGHT);
+    let cols = demo_cols();
+    let rows_count = demo_rows();
+    let backend = TestBackend::new(cols, rows_count);
     let mut terminal = Terminal::new(backend).expect("test terminal");
     terminal
         .draw(|f| {
             ui::draw(f, app, ui);
         })
         .expect("draw frame");
-    let rows = buffer_to_rows(terminal.backend().buffer(), WIDTH, HEIGHT);
+    let rows = buffer_to_rows(terminal.backend().buffer(), cols, rows_count);
     let default_bg = if ui.theme.is_light {
         [252, 251, 248]
     } else {
@@ -309,9 +325,9 @@ tags: [architecture, rust, knowledge-graph]
 
 - [x] Incremental SQLite WAL + FTS5 index in [[Storage Engine|SQLite Storage]]
 - [ ] Interactive Braille graph renderer in [[Graph Layout]]
-- [ ] Ship 18-tool stdio MCP server per [[MCP Agent Spec]]
+- [ ] Ship 21-tool stdio MCP server per [[MCP Agent Spec]]
 
-See [[Release Checklist]] and [OpenAPI Reference](https://github.com/BiteFoundry/obsidian) before tagging `v0.1.0`.
+See [[Release Checklist]] and [OpenAPI Reference](https://github.com/BiteFoundry/obsidian) before tagging `v0.9.0`.
 Also evaluating [[Future Sync Protocol]] for peer-to-peer delta sync.
 
 ```rust
@@ -361,7 +377,7 @@ tags: [mcp, agent, architecture]
 
 # MCP Agent Spec
 
-Defines 18 typed JSON-RPC 2.0 tools for [[Q4 Architecture RFC]] with `confirm: true` trash safety.
+Defines 21 typed JSON-RPC 2.0 tools for [[Q4 Architecture RFC]] with `confirm: true` trash safety.
 Verified by [[Release Checklist]].
 "#,
     )
@@ -415,7 +431,7 @@ tags: [release, project/q4]
 
 # Release Checklist
 
-Tracking v0.1.0 launch for [[Q4 Architecture RFC]] and [[MCP Agent Spec]].
+Tracking v0.9.0 launch for [[Q4 Architecture RFC]] and [[MCP Agent Spec]].
 
 - [x] Verify 6 npm platform packages & GLIBC 2.28 ceiling
 - [x] Zero compiler warnings (`RUSTFLAGS="-D warnings"`)
@@ -434,7 +450,7 @@ tags: [daily, standup]
 # 2026-11-20
 
 > [!info] Morning Focus
-> Ship `@bitefoundry/obsidian` v0.1.0 TUI, Braille Knowledge Graph, HTTP `:8792`, and 18 MCP tools.
+> Ship `@bitefoundry/obsidian` v0.9.0 TUI, Braille Knowledge Graph, HTTP `:8792`, and 21 MCP tools.
 
 ## Today's Priorities
 
@@ -492,6 +508,7 @@ fn main() {
         },
         theme_name: Some(base_theme_id.into()),
         page_width: PageWidthMode::Centered,
+        typography: TypographyPreference::Sans,
         show_sidebar: true,
         show_inspector: true,
         inline_images: true,
@@ -664,8 +681,8 @@ fn main() {
         "title": "obsidian — Acme Second Brain",
         "badge": format!("@bitefoundry/obsidian v{}", env!("CARGO_PKG_VERSION")),
         "mode": if light_mode { "light" } else { "dark" },
-        "width": WIDTH,
-        "height": HEIGHT,
+        "width": demo_cols(),
+        "height": demo_rows(),
         "bg": theme_rgb(base_tokens.bg_canvas, if light_mode { [252, 251, 248] } else { [19, 19, 24] }),
         "fg": theme_rgb(base_tokens.fg_primary, if light_mode { [38, 36, 44] } else { [234, 234, 242] }),
         "frames": frames,
