@@ -232,8 +232,8 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bitefoundry-html"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "anyhow",
  "axum",
@@ -251,8 +251,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-mcp"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "serde",
  "serde_json",
@@ -262,8 +262,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-media"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -276,8 +276,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-runtime"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "anyhow",
  "rand 0.8.8",
@@ -292,8 +292,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-serve"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "axum",
  "bitefoundry-mcp",
@@ -308,8 +308,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-sqlite"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -317,8 +317,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-theme"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "crossterm",
  "dirs",
@@ -332,8 +332,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-tui-chrome"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "bitefoundry-theme",
  "bitefoundry-tui-mouse",
@@ -347,8 +347,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-tui-mouse"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "ratatui-core",
  "unicode-width",
@@ -356,8 +356,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-tui-preview"
-version = "0.11.1"
-source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.11.1#658e7ae9cc9300c0aeb041f86ada943e2f01684a"
+version = "0.15.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-kit?tag=v0.15.0#476387c7e8a97866bed26ecdd13cd26621e730f4"
 dependencies = [
  "bitefoundry-html",
  "bitefoundry-media",
@@ -2008,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "obsidian-cli"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2921,9 +2921,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash",
  "indexmap",
