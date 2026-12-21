@@ -783,6 +783,11 @@ async fn test_realtime_watcher_html_preview_reload_rapid_saves_backlinks_and_dir
             .active_note
             .as_ref()
             .is_some_and(|d| d.raw_markdown.contains("RAPID_SAVE_8"))
+            && storage
+                .search_notes(&vault.id, "RAPID_SAVE_8", 10)
+                .unwrap()
+                .len()
+                == 1
         {
             break;
         }

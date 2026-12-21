@@ -402,9 +402,9 @@ pub(super) fn handle_daily(
     } else {
         storage.sync_vault(&vault)?;
     }
-    drop(write_lock);
     if as_json {
         if appended && !full {
+            drop(write_lock);
             println!(
                 "{}",
                 serde_json::to_string_pretty(&json!({
@@ -416,10 +416,12 @@ pub(super) fn handle_daily(
         } else {
             let note_val = if full {
                 let detail = storage.load_note_detail(&vault, &rel_path)?;
+                drop(write_lock);
                 serde_json::to_value(&detail)?
             } else {
                 let content = storage.load_note_content(&vault, &rel_path)?;
                 let counts = storage.note_omitted_counts(&vault.id, &content.rel_path)?;
+                drop(write_lock);
                 cli_compact_note_json(&content, counts, vault_spec)
             };
             println!(
@@ -433,9 +435,11 @@ pub(super) fn handle_daily(
         }
     } else if print || pager {
         let detail = storage.load_note_detail(&vault, &rel_path)?;
+        drop(write_lock);
         print_styled_note(&detail, cfg, theme_override, no_nerd_fonts, pager)?;
     } else {
         let content = storage.load_note_content(&vault, &rel_path)?;
+        drop(write_lock);
         println!("{}", sanitize_terminal_text(&content.raw_markdown));
     }
     Ok(())
