@@ -75,14 +75,38 @@ All claims below separate **code-verified invariants** (enforced in unit tests) 
 # 1. Verify zero-wakeup idle deadline, 33ms conditional graph physics, Copy LayoutSnapshot, and dual-tier FxHashMap cache invariants
 cargo nextest run --all-targets -E 'test(next_ui_deadline) | test(layout_snapshot) | test(incremental_canvas_cache)'
 
-# 2. Measure stripped release binary size (opt-level="s", lto="fat", codegen-units=1, panic="abort")
+# 2. Reproduce 0 vs 16,000-note scaling benchmark (3 warmup, 30 measured samples, English query `quill42z`)
+cargo test --release --locked --test perf_scaling -- --ignored --nocapture
+
+# 3. Measure stripped release binary size
 cargo build --release --locked
 ls -lh target/release/bitefoundry-obsidian   # or: (Get-Item target\release\bitefoundry-obsidian.exe).Length
 
-# 3. Observe steady-state idle CPU & RSS of the TUI vs Electron Obsidian desktop
+# 4. Observe steady-state idle CPU & RSS of the TUI
 # Launch `bitefoundry-obsidian`, wait for initial vault scan to settle (or settle Graph View),
 # then inspect with `ps -o pid,%cpu,rss,comm` or `Get-Process bitefoundry-obsidian`.
 ```
+
+### Measured `perf_scaling` Output (`v0.9.1`, `7e14608`)
+
+- **Environment**: `AMD Ryzen 9 9950X`, `61.4 GiB RAM`, `Microsoft Windows NT 10.0.26300.0`, `rustc 1.99.1 (58cf8f9c3 2026-10-13)`
+- **Command**: `cargo test --release --locked --test perf_scaling -- --ignored --nocapture` (`RUSTC_WRAPPER=""`)
+- **Fixture**: 0 vs 16,000 initial notes (written in `5,804 ms`), 3 warmup runs, 30 measured samples, query `quill42z`
+- **Local release binary (`bitefoundry-obsidian.exe`)**: `11,621,376` bytes (`11.1 MiB`)
+
+```text
+wrote 16000 notes in 5804 ms
+this build: 0 notes / 16000 notes, ms
+  MCP create_note, median                             8.95      6.16
+  MCP list_notes(limit=1), median                     0.21      4.82
+  GET /api/v1/search, median                          0.37      1.01
+  mcp start to first answer, new index               53.60   2889.92
+  mcp start to first answer, existing index          19.56    111.42
+  serve start to first search, existing index        28.70    115.01
+test requests_at_16k_notes_cost_about_what_they_cost_in_an_empty_vault ... ok
+```
+
+Related functional tests (not timed in `perf_scaling`): Korean/CJK substring search (`src/storage/db/tests.rs:379-402`) and `move_note` wikilink/Markdown link rewriting (`tests/vault_e2e/core_cli_mcp.rs:464`).
 
 Qualitatively, `bitefoundry-obsidian` eliminates the Electron/Chromium/V8 runtime, CodeMirror/DOM layout engine, and multi-process webview overhead of the desktop Obsidian application by operating directly on local Markdown files, native Rust, Ratatui cell diffs, and bundled SQLite.
 
