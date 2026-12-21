@@ -15,9 +15,9 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://bitefoundry.dev/assets/demos/obsidian-dark.avif" type="image/avif">
-  <source media="(prefers-color-scheme: light)" srcset="https://bitefoundry.dev/assets/demos/obsidian-light.avif" type="image/avif">
-  <img alt="Obsidian TUI Demo" src="https://bitefoundry.dev/assets/demos/obsidian.gif">
+  <source media="(prefers-color-scheme: dark)" srcset="https://bitefoundry.dev/assets/demos/obsidian-dark.avif?v=20261221-4" type="image/avif">
+  <source media="(prefers-color-scheme: light)" srcset="https://bitefoundry.dev/assets/demos/obsidian-light.avif?v=20261221-4" type="image/avif">
+  <img alt="Obsidian TUI Demo" src="https://bitefoundry.dev/assets/demos/obsidian.gif?v=20261221-4">
 </picture>
 
 ```sh
