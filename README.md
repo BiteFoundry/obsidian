@@ -20,6 +20,13 @@
   <img alt="Obsidian TUI Demo" src="https://bitefoundry.dev/assets/demos/obsidian.gif">
 </picture>
 
+```sh
+brew install bitefoundry/tap/obsidian   # or: npm i -g @bitefoundry/obsidian
+bitefoundry-obsidian                    # auto-discovers local vaults
+```
+
+Renames/moves rewrite unambiguous `[[wikilinks]]` and Markdown links via `move_note`. Reproduce the 0 vs 16,000-note scaling benchmark: `cargo test --release --test perf_scaling -- --ignored --nocapture`.
+
 </div>
 
 ---
