@@ -319,7 +319,7 @@ tags: [architecture, rust, knowledge-graph]
 # Q4 Architecture RFC
 
 > [!tip] Zero-Auth Local-First Design
-> Read native `obsidian.json` vaults directly with incremental `mtime_ms` indexing and <2ms FTS5 queries.
+> Read native `obsidian.json` vaults directly with incremental `mtime_ms` indexing and local FTS5 search.
 
 ## Core Pillars
 
@@ -327,7 +327,7 @@ tags: [architecture, rust, knowledge-graph]
 - [ ] Interactive Braille graph renderer in [[Graph Layout]]
 - [ ] Ship 21-tool stdio MCP server per [[MCP Agent Spec]]
 
-See [[Release Checklist]] and [OpenAPI Reference](https://github.com/BiteFoundry/obsidian) before tagging `v0.9.0`.
+See [[Release Checklist]] and [OpenAPI Reference](https://github.com/BiteFoundry/obsidian) for `v0.9.1`.
 Also evaluating [[Future Sync Protocol]] for peer-to-peer delta sync.
 
 ```rust
@@ -431,7 +431,7 @@ tags: [release, project/q4]
 
 # Release Checklist
 
-Tracking v0.9.0 launch for [[Q4 Architecture RFC]] and [[MCP Agent Spec]].
+Tracking v0.9.1 launch for [[Q4 Architecture RFC]] and [[MCP Agent Spec]].
 
 - [x] Verify 6 npm platform packages & GLIBC 2.28 ceiling
 - [x] Zero compiler warnings (`RUSTFLAGS="-D warnings"`)
@@ -450,7 +450,7 @@ tags: [daily, standup]
 # 2026-11-20
 
 > [!info] Morning Focus
-> Ship `@bitefoundry/obsidian` v0.9.0 TUI, Braille Knowledge Graph, HTTP `:8792`, and 21 MCP tools.
+> Ship `@bitefoundry/obsidian` v0.9.1 TUI, Braille Knowledge Graph, HTTP `:8792`, and 21 MCP tools.
 
 ## Today's Priorities
 
