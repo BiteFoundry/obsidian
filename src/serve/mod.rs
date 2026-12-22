@@ -337,7 +337,12 @@ pub(super) async fn resolve_req_vault(
     let vault = resolve_req_vault_unsynced(&state.serve, vault_param)?;
     let storage = state.serve.storage.clone();
     let target = vault.clone();
-    let _ = tokio::task::spawn_blocking(move || storage.sync_vault_if_stale(&target)).await;
+    if !matches!(
+        tokio::task::spawn_blocking(move || storage.sync_vault_if_stale(&target)).await,
+        Ok(Ok(()))
+    ) {
+        eprintln!("Warning: vault sync failed, search index may be stale");
+    }
     Ok(vault)
 }
 

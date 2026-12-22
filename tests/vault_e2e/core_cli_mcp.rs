@@ -1282,3 +1282,49 @@ async fn cli_and_mcp_replace_only_a_unique_literal_body_match() {
         fs::read(root.join("MCP.md")).unwrap()
     );
 }
+
+#[test]
+fn mcp_saved_changes_survive_index_and_bookmark_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("vault");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("Note.md"), "before").unwrap();
+    let vault = vault_from_dir(&root, Some("fixture"));
+    let db = tmp.path().join("index.db");
+    let storage = Storage::open(&db).unwrap();
+    storage.sync_vault(&vault).unwrap();
+    storage.set_bookmark(&vault.id, "Note.md", true).unwrap();
+    rusqlite::Connection::open(db).unwrap().execute_batch(
+        "CREATE TRIGGER fail_index BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT, 'forced failure'); END;"
+    ).unwrap();
+    let mcp = McpServer::new(AppConfig::default(), vault, storage);
+    let call = |name: &str, arguments| {
+        let result = mcp.handle_rpc(&json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}
+        })).unwrap();
+        let data = &result["result"]["structuredContent"];
+        assert!(
+            data["warnings"][0]
+                .as_str()
+                .is_some_and(|s| s.contains("index")),
+            "{result}"
+        );
+        data.clone()
+    };
+    let replaced = call(
+        "replace_note_text",
+        json!({"note":"Note.md","find":"before","replace":"after edit"}),
+    );
+    assert_eq!(replaced["replaced"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("Note.md")).unwrap(),
+        "after edit"
+    );
+    let moved = call("move_note", json!({"src":"Note.md","dst":"Moved.md"}));
+    assert_eq!(moved["bookmark_preserved"], false);
+    assert!(moved["warnings"][1].as_str().unwrap().contains("bookmark"));
+    assert_eq!(
+        fs::read_to_string(root.join("Moved.md")).unwrap(),
+        "after edit"
+    );
+}

@@ -75,10 +75,12 @@ impl Storage {
         let abs_path = safe_vault_path(&vault.path, &rel_path)?;
         let matches = replace_note_text(&abs_path, find, replace)?;
         let replaced = matches == 1;
+        let mut warnings = Vec::new();
         if replaced {
-            self.index_paths(vault, std::slice::from_ref(&rel_path))?;
+            warnings.extend(self.index_saved(vault, std::slice::from_ref(&rel_path)));
         }
         Ok(NoteTextReplacement {
+            warnings,
             replaced,
             matches,
             rel_path,
@@ -105,16 +107,24 @@ impl Storage {
         changed_paths.push(from.clone());
         changed_paths.push(to.clone());
         changed_paths.extend(rewritten_paths);
-        self.index_paths(vault, &changed_paths)?;
+        let mut warnings: Vec<_> = self
+            .index_saved(vault, &changed_paths)
+            .into_iter()
+            .collect();
+        let mut bookmark_preserved = false;
         if was_bookmarked {
-            self.set_bookmark(&vault.id, &to, true)?;
+            match self.set_bookmark(&vault.id, &to, true) {
+                Ok(()) => bookmark_preserved = true,
+                Err(e) => warnings.push(format!("Moved, but could not restore bookmark: {e}")),
+            }
         }
         Ok(NoteMove {
             moved: true,
             from,
             to,
             updated_links_in_notes,
-            bookmark_preserved: was_bookmarked,
+            bookmark_preserved,
+            warnings,
         })
     }
 
@@ -128,14 +138,10 @@ impl Storage {
             .prepare_cached(
                 "SELECT is_bookmarked FROM notes WHERE vault_id = ?1 AND rel_path = ?2",
             )?
-            .query_row(params![vault_id, rel_path], |r| r.get(0))
-            .unwrap_or(0);
-        let next = if current != 0 { 0 } else { 1 };
-        conn.prepare_cached(
-            "UPDATE notes SET is_bookmarked = ?1 WHERE vault_id = ?2 AND rel_path = ?3",
-        )?
-        .execute(params![next, vault_id, rel_path])?;
-        Ok(next != 0)
+            .query_row(params![vault_id, rel_path], |r| r.get(0))?;
+        let next = current == 0;
+        update_bookmark(&conn, vault_id, rel_path, next)?;
+        Ok(next)
     }
 
     pub fn set_bookmark(&self, vault_id: &str, rel_path: &str, bookmarked: bool) -> Result<()> {
@@ -143,10 +149,21 @@ impl Storage {
             .conn
             .lock()
             .map_err(|_| anyhow!("Storage lock poisoned"))?;
-        conn.prepare_cached(
-            "UPDATE notes SET is_bookmarked = ?1 WHERE vault_id = ?2 AND rel_path = ?3",
-        )?
-        .execute(params![i64::from(bookmarked), vault_id, rel_path])?;
-        Ok(())
+        update_bookmark(&conn, vault_id, rel_path, bookmarked)
     }
+}
+
+fn update_bookmark(
+    conn: &rusqlite::Connection,
+    vault_id: &str,
+    rel_path: &str,
+    value: bool,
+) -> Result<()> {
+    let mut stmt = conn.prepare_cached(
+        "UPDATE notes SET is_bookmarked = ?1 WHERE vault_id = ?2 AND rel_path = ?3",
+    )?;
+    if stmt.execute(params![value, vault_id, rel_path])? == 0 {
+        return Err(anyhow!("No matching note to bookmark"));
+    }
+    Ok(())
 }

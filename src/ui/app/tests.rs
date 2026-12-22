@@ -3640,3 +3640,73 @@ fn reused_hitmap_forgets_targets_from_the_previous_frame() {
 }
 
 mod masthead;
+
+#[test]
+fn config_errors_stay_visible_after_settings_and_vault_changes() {
+    let _lock = crate::config::TEST_ENV_LOCK.blocking_lock();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("file");
+    fs::write(&file, "blocked").unwrap();
+    let _env = crate::config::EnvVarGuard::set(&[("OBSIDIAN_CONFIG_DIR", file.to_str())]);
+    let (mut app, mut ui) = make_harness(tmp.path(), "Config");
+    app.cfg.load_failed = false;
+    let next = tempfile::tempdir().unwrap();
+    let vault = vault_from_dir(next.path(), Some("Other"));
+    app.vaults.push(vault.clone());
+    for action in [
+        Action::CommitTheme {
+            id: "dark".into(),
+            label: "Dark".into(),
+            tokens: Box::new(ui.theme.to_tokens()),
+        },
+        Action::TogglePageWidth,
+        Action::CycleImageProtocol,
+        Action::SwitchVault(vault.id),
+    ] {
+        ui.toasts = Default::default();
+        app.dispatch(action, &mut ui);
+        let toast = ui.toasts.latest().unwrap();
+        assert_eq!(toast.level, ui::toast::ToastKind::Warning);
+        assert!(toast.message.contains("config save failed"));
+    }
+}
+
+#[test]
+fn missing_bookmark_target_reports_error_without_changing_ui() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Note.md"), "Text").unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "Missing");
+    app.open_note(&mut ui, "Note.md", false);
+    fs::remove_file(tmp.path().join("Note.md")).unwrap();
+    app.storage.sync_vault(&app.active_vault).unwrap();
+    assert!(app
+        .storage
+        .toggle_bookmark(&app.active_vault.id, "Note.md")
+        .is_err());
+    app.dispatch(Action::ToggleBookmark, &mut ui);
+    assert_eq!(
+        ui.toasts.latest().unwrap().level,
+        ui::toast::ToastKind::Error
+    );
+    assert!(!app.active_note.unwrap().summary.is_bookmarked);
+}
+
+#[test]
+fn graph_footer_zoom_signs_handle_clicks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, mut ui) = make_harness(tmp.path(), "Graph");
+    ui.canvas_mode = CanvasMode::Graph;
+    let mut terminal = Terminal::new(TestBackend::new(140, 32)).unwrap();
+    terminal.draw(|f| ui::draw(f, &app, &mut ui)).unwrap();
+    let cells = &terminal.backend().buffer().content;
+    let pos = cells
+        .windows(3)
+        .rposition(|c| c[0].symbol() == "+" && c[1].symbol() == "/" && c[2].symbol() == "-")
+        .unwrap() as u16;
+    let (col, row) = (pos % 140, pos / 140);
+    let zoom = ui.graph_sim.zoom;
+    app.dispatch(Action::MouseClick { col, row }, &mut ui);
+    assert!(ui.graph_sim.zoom > zoom);
+    app.dispatch(Action::MouseClick { col: col + 2, row }, &mut ui);
+    assert!((ui.graph_sim.zoom - zoom).abs() < 1e-6);
+}
