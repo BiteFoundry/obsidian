@@ -680,6 +680,14 @@ fn draw_status_bar(
         spans.push(Span::styled(label.to_string(), theme.muted_style()));
         if let Some(btn) = btn_opt {
             hitmap.add_line(cur_x, area.y, lbl_w, HitTarget::Button(btn));
+        } else if label == "+/- Zoom" {
+            hitmap.add_line(cur_x, area.y, 1, HitTarget::Button(ButtonId::GraphZoomIn));
+            hitmap.add_line(
+                cur_x + 2,
+                area.y,
+                1,
+                HitTarget::Button(ButtonId::GraphZoomOut),
+            );
         }
         cur_x += lbl_w;
     }

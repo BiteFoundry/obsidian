@@ -411,7 +411,7 @@ impl AppState {
             Action::TogglePageWidth => {
                 ui.page_width = ui.page_width.toggle();
                 self.cfg.page_width = ui.page_width;
-                let _ = self.cfg.save();
+                self.save_config(ui);
             }
             Action::SetSidebarTab(tab) => {
                 if ui.inline_editor.is_some() && !self.finish_inline_edit(ui) {

@@ -121,19 +121,13 @@ impl AppState {
     }
 
     fn handle_toggle_bookmark(&mut self, ui: &mut UiState) {
-        let Some(rp) = self
-            .active_note
-            .as_ref()
-            .map(|d| d.summary.rel_path.clone())
-        else {
-            return;
-        };
-        if let Ok(bm) = self.storage.toggle_bookmark(&self.active_vault.id, &rp) {
-            if let Some(detail) = self.active_note.as_mut() {
-                if detail.summary.rel_path == rp {
-                    detail.summary.is_bookmarked = bm;
-                }
-            }
+        if let Some(detail) = self.active_note.as_mut() {
+            let rp = detail.summary.rel_path.as_str();
+            let bm = match self.storage.toggle_bookmark(&self.active_vault.id, rp) {
+                Ok(bm) => bm,
+                Err(e) => return ui.toasts.error(format!("Bookmark failed: {e}")),
+            };
+            detail.summary.is_bookmarked = bm;
             if let Some(slot) = self.notes.iter_mut().find(|n| n.rel_path == rp) {
                 slot.is_bookmarked = bm;
             }

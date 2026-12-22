@@ -38,7 +38,9 @@ fn resolve_vault_unsynced(server: &McpServer, args: &Args<'_>) -> Result<VaultPr
 
 fn resolve_vault(server: &McpServer, args: &Args<'_>) -> Result<VaultProfile> {
     let vault = resolve_vault_unsynced(server, args)?;
-    let _ = server.storage.sync_vault_if_stale(&vault);
+    if server.storage.sync_vault_if_stale(&vault).is_err() {
+        eprintln!("Warning: vault sync failed, search index may be stale");
+    }
     Ok(vault)
 }
 

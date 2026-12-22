@@ -282,6 +282,9 @@ pub(super) fn handle_notes(
                 read_required_text_input(replace.as_deref(), replace_file.as_deref(), "--replace")?;
             let _write_lock = vault_write_lock()?;
             let result = storage.replace_note_text(&vault, &note, &find, &replace)?;
+            for warning in &result.warnings {
+                eprintln!("Warning: {}", sanitize_terminal_inline(warning));
+            }
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else if result.replaced {
@@ -330,6 +333,9 @@ pub(super) fn handle_notes(
         NotesCmd::Move { src, dst } => {
             let _write_lock = vault_write_lock()?;
             let moved = storage.move_note_with_links(&vault, &src, &dst)?;
+            for warning in &moved.warnings {
+                eprintln!("Warning: {}", sanitize_terminal_inline(warning));
+            }
             if as_json {
                 let payload = serde_json::to_value(&moved)?;
                 println!("{}", serde_json::to_string_pretty(&payload)?);

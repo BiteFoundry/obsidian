@@ -78,7 +78,7 @@ impl AppState {
                     }
                     self.active_vault = next.clone();
                     self.cfg.active_vault = next.name.clone();
-                    let _ = self.cfg.save();
+                    let mut warnings: Vec<_> = self.save_config_warning().into_iter().collect();
                     self.set_active_note(None);
                     self.graph = GraphData::default();
                     self.history.clear();
@@ -95,11 +95,18 @@ impl AppState {
                     ui.inspector_selected = 0;
                     ui.graph_selected = 0;
                     if !self.sync_ctrl.try_switch_vault(next.clone()) {
-                        let _ = self.storage.sync_vault(&next);
+                        if let Err(e) = self.storage.sync_vault(&next) {
+                            warnings.push(format!("sync failed: {e}"));
+                        }
                     }
                     self.reload_from_storage(ui);
-                    ui.toasts
-                        .success(format!("Switched vault → {}", next.display_name()));
+                    let msg = format!("Switched vault → {}", next.display_name());
+                    if warnings.is_empty() {
+                        ui.toasts.success(msg);
+                    } else {
+                        ui.toasts
+                            .warning(format!("{msg} ({})", warnings.join(", ")));
+                    }
                 }
             }
 
@@ -113,7 +120,7 @@ impl AppState {
                 if let Some(images) = self.active_note.as_ref().map(|d| d.images.clone()) {
                     self.cache_inline_images_list(&images, ui);
                 }
-                let _ = self.cfg.save();
+                self.save_config(ui);
             }
             Action::PreviewTheme(tokens) => {
                 ui.theme = Theme::from_tokens(&tokens);
@@ -128,8 +135,10 @@ impl AppState {
                 if let Some(images) = self.active_note.as_ref().map(|d| d.images.clone()) {
                     self.cache_inline_images_list(&images, ui);
                 }
-                let _ = self.cfg.save();
-                ui.toasts.success(format!("Theme: {label}"));
+                match self.save_config_warning() {
+                    Some(w) => ui.toasts.warning(format!("Theme: {label} ({w})")),
+                    None => ui.toasts.success(format!("Theme: {label}")),
+                }
             }
             Action::RevertThemePreview(fallback_tokens) => {
                 if let Some(orig) = ui.theme_before_picker.take() {
@@ -141,9 +150,13 @@ impl AppState {
             Action::SetPageWidth(w) => {
                 self.cfg.page_width = w;
                 ui.page_width = w;
-                let _ = self.cfg.save();
+                self.save_config(ui);
             }
-            Action::SetImageProtocol(p) => {
+            Action::SetImageProtocol(_) | Action::CycleImageProtocol => {
+                let p = match action {
+                    Action::SetImageProtocol(p) => p,
+                    _ => self.cfg.image_protocol.next(),
+                };
                 self.cfg.image_protocol = p;
                 let prev_cell_px = self.graphics_caps.cell_px;
                 let prev_cell_px_exact = self.graphics_caps.cell_px_exact;
@@ -157,15 +170,14 @@ impl AppState {
                 if let Some(images) = self.active_note.as_ref().map(|d| d.images.clone()) {
                     self.cache_inline_images_list(&images, ui);
                 }
-                let _ = self.cfg.save();
-            }
-            Action::CycleImageProtocol => {
-                let next = self.cfg.image_protocol.next();
-                self.dispatch_system_action(Action::SetImageProtocol(next), ui);
-                ui.toasts.info(format!(
-                    "Image protocol: {}",
-                    self.graphics_caps.protocol.label()
-                ));
+                if let Some(w) = self.save_config_warning() {
+                    ui.toasts.warning(w);
+                } else if matches!(action, Action::CycleImageProtocol) {
+                    ui.toasts.info(format!(
+                        "Image protocol: {}",
+                        self.graphics_caps.protocol.label()
+                    ));
+                }
             }
             Action::CycleTypography => {
                 let next = self.cfg.typography.cycle();
@@ -192,7 +204,7 @@ impl AppState {
                         self.cache_inline_images_list(&images, ui);
                     }
                 }
-                let _ = self.cfg.save();
+                self.save_config(ui);
             }
             Action::ToggleMouseCapture => {
                 let enabled = ui.hover.toggle_capture();

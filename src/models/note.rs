@@ -62,6 +62,8 @@ pub struct NoteMove {
     pub to: String,
     pub updated_links_in_notes: usize,
     pub bookmark_preserved: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Result of a literal Markdown body replacement.
@@ -70,6 +72,8 @@ pub struct NoteTextReplacement {
     pub replaced: bool,
     pub matches: usize,
     pub rel_path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Resolved local image embedded in a note (`![[img.png]]` or `![alt](img.png)`).

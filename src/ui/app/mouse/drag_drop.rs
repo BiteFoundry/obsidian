@@ -139,6 +139,9 @@ impl AppState {
                 ) {
                     ui.sidebar_selected = new_idx;
                 }
+                if !moved.warnings.is_empty() {
+                    return ui.toasts.warning(moved.warnings.join(" "));
+                }
                 ui.toasts.success(format!(
                     "Moved \"{}\" → {} (updated {} links)",
                     payload.title, dest_label, moved.updated_links_in_notes

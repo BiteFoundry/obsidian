@@ -25,7 +25,7 @@ brew install bitefoundry/tap/obsidian   # or: npm i -g @bitefoundry/obsidian
 bitefoundry-obsidian                    # auto-discovers local vaults
 ```
 
-Renames/moves rewrite unambiguous `[[wikilinks]]` and Markdown links via `move_note`. On 16,000 initial notes (`v0.9.1`, `Windows`, `rustc 1.99.1`): **`1.01 ms`** HTTP search median, **`6.16 ms`** MCP `create_note`, **`4.82 ms`** MCP `list_notes(limit=1)`, **`111.42 ms`** MCP warm start — see [docs/design.md](docs/design.md) or run `cargo test --release --locked --test perf_scaling -- --ignored --nocapture`.
+Renames/moves rewrite unambiguous `[[wikilinks]]` and Markdown links via `move_note`. On 16,000 initial notes (`v0.9.1`, `Windows`, `rustc 1.99.1`): **`1.01 ms`** HTTP search median, **`6.16 ms`** MCP `create_note`, **`4.82 ms`** MCP `list_notes(limit=1)`, **`111.42 ms`** MCP warm start — see [docs/design.md](https://github.com/BiteFoundry/obsidian/blob/master/docs/design.md) or run `cargo test --release --locked --test perf_scaling -- --ignored --nocapture`.
 
 </div>
 
